@@ -1,0 +1,19 @@
+// tests/config.spec.ts
+import { describe, it, expect } from 'vitest'
+import { Config } from '../src/config.ts'
+
+describe('Config', () => {
+  it('defaults maxWorkers to 3', () => {
+    expect(Config({}).maxWorkers).toBe(3)
+  })
+  it('rejects maxWorkers outside 1..16', () => {
+    expect(() => Config({ maxWorkers: 0 })).toThrow()
+    expect(() => Config({ maxWorkers: 17 })).toThrow()
+  })
+  it('carries preset ids and retry defaults', () => {
+    const c = Config({})
+    expect(c.routerPreset).toBe('dsh-router-worker-router')
+    expect(c.workerPreset).toBe('dsh-router-worker-worker')
+    expect(c.retry).toEqual({ baseMs: 5000, maxMs: 300000, attempts: 3 })
+  })
+})
