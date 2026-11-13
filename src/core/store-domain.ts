@@ -1,55 +1,53 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { TaskStore } from './store.ts'
-import type { Task, Disposition } from '../types.ts'
 
 const KEY = 'dsh-router-worker/tasks-v1'
 
-// Real DomainSpec fields (research/api-contract.md L161-171): name, version,
-// layout?, compatibleVersions?, invalidRecords?, global?, tables (required,
-// declared via domainTable(schema)). The owning package
-// (@deepseek-ai/dsh-storage-domain) and zod are NOT declared dependencies of
-// this bundle and are not resolvable from it, so `defineDomain` / `domainTable`
-// / `descriptorOf` cannot be imported here. We pass a plain object carrying the
-// exact documented fields instead of inventing storageDomain methods; see
-// task-2-report.md (concerns) for this deviation.
-const SPEC = {
-  name: 'dsh-router-worker',
-  version: 1,
-  layout: 'single',
-  tables: {},
-} as const
+// CONTROLLER RULING (fix round 1, binding): Task 0's research/api-contract.md
+// documents the DomainSpec DECLARATION shape but NOT the `Domain` instance
+// methods, and @deepseek-ai/dsh-storage-domain is NOT installed in this bundle
+// (MODULE_NOT_FOUND). Wiring the real Domain API here would be fabrication.
+//
+// Therefore openStore/restoreStore are PURE injectable-persist factories: they
+// NEVER touch ctx.storageDomain (no open/get/set) and own an in-memory KV Map
+// wired to TaskStore.onPersist/load. Real persistence wiring is DEFERRED to
+// Task 8, which must first verify the real `Domain` instance API.
+//
+// `ctx` is intentionally unused here (kept so Task 8's `openStore(ctx)` call
+// site keeps the brief's signature). An optional injectable KV (2nd param) lets
+// tests share one medium across open/restore; the brief's `makeFakeDomain()`
+// fake fits it directly. No cast hides anything from typecheck.
 
-// The KV surface supplied by the brief's `makeFakeDomain()` fake (and by the
-// brief's illustrative openStore/restoreStore): get / set / commit. The real
-// `Domain` interface uses `table(name).get/put` and `global.get/set` instead —
-// this adapter is kept to the brief's contract; see report.
-interface KvDomain {
+export interface InjectableKv {
   get(key: string): unknown
   set(key: string, value: unknown): void | Promise<void>
-  commit?(): Promise<void>
 }
 
-interface DomainContext {
-  storageDomain: { open(spec: unknown): Promise<KvDomain> }
+function makeKv(kv?: InjectableKv): InjectableKv {
+  if (kv) return kv
+  const data = new Map<string, unknown>()
+  return {
+    get: (k: string) => data.get(k),
+    set: (k: string, v: unknown) => { data.set(k, v); return Promise.resolve() },
+  }
 }
 
-function attachPersistence(store: TaskStore, domain: KvDomain): TaskStore {
-  store.onPersist((tasks: Task[], dispositions: Disposition[]) =>
-    domain.set(KEY, JSON.stringify({ tasks, dispositions })))
+function attach(store: TaskStore, kv: InjectableKv): TaskStore {
+  store.onPersist((tasks, dispositions) =>
+    kv.set(KEY, JSON.stringify({ tasks, dispositions })))
   return store
 }
 
-export async function openStore(ctx: Context): Promise<TaskStore> {
-  const { storageDomain } = ctx as unknown as DomainContext
-  const domain = await storageDomain.open(SPEC)
-  return attachPersistence(new TaskStore(), domain)
+export async function openStore(ctx: Context, kv?: InjectableKv): Promise<TaskStore> {
+  void ctx
+  return attach(new TaskStore(), makeKv(kv))
 }
 
-export async function restoreStore(ctx: Context): Promise<TaskStore> {
-  const { storageDomain } = ctx as unknown as DomainContext
-  const domain = await storageDomain.open(SPEC)
+export async function restoreStore(ctx: Context, kv?: InjectableKv): Promise<TaskStore> {
+  void ctx
+  const medium = makeKv(kv)
   const store = new TaskStore()
-  const raw = await domain.get(KEY)
+  const raw = await medium.get(KEY)
   if (typeof raw === 'string') store.load(JSON.parse(raw))
-  return attachPersistence(store, domain)
+  return attach(store, medium)
 }

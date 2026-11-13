@@ -49,4 +49,69 @@ describe('TaskStore state machine', () => {
     s.markInputRead(t.id, i.id)
     expect(s.getTask(t.id)!.inputs[0].readAt).toBeTypeOf('number')
   })
+
+  // Fix round 1 / CRITICAL: a queued (pending) Task must be stoppable by a
+  // human, and must still refuse recovery afterwards (spec §8 「叫停优先」,
+  // spec §11 slot-full queued Tasks).
+  it('allows a pending task to be human-stopped and still refuses recovery', () => {
+    const s = new TaskStore()
+    const t = s.createTask(source, 'general')
+    expect(t.state).toBe('pending')
+    s.transition(t.id, 'stopped', 'human')
+    expect(s.getTask(t.id)!.state).toBe('stopped')
+    expect(s.getTask(t.id)!.stoppedByHuman).toBe(true)
+    expect(s.getTask(t.id)!.ended).toBeDefined()
+    expect(() => s.transition(t.id, 'running', 'router')).toThrow(/stopped/)
+    expect(() => s.addInput(t.id, 'fan-out', '继续')).toThrow(/terminal/)
+  })
+
+  // Fix round 1 / IMPORTANT #1: onPersist must actually fire on a write.
+  it('calls onPersist on every write', () => {
+    const s = new TaskStore()
+    const calls: { tasks: number; dispositions: number }[] = []
+    s.onPersist((tasks, dispositions) => {
+      calls.push({ tasks: tasks.length, dispositions: dispositions.length })
+    })
+    const t = s.createTask(source, 'general')
+    s.transition(t.id, 'running', 'router')
+    s.addInput(t.id, 'fan-out', '追问')
+    expect(calls.length).toBeGreaterThanOrEqual(3)
+    expect(calls[0]).toEqual({ tasks: 1, dispositions: 1 })
+    expect(calls.at(-1)!.tasks).toBe(1)
+  })
+
+  // Fix round 1 / IMPORTANT #2: persistence failures are observable, not
+  // swallowed, and do not abort the in-memory mutation.
+  it('surfaces a synchronous persist failure without aborting the mutation', () => {
+    const s = new TaskStore()
+    const boom = new Error('persist failed')
+    const seen: unknown[] = []
+    s.onPersist(() => { throw boom })
+    s.onPersistError((e) => seen.push(e))
+    const t = s.createTask(source, 'general')
+    expect(t.state).toBe('pending')
+    expect(s.getTask(t.id)).toBeDefined()
+    expect(s.lastPersistError).toBe(boom)
+    expect(seen).toEqual([boom])
+  })
+
+  it('surfaces an async persist rejection and clears it after a later success', async () => {
+    const s = new TaskStore()
+    const boom = new Error('async persist failed')
+    const seen: unknown[] = []
+    let fail = true
+    s.onPersist(() => fail ? Promise.reject(boom) : Promise.resolve())
+    s.onPersistError((e) => seen.push(e))
+    s.createTask(source, 'general')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(seen).toContain(boom)
+    expect(s.lastPersistError).toBe(boom)
+
+    fail = false
+    s.upsertDisposition('msg-2', 'ignore')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(s.lastPersistError).toBeUndefined()
+  })
 })

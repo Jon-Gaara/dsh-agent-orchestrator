@@ -11,14 +11,18 @@ export class TaskTerminalError extends Error {
 }
 
 export type PersistFn = (tasks: Task[], dispositions: Disposition[]) => void | Promise<void>
+export type PersistErrorFn = (error: unknown) => void
 
+// Explicit stop is always allowed (spec §8 「叫停优先」): a Task can be stopped
+// from ANY non-terminal state, including `pending` (slot-full queued Tasks,
+// spec §11). `stopped` is the single terminal state — nothing leaves it.
 const ALLOWED: Record<TaskState, readonly TaskState[]> = {
-  pending: ['running'],
+  pending: ['running', 'stopped'],
   running: ['waiting', 'ready', 'blocked', 'failed', 'stopped'],
-  waiting: ['running'],
-  blocked: ['running'],
-  ready: [],
-  failed: [],
+  waiting: ['running', 'stopped'],
+  blocked: ['running', 'stopped'],
+  ready: ['stopped'],
+  failed: ['stopped'],
   stopped: [],
 }
 
@@ -28,10 +32,23 @@ export class TaskStore {
   private readonly tasks = new Map<string, Task>()
   private readonly dispositions = new Map<string, Disposition>()
   private persistFn: PersistFn | undefined
+  private persistErrorFn: PersistErrorFn | undefined
+  private persistError: unknown
 
   onPersist(fn: PersistFn): () => void {
     this.persistFn = fn
     return () => { if (this.persistFn === fn) this.persistFn = undefined }
+  }
+
+  /** Observe persistence failures instead of silently swallowing them. */
+  onPersistError(fn: PersistErrorFn): () => void {
+    this.persistErrorFn = fn
+    return () => { if (this.persistErrorFn === fn) this.persistErrorFn = undefined }
+  }
+
+  /** Most recent persistence failure (cleared on the next successful write). */
+  get lastPersistError(): unknown {
+    return this.persistError
   }
 
   /** Rebuild state from a serialized snapshot (used by restoreStore). */
@@ -44,10 +61,26 @@ export class TaskStore {
 
   private persist(): void {
     if (!this.persistFn) return
-    const result = this.persistFn(this.listTasks(), this.listDispositions())
-    if (result && typeof (result as Promise<void>).catch === 'function') {
-      void (result as Promise<void>).catch(() => {})
+    let result: void | Promise<void>
+    try {
+      result = this.persistFn(this.listTasks(), this.listDispositions())
+    } catch (error) {
+      // A synchronous throw must NOT abort the in-memory mutation; record it.
+      this.persistError = error
+      this.persistErrorFn?.(error)
+      return
     }
+    if (result && typeof (result as Promise<void>).then === 'function') {
+      void (result as Promise<void>).then(
+        () => { this.persistError = undefined },
+        (error: unknown) => {
+          this.persistError = error
+          this.persistErrorFn?.(error)
+        },
+      )
+      return
+    }
+    this.persistError = undefined
   }
 
   private require(id: string): Task {
