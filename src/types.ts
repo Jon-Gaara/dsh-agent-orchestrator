@@ -1,0 +1,36 @@
+// Single source of domain types for the router/worker plugin.
+// Field names/signatures are consumed verbatim by Tasks 3-11.
+// Deliberately does NOT import from config.ts (Task 1 exports PluginConfig and
+// its RuntimeConfig alias); define any config-shaped types locally instead.
+
+export type TaskState = 'pending' | 'running' | 'waiting' | 'ready' | 'blocked' | 'failed' | 'stopped'
+export type ReportKind = 'progress' | 'waiting' | 'ready' | 'blocked' | 'failed'
+export type InputKind = 'trigger' | 'fan-out' | 'resume' | 'note'
+
+export interface SourceRef { text: string; ref: string }
+export interface Attention { question: string; [k: string]: unknown }
+export interface Report { kind: ReportKind; summary: string; attention?: Attention; producedAt: number }
+export interface Input { id: string; taskId: string; kind: InputKind; content: string; deliveredAt: number; readAt?: number }
+export interface Assignment {
+  id: string; taskId: string; workerSessionId?: string
+  state: 'pending' | 'running' | 'ended'
+  startedAt?: number; endedAt?: number
+}
+export interface Task {
+  id: string; threadId: string; type: string
+  source: SourceRef; routingNote?: string
+  state: TaskState
+  assignments: Assignment[]; inputs: Input[]; latestReport?: Report
+  createdAt: number; updatedAt: number; ended?: { at: number; by: string; reason: string; outcome: string }
+  stoppedByHuman: boolean
+}
+export interface Disposition { sourceRef: string; kind: string; taskId?: string; reason?: string; at: number }
+export interface PanelTask {
+  id: string; type: string; state: TaskState; elapsedMs: number
+  workerSessionId?: string; summary?: string; truncated?: boolean
+  needsHuman: boolean; stoppedByHuman: boolean
+}
+export interface PanelSnapshot {
+  running: number; maxWorkers: number; queued: number; needsHuman: number
+  tasks: PanelTask[]
+}

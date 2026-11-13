@@ -1,0 +1,170 @@
+import { makeTaskId, makeInputId, makeAssignmentId } from '../ids.ts'
+import type { Task, TaskState, SourceRef, Input, InputKind, Report, Disposition } from '../types.ts'
+
+/** Structured error for writes attempted on a terminal (stopped) Task. */
+export class TaskTerminalError extends Error {
+  readonly code = 'terminal' as const
+  constructor(readonly taskId: string, readonly state: TaskState) {
+    super(`terminal task ${taskId} is ${state}; worker tools are refused`)
+    this.name = 'TaskTerminalError'
+  }
+}
+
+export type PersistFn = (tasks: Task[], dispositions: Disposition[]) => void | Promise<void>
+
+const ALLOWED: Record<TaskState, readonly TaskState[]> = {
+  pending: ['running'],
+  running: ['waiting', 'ready', 'blocked', 'failed', 'stopped'],
+  waiting: ['running'],
+  blocked: ['running'],
+  ready: [],
+  failed: [],
+  stopped: [],
+}
+
+const TERMINAL: readonly TaskState[] = ['stopped']
+
+export class TaskStore {
+  private readonly tasks = new Map<string, Task>()
+  private readonly dispositions = new Map<string, Disposition>()
+  private persistFn: PersistFn | undefined
+
+  onPersist(fn: PersistFn): () => void {
+    this.persistFn = fn
+    return () => { if (this.persistFn === fn) this.persistFn = undefined }
+  }
+
+  /** Rebuild state from a serialized snapshot (used by restoreStore). */
+  load(snapshot: { tasks?: Task[]; dispositions?: Disposition[] }): void {
+    this.tasks.clear()
+    this.dispositions.clear()
+    for (const t of snapshot.tasks ?? []) this.tasks.set(t.id, t)
+    for (const d of snapshot.dispositions ?? []) this.dispositions.set(d.sourceRef, d)
+  }
+
+  private persist(): void {
+    if (!this.persistFn) return
+    const result = this.persistFn(this.listTasks(), this.listDispositions())
+    if (result && typeof (result as Promise<void>).catch === 'function') {
+      void (result as Promise<void>).catch(() => {})
+    }
+  }
+
+  private require(id: string): Task {
+    const t = this.tasks.get(id)
+    if (!t) throw new Error(`unknown task ${id}`)
+    return t
+  }
+
+  private assertNotTerminal(id: string): Task {
+    const t = this.require(id)
+    if (this.isTerminal(id)) throw new TaskTerminalError(id, t.state)
+    return t
+  }
+
+  createTask(source: SourceRef, type: string, routingNote?: string): Task {
+    const existing = this.dispositions.get(source.ref)
+    if (existing?.taskId) {
+      const t = this.tasks.get(existing.taskId)
+      if (t) return t
+    }
+    const now = Date.now()
+    const id = makeTaskId()
+    const task: Task = {
+      id,
+      threadId: id,
+      type,
+      source,
+      ...(routingNote !== undefined ? { routingNote } : {}),
+      state: 'pending',
+      assignments: [{ id: makeAssignmentId(), taskId: id, state: 'pending' }],
+      inputs: [],
+      createdAt: now,
+      updatedAt: now,
+      stoppedByHuman: false,
+    }
+    this.tasks.set(id, task)
+    this.upsertDisposition(source.ref, 'accept', id)
+    return task
+  }
+
+  getTask(id: string): Task | undefined {
+    return this.tasks.get(id)
+  }
+
+  listTasks(): Task[] {
+    return [...this.tasks.values()]
+  }
+
+  listDispositions(): Disposition[] {
+    return [...this.dispositions.values()]
+  }
+
+  transition(id: string, state: TaskState, by: string, reason = ''): Task {
+    const t = this.require(id)
+    if (t.stoppedByHuman) {
+      throw new Error(`illegal transition ${t.state} -> ${state}: task ${id} was stopped by a human`)
+    }
+    if (!ALLOWED[t.state].includes(state)) {
+      throw new Error(`illegal transition ${t.state} -> ${state} for task ${id}`)
+    }
+    const now = Date.now()
+    t.state = state
+    t.updatedAt = now
+    if (TERMINAL.includes(state)) {
+      t.ended = { at: now, by, reason, outcome: state }
+    }
+    if (state === 'stopped' && by === 'human') t.stoppedByHuman = true
+    this.persist()
+    return t
+  }
+
+  addInput(taskId: string, kind: InputKind, content: string): Input {
+    const t = this.assertNotTerminal(taskId)
+    const input: Input = {
+      id: makeInputId(), taskId, kind, content, deliveredAt: Date.now(),
+    }
+    t.inputs.push(input)
+    t.updatedAt = Date.now()
+    this.persist()
+    return input
+  }
+
+  setReport(taskId: string, report: Report): void {
+    const t = this.assertNotTerminal(taskId)
+    t.latestReport = report
+    t.updatedAt = Date.now()
+    this.persist()
+  }
+
+  markInputRead(taskId: string, inputId: string): void {
+    const t = this.assertNotTerminal(taskId)
+    const input = t.inputs.find(i => i.id === inputId)
+    if (!input) throw new Error(`unknown input ${inputId} for task ${taskId}`)
+    if (input.readAt === undefined) input.readAt = Date.now()
+    t.updatedAt = Date.now()
+    this.persist()
+  }
+
+  findByThread(threadId: string): string | undefined {
+    for (const t of this.tasks.values()) if (t.threadId === threadId) return t.id
+    return undefined
+  }
+
+  isTerminal(taskId: string): boolean {
+    const t = this.tasks.get(taskId)
+    return t ? TERMINAL.includes(t.state) || t.stoppedByHuman : false
+  }
+
+  upsertDisposition(sourceRef: string, kind: string, taskId?: string, reason?: string): Disposition {
+    const d: Disposition = {
+      sourceRef, kind,
+      ...(taskId !== undefined ? { taskId } : {}),
+      ...(reason !== undefined ? { reason } : {}),
+      at: Date.now(),
+    }
+    this.dispositions.set(sourceRef, d)
+    this.persist()
+    return d
+  }
+}
