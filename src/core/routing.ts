@@ -1,5 +1,5 @@
 import type { TaskStore } from './store.ts'
-import type { Task } from '../types.ts'
+import type { Input, Task } from '../types.ts'
 
 /** Parse an explicit `@task-<hex>` reference out of a message. */
 export const parseReference = (text: string): string | null => {
@@ -63,6 +63,12 @@ export interface RouteResult {
  * decision is `item`; Fast Path messages skip this entirely.
  */
 export function routeDecision(item: RouteItem, store: TaskStore): RouteResult {
+  // The Router MODEL authors these items, so a hallucinated or non-object entry
+  // is realistic. Refuse it instead of throwing: the caller iterates a 1..20
+  // batch and one bad item must never abort the others.
+  if (item === null || typeof item !== 'object') {
+    return { sourceRef: '', kind: 'ignore', reason: 'invalid item', refused: true }
+  }
   const base = { sourceRef: item.sourceRef, kind: item.kind }
   // routingNote is routing background only, never implementation instructions;
   // keep it short so it cannot smuggle an expanded request.
@@ -82,11 +88,13 @@ export function routeDecision(item: RouteItem, store: TaskStore): RouteResult {
       const task = item.targetTaskId ? store.getTask(item.targetTaskId) : undefined
       if (!task) return { ...base, reason: 'attach target not found', refused: true }
       if (task.stoppedByHuman) return { ...base, reason: 'task stopped by human', refused: true }
-      // `running -> running` is not whitelisted; `ready`/`failed`/`stopped` cannot
-      // move to `running` and addInput refuses terminal Tasks. Guard so a valid
-      // attach never throws and a bad target returns `refused` instead.
-      if (task.state === 'ready' || task.state === 'failed' || task.state === 'stopped') {
-        return { ...base, reason: 'attach target not attachable', refused: true }
+      // `stopped` is the only terminal state and nothing leaves it. `ready` /
+      // `failed` are finished but revivable: spec §8 「已结束且非人工停止的 Task
+      // 恢复为 running」, which is also what `decideFastPath` assumes when it
+      // returns `fan-out` for them. `running -> running` is not whitelisted, so
+      // only transition when the state actually has to change.
+      if (store.isTerminal(task.id)) {
+        return { ...base, reason: 'attach target is terminal', refused: true }
       }
       if (task.state !== 'running') store.transition(task.id, 'running', 'router')
       store.addInput(task.id, 'fan-out', item.reason ?? '')
@@ -104,24 +112,72 @@ export function routeDecision(item: RouteItem, store: TaskStore): RouteResult {
     case 'ignore':
       store.upsertDisposition(item.sourceRef, 'ignore', undefined, item.reason)
       return { ...base, decision: 'ignored', reason: item.reason ?? '' }
+    default:
+      // An unrecognized kind must still produce a RouteResult (never `undefined`)
+      // so the caller can read `.refused` / `.decision` without aborting.
+      return { ...base, reason: 'unknown kind', refused: true }
   }
+}
+
+/**
+ * Fast Path delivery: record the message as an Input on the target Task AND the
+ * `fan-out` Disposition for its source message. `decideFastPath` stays a pure
+ * classifier, so this is the single implementation site for the spec's
+ * 「记 `disposition: fan-out`」 requirement (spec §8) — Task 8 calls it right
+ * after a `kind: 'fan-out'` decision. It does NOT revive a Task; revival on
+ * attach is `routeDecision`'s job.
+ */
+export function recordFanOut(
+  sourceRef: string,
+  taskId: string,
+  content: string,
+  store: TaskStore,
+): Input {
+  const input = store.addInput(taskId, 'fan-out', content)
+  store.upsertDisposition(sourceRef, 'fan-out', taskId)
+  return input
 }
 
 // One-shot dedup: a given (taskId, inputId) handback may be requeued only once
 // per module instance. No cross-instance persistence by design (Task 8 re-routes
 // the requeued message through Slow Path and must never reattach to this task).
 const handedBack = new Set<string>()
+
+export type HandbackResult = { requeue: true; originTaskId: string } | { requeue: false }
+
+/**
+ * `TaskStore.upsertDisposition` is keyed by `sourceRef`, so writing the origin
+ * marker under the bare input id would clobber the `handback` row. The origin
+ * marker therefore lives under a derived key that both readers and Task 8 share.
+ */
+export const handbackOriginKey = (inputId: string): string => `${inputId}:handback-origin`
+
+/** Read the origin Task recorded for a handed-back input, if any. */
+export function handbackOrigin(inputId: string, store: TaskStore): string | undefined {
+  return store.listDispositions().find(d => d.sourceRef === handbackOriginKey(inputId))?.taskId
+}
+
+/**
+ * Hand a Worker's Input back to the Slow Path. At most once per input.
+ *
+ * The requeued message travels under its own `sourceRef`, so the durable record
+ * of where it came from lives on the INPUT id: a `handback` Disposition plus a
+ * `handback-origin` marker naming the origin Task. Task 8 must treat the
+ * returned `originTaskId` as a hard attach refusal, so the message can never be
+ * routed straight back to the Task that rejected it (spec §8).
+ */
 export function handback(
   taskId: string,
   inputId: string,
   reason: string,
   store: TaskStore,
-): { requeue: boolean } {
+): HandbackResult {
   const key = `${taskId}:${inputId}`
   if (handedBack.has(key)) return { requeue: false }
   handedBack.add(key)
   const input = store.getTask(taskId)?.inputs.find(i => i.id === inputId)
   if (!input) return { requeue: false }
   store.upsertDisposition(inputId, 'handback', taskId, reason)
-  return { requeue: true }
+  store.upsertDisposition(handbackOriginKey(inputId), 'handback-origin', taskId, reason)
+  return { requeue: true, originTaskId: taskId }
 }

@@ -16,13 +16,15 @@ export type PersistErrorFn = (error: unknown) => void
 // Explicit stop is always allowed (spec §8 「叫停优先」): a Task can be stopped
 // from ANY non-terminal state, including `pending` (slot-full queued Tasks,
 // spec §11). `stopped` is the single terminal state — nothing leaves it.
+// `ready`/`failed` are finished but NOT terminal: spec §8 「已结束且非人工停止
+// 的 Task 恢复为 running」, so an attach to a completed Task revives it.
 const ALLOWED: Record<TaskState, readonly TaskState[]> = {
   pending: ['running', 'stopped'],
   running: ['waiting', 'ready', 'blocked', 'failed', 'stopped'],
   waiting: ['running', 'stopped'],
   blocked: ['running', 'stopped'],
-  ready: ['stopped'],
-  failed: ['stopped'],
+  ready: ['running', 'stopped'],
+  failed: ['running', 'stopped'],
   stopped: [],
 }
 
