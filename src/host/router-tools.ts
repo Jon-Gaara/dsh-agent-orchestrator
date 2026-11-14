@@ -31,7 +31,16 @@ export interface ToolDeps {
   bridge: SessionBridge
   relay: ReportRelay
   workerManager: WorkerManager
-  routerSessionId: string
+  /**
+   * The Router session id, or a reader returning it.
+   *
+   * The Router session is learned at `agent/created` time — AFTER these deps
+   * are built — so a frozen string would always be `''` and every reply would
+   * inject into nothing. A reader keeps that late binding in one place (the
+   * same shape `ReportRelay` already accepts), while a plain string keeps any
+   * other caller working.
+   */
+  routerSessionId: string | (() => string)
   /** Present only when the calling agent is a Worker session. */
   actingTaskId?: string
   config: PluginConfig
@@ -58,6 +67,10 @@ const replyArgsSchema = z.object({
 
 const parse = <S extends z.ZodType>(schema: S, args: unknown): z.infer<S> =>
   schema.parse(args) as z.infer<S>
+
+/** Resolve the Router session id from a value or a late-bound reader. */
+export const resolveRouterSessionId = (value: string | (() => string)): string =>
+  (typeof value === 'function' ? value() : value) ?? ''
 
 /**
  * Post-accept/attach worker activation. `routeDecision('attach')` revives a
@@ -177,12 +190,24 @@ export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
     output: { schema: jsonOutput, render: renderJson },
     async execute(args) {
       const { purpose, text, humanAction } = parse(replyArgsSchema, args)
+      // The Router session is learned at `agent/created` time; before it is
+      // identified there is nowhere to reply to. Refuse cleanly (a structured
+      // refusal, not a throw into the model) instead of injecting into `''`.
+      const routerSessionId = resolveRouterSessionId(deps.routerSessionId)
+      if (!routerSessionId.trim()) {
+        return {
+          replied: false,
+          refused: true,
+          reason: 'router session is not identified yet; the reply was not delivered',
+          purpose,
+        }
+      }
       // A JSON envelope, mirroring ReportRelay's `worker-report` message: the
       // Router model must see `purpose` and the structured `humanAction`
       // question, not just the prose. The tool result still carries them too,
       // but the tool result is consumed by the model that made the call — the
       // envelope is what reaches the Router session's own turn.
-      await deps.bridge.inject(deps.routerSessionId, JSON.stringify({
+      await deps.bridge.inject(routerSessionId, JSON.stringify({
         type: 'router-reply',
         purpose,
         text,

@@ -223,6 +223,27 @@ describe('router_reply', () => {
     const payload = JSON.parse(deps.bridge.inject.mock.calls[0][1] as string)
     expect(payload).toEqual({ type: 'router-reply', purpose: 'answer', text: 'here is the answer' })
   })
+
+  // CRITICAL #1: the Router session id is learned at `agent/created` time, so
+  // the tool dep must be a READER. A frozen '' made every reply throw inside
+  // SessionBridge ("sessionId must be a non-empty string").
+  it('injects into the LEARNED router session id, not a frozen empty one', async () => {
+    const store = new TaskStore()
+    let routerSessionId = ''
+    const deps = { ...makeTestDeps(store), routerSessionId: () => routerSessionId }
+    const { router_reply } = defsOf(deps, makeRouterTools)
+    // Before identification: refuse cleanly, never inject into ''.
+    const early: any = await router_reply.execute({ purpose: 'answer', text: 'too early' }, exec)
+    expect(early.replied).toBe(false)
+    expect(early.refused).toBe(true)
+    expect(deps.bridge.inject).not.toHaveBeenCalled()
+    // The session is identified later; the reply now lands THERE.
+    routerSessionId = 'router-42'
+    const late: any = await router_reply.execute({ purpose: 'answer', text: 'now it works' }, exec)
+    expect(late.replied).toBe(true)
+    expect(deps.bridge.inject).toHaveBeenCalledTimes(1)
+    expect(deps.bridge.inject.mock.calls[0][0]).toBe('router-42')
+  })
 })
 
 describe('worker tools are scoped to their own task', () => {

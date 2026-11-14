@@ -137,7 +137,11 @@ export async function apply(
     bridge,
     relay,
     workerManager,
-    routerSessionId: '',
+    // Late-bound READER, exactly like the ReportRelay above: the Router
+    // session id is learned in the `agent/created` listener, AFTER these deps
+    // are built, so a frozen `''` would make every `router_reply` inject into
+    // nothing.
+    routerSessionId: () => runtime.routerSessionId,
     config: cfg,
     onError: recordError,
   }
