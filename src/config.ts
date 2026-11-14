@@ -37,18 +37,15 @@ const configSchema = Schema.object({
   }).default({ baseMs: 5000, maxMs: 300000, attempts: 3 }),
 })
 
-/**
- * The plugin's config validator.
- *
- * The annotation is deliberate: `Schema.object()` returns
- * `Schema<ObjectS<X>, ObjectT<X>>`, whose inferred type intersects cosmokit's
- * `Dict`. `cosmokit` is a transitive dependency of schemastery, not a direct
- * one, so emitting that inferred type in the generated `.d.ts` fails the
- * build with TS2883 ("The inferred type of 'Config' cannot be named without a
- * reference to 'Dict' … not portable"). Annotating the exported const with
- * this local-only shape keeps the emitted declaration portable.
- */
-export const Config: (input?: unknown) => PluginConfig = (input?: unknown) =>
-  configSchema(input as never) as PluginConfig
+// The annotation is deliberate: `Schema.object()` returns
+// `Schema<ObjectS<X>, ObjectT<X>>`, whose inferred type intersects cosmokit's
+// `Dict`. `cosmokit` is a transitive dependency of schemastery, not a direct
+// one, so emitting the inferred type in the generated `.d.ts` fails the
+// build with TS2883 ("The inferred type of 'Config' cannot be named without
+// a reference to 'Dict' … not portable"). Annotating the exported const with
+// an explicit `Schema<...>` type keeps the emitted declaration portable while
+// preserving the full schema object the DSH Cordis loader expects (callable,
+// with `meta`/`dict`/etc. — the loader reads `Config.validate(...)` internally).
+export const Config: Schema<PluginConfig, PluginConfig> = configSchema
 
 export type { PluginConfig as RuntimeConfig }
