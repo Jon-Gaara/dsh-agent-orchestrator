@@ -1,0 +1,128 @@
+import { describe, it, expect, vi } from 'vitest'
+import { TaskStore, TaskTerminalError } from '../src/core/store.ts'
+import { ReportRelay } from '../src/host/report-relay.ts'
+import type { SessionBridge } from '../src/host/session-bridge.ts'
+import type { WorkerManager } from '../src/host/worker-manager.ts'
+import type { Report } from '../src/types.ts'
+
+const makeBridge = () =>
+  ({ inject: vi.fn(async () => {}), createWorkerSession: vi.fn(), cancel: vi.fn(), resolveAgent: vi.fn() }) as unknown as SessionBridge & {
+    inject: ReturnType<typeof vi.fn>
+  }
+
+const makeWorkerManager = () =>
+  ({ complete: vi.fn() }) as unknown as WorkerManager & { complete: ReturnType<typeof vi.fn> }
+
+const report = (kind: Report['kind'], producedAt = 1): Report => ({ kind, summary: 's', producedAt })
+
+describe('ReportRelay', () => {
+  it('writes the report to the store and injects one Router inbox message', async () => {
+    const store = new TaskStore()
+    const bridge = makeBridge()
+    const relay = new ReportRelay(store, bridge, 'router-session')
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    await relay.submit(t.id, report('progress', 1))
+    expect(store.getTask(t.id)!.latestReport!.kind).toBe('progress')
+    expect(bridge.inject).toHaveBeenCalledTimes(1)
+    expect(bridge.inject.mock.calls[0][0]).toBe('router-session')
+  })
+
+  it('injects a structured message identifying the task and report', async () => {
+    const store = new TaskStore()
+    const bridge = makeBridge()
+    const relay = new ReportRelay(store, bridge, 'router-session')
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    await relay.submit(t.id, report('blocked', 7))
+    const content = bridge.inject.mock.calls[0][1] as string
+    const parsed = JSON.parse(content) as { type: string; taskId: string; report: Report }
+    expect(parsed.type).toBe('worker-report')
+    expect(parsed.taskId).toBe(t.id)
+    expect(parsed.report.kind).toBe('blocked')
+    expect(parsed.report.producedAt).toBe(7)
+  })
+
+  it('never makes the Router wait: no job_output / sleep / polling', async () => {
+    const store = new TaskStore()
+    const bridge = makeBridge()
+    const relay = new ReportRelay(store, bridge, 'router-session')
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    await relay.submit(t.id, report('waiting'))
+    expect(bridge.inject.mock.calls[0][0]).toBe('router-session')
+  })
+
+  it('does not emit a second terminal notification for the same task+kind', async () => {
+    const store = new TaskStore()
+    const bridge = makeBridge()
+    const relay = new ReportRelay(store, bridge, 'router-session')
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    await relay.submit(t.id, report('ready', 1))
+    await relay.submit(t.id, report('ready', 2))
+    expect(store.getTask(t.id)!.latestReport!.producedAt).toBe(2)
+    expect(bridge.inject).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats two different terminal kinds on the same task as two notifications', async () => {
+    const store = new TaskStore()
+    const bridge = makeBridge()
+    const relay = new ReportRelay(store, bridge, 'router-session')
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    await relay.submit(t.id, report('blocked', 1))
+    await relay.submit(t.id, report('failed', 2))
+    expect(bridge.inject).toHaveBeenCalledTimes(2)
+  })
+
+  it('injects progress reports every time', async () => {
+    const store = new TaskStore()
+    const bridge = makeBridge()
+    const relay = new ReportRelay(store, bridge, 'router-session')
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    await relay.submit(t.id, report('progress', 1))
+    await relay.submit(t.id, report('progress', 2))
+    await relay.submit(t.id, report('progress', 3))
+    expect(bridge.inject).toHaveBeenCalledTimes(3)
+  })
+
+  it('calls workerManager.complete(taskId) exactly once per terminal report kind', async () => {
+    const store = new TaskStore()
+    const bridge = makeBridge()
+    const wm = makeWorkerManager()
+    const relay = new ReportRelay(store, bridge, 'router-session', wm)
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    await relay.submit(t.id, report('ready', 1))
+    await relay.submit(t.id, report('ready', 2))
+    expect(wm.complete).toHaveBeenCalledTimes(1)
+    expect(wm.complete).toHaveBeenCalledWith(t.id)
+  })
+
+  it('does not call complete for non-terminal reports', async () => {
+    const store = new TaskStore()
+    const bridge = makeBridge()
+    const wm = makeWorkerManager()
+    const relay = new ReportRelay(store, bridge, 'router-session', wm)
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    await relay.submit(t.id, report('progress'))
+    await relay.submit(t.id, report('waiting'))
+    expect(wm.complete).not.toHaveBeenCalled()
+  })
+
+  it('refuses a report for an already-terminal task without injecting', async () => {
+    const store = new TaskStore()
+    const bridge = makeBridge()
+    const wm = makeWorkerManager()
+    const relay = new ReportRelay(store, bridge, 'router-session', wm)
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    store.transition(t.id, 'stopped', 'human', '叫停')
+    await expect(relay.submit(t.id, report('ready'))).rejects.toBeInstanceOf(TaskTerminalError)
+    expect(bridge.inject).not.toHaveBeenCalled()
+    expect(wm.complete).not.toHaveBeenCalled()
+  })
+
+  it('surfaces injection failures instead of swallowing them', async () => {
+    const store = new TaskStore()
+    const bridge = makeBridge()
+    vi.mocked(bridge.inject).mockRejectedValueOnce(new Error('inbox down'))
+    const relay = new ReportRelay(store, bridge, 'router-session')
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    await expect(relay.submit(t.id, report('ready'))).rejects.toThrow('inbox down')
+  })
+})
