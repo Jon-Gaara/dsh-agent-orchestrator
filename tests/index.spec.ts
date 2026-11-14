@@ -29,9 +29,9 @@ describe('plugin entry', () => {
   it('registers 6 tools, the prompt section, the panel Remote and the slot listener', async () => {
     const { ctx } = await boot()
     expect(ctx.tools.register).toHaveBeenCalledTimes(6)
-    // 6 tools + prompt section + panel Remote + slot-free listener.
+    // 6 tools + prompt registration (2 sections via 1 effect) + panel Remote + slot-free listener.
     expect(ctx.effect).toHaveBeenCalledTimes(9)
-    expect(ctx.systemPrompt.section).toHaveBeenCalledTimes(1)
+    expect(ctx.systemPrompt.section).toHaveBeenCalledTimes(2)
     expect(ctx.remote.routerWorkerPanel).toBeDefined()
   })
 

@@ -24,9 +24,7 @@
  *   exception lives inside WorkerSlots, so stopping a Task that never held a
  *   slot (a queued `pending` Task) must NOT release one.
  *
- * `buildAssignment` is a local constant here on purpose: Task 9 moves it to
- * `src/host/prompts.ts`. The signature `buildAssignment(task, role)` is kept
- * identical so that swap stays a one-line import change.
+ * `buildAssignment` moved to `./prompts.ts` in Task 9 and is re-exported here.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { mkdirSync } from 'node:fs'
@@ -37,6 +35,7 @@ import type { Assignment, Task } from '../types.ts'
 import { TaskStore, TaskTerminalError } from '../core/store.ts'
 import type { WorkerSlots } from '../core/slots.ts'
 import type { SessionBridge, SessionId } from './session-bridge.ts'
+import { buildAssignment } from './prompts.ts'
 
 /** The exact dependency bag Tasks 7/8 and `router-tools` construct. */
 export interface WorkerManagerDeps {
@@ -138,37 +137,9 @@ export const isTransientFailure = (error: unknown): boolean => {
   return TRANSIENT_TEXT.test(message)
 }
 
-/**
- * Compose the Worker's opening message: the original request verbatim, its
- * source reference, task metadata and the role fragment. Deliberately NOTHING
- * else — no plan, no acceptance or test checklist, no rewritten requirement.
- */
-export const buildAssignment = (task: Task, role: RoleConfig | undefined): string => {
-  const lines = [
-    '# 任务交接',
-    '',
-    '以下内容只含原始请求、来源引用与任务元信息。请按原始请求执行，不要自行扩充范围。',
-    '',
-    '## 原始请求',
-    '',
-    task.source.text,
-    '',
-    '## 来源引用',
-    '',
-    task.source.ref,
-    '',
-    '## 任务元信息',
-    '',
-    `- Task ID: ${task.id}`,
-    `- 类型: ${task.type}`,
-    ...(task.routingNote ? [`- 路由备注: ${task.routingNote}`] : []),
-    `- 创建时间: ${new Date(task.createdAt).toISOString()}`,
-  ]
-  if (role && role.promptFragment.trim().length > 0) {
-    lines.push('', '## 角色配置', '', role.promptFragment)
-  }
-  return `${lines.join('\n')}\n`
-}
+// `buildAssignment` lives in ./prompts.ts since Task 9; re-exported so existing
+// import sites (tests/worker-manager.spec.ts) stay valid.
+export { buildAssignment } from './prompts.ts'
 
 const sessionOf = (task: Task): SessionId | undefined => {
   for (const assignment of task.assignments) {
