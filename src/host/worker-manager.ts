@@ -181,6 +181,13 @@ const sessionOf = (task: Task): SessionId | undefined => {
  * A Task that already produced a non-progress report has finished at least one
  * phase, so a new message to it is a `resume` rather than a `fan-out`
  * (spec §6.5: attach/revive reuses the same Worker, it is not a new dispatch).
+ *
+ * HEURISTIC, not the caller's intent: this is derived from `latestReport` alone.
+ * A message fanned out to a Worker that happened to report `ready` earlier is
+ * therefore recorded as `resume`, and a resumed Worker that never reported is
+ * recorded as `fan-out`. Only the recorded `Input.kind` label is affected —
+ * delivery itself is identical either way — so a caller that needs exact
+ * provenance must pass its own classification once this signature grows one.
  */
 const isResumeOfFinishedPhase = (task: Task): boolean =>
   task.latestReport !== undefined && task.latestReport.kind !== 'progress'
@@ -191,6 +198,11 @@ export class WorkerManager {
    * Tasks whose slot this manager currently holds. `WorkerSlots.release()` is
    * count-level (extra slot first, not per-kind), so releasing on behalf of a
    * Task that never took a slot would steal another Task's capacity.
+   *
+   * This ledger is the ONLY source of truth for slot ownership: every release
+   * goes through {@link releaseSlot}, which deletes from here first. That makes
+   * `complete`/`stop`/failure-cleanup mutually idempotent — a Task can release
+   * its slot exactly once no matter how many of them run.
    */
   private readonly held = new Set<string>()
   /** Tasks with a launch in flight, so a duplicate `launch` cannot mint two sessions. */
@@ -212,11 +224,17 @@ export class WorkerManager {
   /**
    * Start a Worker for `taskId`, or queue it when every `maxWorkers` slot is
    * taken (the Task then stays `pending`, spec §11 表「槽位满」).
+   *
+   * The queue is drained by this class itself (see {@link drainQueue}), so no
+   * external wiring is needed for a queued Task to start. `launch` **rejects**
+   * when the Worker could not be started (the Task is then `failed`); a caller
+   * that does not await it — the internal drain, the Task 8 tools — must use
+   * `void manager.launch(id).catch(record)` rather than swallowing the promise.
    */
   async launch(taskId: string): Promise<void> {
     const task = this.requireTask(taskId)
     // A stopped Task is terminal: never start a Worker behind the user's back.
-    // Returning is the documented no-op used by the queue drain in Task 8.
+    // Its queue entry (if any) is dropped by stop(); nothing to do here either.
     if (this.store.isTerminal(taskId)) return
     // One Session per Task — a relaunch of a live Task is a no-op.
     if (sessionOf(task)) return
@@ -234,6 +252,9 @@ export class WorkerManager {
     } finally {
       this.launching.delete(taskId)
     }
+    // A launch that started a Worker also consumed the slot, so running the
+    // drain here would be a no-op; a launch that left the Task `failed` already
+    // drained from its own release path. Nothing further is needed.
   }
 
   /**
@@ -347,9 +368,34 @@ export class WorkerManager {
   }
 
   /**
+   * Mark a Task as finished with its Worker and give its slot back.
+   *
+   * **Call this when a Task reaches a terminal report state** (`ready` /
+   * `blocked` / `failed`), from wherever that is detected — Task 7's
+   * `ReportRelay.submit` or Task 8's tool layer. A Worker Session that reports
+   * `ready` is done working, so its slot must return to the pool or later
+   * accepts queue forever (spec §11 表「槽位满」).
+   *
+   * Idempotent and slot-safe: the release goes through the same `held` ledger as
+   * `stop`, so calling `complete` and then `stop` (or twice) frees exactly one
+   * slot. It does NOT change the Task's state — the report already did — and it
+   * does NOT cancel the Session, because the panel still links to it.
+   */
+  complete(taskId: string): void {
+    const task = this.requireTask(taskId)
+    const assignment = task.assignments[0]
+    if (assignment && assignment.state === 'running') {
+      assignment.state = 'ended'
+      assignment.endedAt = Date.now()
+    }
+    this.releaseSlot(taskId)
+  }
+
+  /**
    * Stop a Task: cancel its Worker turn, mark it `stopped`, free its slot and
-   * notify slot-free listeners. Works for a queued `pending` Task with no
-   * Session yet — then there is nothing to cancel and no slot to release.
+   * drain the queue. Works for a queued `pending` Task with no Session yet —
+   * then there is nothing to cancel and no slot to release, but the stale queue
+   * entry must still go.
    */
   stop(taskId: string, by: string): void {
     const task = this.requireTask(taskId)
@@ -376,6 +422,11 @@ export class WorkerManager {
       assignment.endedAt = Date.now()
     }
     this.releaseSlot(taskId)
+    // A queued Task occupies no slot, so releaseSlot's early return skips the
+    // drain — but its id is still sitting in WorkerSlots' queue and would keep
+    // `pendingCount()` non-zero forever. Purge the queue unconditionally; the
+    // drain re-enqueues only ids that are still launchable.
+    this.drainQueue()
 
     if (cancelError !== undefined) throw toError(cancelError)
   }
@@ -385,20 +436,59 @@ export class WorkerManager {
     return this.slots.pendingCount()
   }
 
-  /** Register a slot-free listener; returns its disposer (Task 8 drains here). */
+  /**
+   * Register a slot-free listener, invoked AFTER the slot was released and after
+   * the internal drain ran; returns its disposer.
+   *
+   * The queue is already drained by this class, so listeners are a notification
+   * hook (panel refresh, logging), not the mechanism that starts queued Tasks.
+   * A listener that starts work itself must not throw into this synchronous
+   * callback: use `void manager.launch(id).catch(record)`.
+   */
   onSlotFree(fn: SlotFreeListener): () => void {
     this.listeners.add(fn)
     return () => { this.listeners.delete(fn) }
   }
 
   /**
-   * Release the slot this manager took for `taskId`, exactly once, then notify.
-   * A Task that never held a slot (queued, or already released by `stop`) is a
-   * no-op — releasing blindly would hand another Task's capacity away.
+   * Start as many queued Tasks as there are free slots.
+   *
+   * `launch` is the only entry point on purpose: it already skips terminal and
+   * already-launched Tasks, re-enqueues itself when the pool is still full, and
+   * is re-entrancy guarded per Task. Because its `tryAcquire` runs synchronously
+   * before its first `await`, iterating in drain order takes slots in queue
+   * order; every id that cannot start is put straight back into the queue by
+   * `launch` itself, so nothing is lost and order is preserved.
+   *
+   * Re-entrancy needs no flag: `slots.drain()` clears the queue atomically
+   * before the loop starts, so a nested drain (from a release this loop caused)
+   * sees an empty queue and returns immediately.
+   */
+  private drainQueue(): void {
+    const queued = this.slots.drain()
+    for (const id of queued) {
+      // Unknown or terminal ids can never start: drop them instead of leaving
+      // them to occupy a queue slot forever (a stopped queued Task).
+      if (this.store.getTask(id) === undefined || this.store.isTerminal(id)) continue
+      // Observe the rejection: a real failure already failed the Task, and an
+      // unhandled rejection here would escape a synchronous release path.
+      void this.launch(id).catch(() => {})
+    }
+  }
+
+  /**
+   * Release the slot this manager took for `taskId`, exactly once, then drain
+   * the queue and notify listeners. A Task that never held a slot (queued, or
+   * already released) is a no-op for the slot count — releasing blindly would
+   * hand another Task's capacity away — but the queue is still drained so a
+   * pending Task gets its chance.
    */
   private releaseSlot(taskId: string): void {
     if (!this.held.delete(taskId)) return
     this.slots.release()
+    // Drain before notifying so a listener already sees the free slot taken by
+    // the next queued Task rather than racing the internal drain.
+    this.drainQueue()
     // Copy: a listener may unsubscribe itself while being notified.
     for (const fn of [...this.listeners]) fn()
   }

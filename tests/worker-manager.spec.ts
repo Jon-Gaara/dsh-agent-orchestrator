@@ -347,6 +347,8 @@ describe('WorkerManager.stop', () => {
     expect(h.bridge.cancel).not.toHaveBeenCalled()
     expect(h.store.getTask(b.id)!.state).toBe('stopped')
     expect(h.store.getTask(b.id)!.stoppedByHuman).toBe(true)
+    // The stale queue entry is gone: a stopped Task can never start.
+    expect(h.manager.pendingCount()).toBe(0)
     // b never owned a slot, so a's slot must still be held.
     expect(h.slots.runningCount()).toBe(1)
 
@@ -363,14 +365,19 @@ describe('WorkerManager.stop', () => {
     await h.manager.launch(a.id)
     const b = h.store.createTask({ text: 'b', ref: 'r2' }, 'general')
     await h.manager.launch(b.id) // queued, no slot
+    expect(h.manager.pendingCount()).toBe(1)
 
     h.manager.stop(a.id, 'human')
+    // The first stop freed a's slot and the internal drain started b.
+    expect(h.manager.pendingCount()).toBe(0)
+    expect(h.slots.runningCount()).toBe(1)
+
     h.manager.stop(a.id, 'human')
 
     expect(h.bridge.cancel).toHaveBeenCalledTimes(1)
-    expect(h.slots.runningCount()).toBe(0)
-    // b's queued entry survives the double stop of a.
-    expect(h.manager.pendingCount()).toBe(1)
+    // The second stop must not steal b's slot.
+    expect(h.slots.runningCount()).toBe(1)
+    expect(h.store.getTask(b.id)!.state).toBe('running')
   })
 
   it('surfaces a cancel failure but still records the stop', async () => {
@@ -492,6 +499,200 @@ describe('buildAssignment', () => {
 
     expect(text).toContain('加个暗色模式')
     expect(text).not.toContain('角色配置')
+  })
+})
+
+describe('WorkerManager queue drain (finding #1)', () => {
+  it('starts a queued task when a slot frees, with NO slot-free listener installed', async () => {
+    const h = makeHarness({ maxWorkers: 1 })
+    const a = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    const b = h.store.createTask({ text: 'b', ref: 'r2' }, 'general')
+    const c = h.store.createTask({ text: 'c', ref: 'r3' }, 'general')
+
+    await h.manager.launch(a.id)
+    await h.manager.launch(b.id)
+    await h.manager.launch(c.id)
+    expect(h.manager.pendingCount()).toBe(2)
+    expect(h.bridge.createWorkerSession).toHaveBeenCalledTimes(1)
+
+    // Finish a WITHOUT any onSlotFree wiring — the manager must drain itself.
+    h.manager.complete(a.id)
+
+    expect(h.bridge.createWorkerSession).toHaveBeenCalledTimes(2)
+    expect(h.store.getTask(b.id)!.state).toBe('running')
+    expect(h.store.getTask(c.id)!.state).toBe('pending')
+    expect(h.manager.pendingCount()).toBe(1)
+  })
+
+  it('drains the whole queue as slots free up, preserving creation order', async () => {
+    const h = makeHarness({ maxWorkers: 1 })
+    const a = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    const b = h.store.createTask({ text: 'b', ref: 'r2' }, 'general')
+    const c = h.store.createTask({ text: 'c', ref: 'r3' }, 'general')
+
+    await h.manager.launch(a.id)
+    await h.manager.launch(b.id)
+    await h.manager.launch(c.id)
+
+    h.manager.complete(a.id)
+    expect(h.store.getTask(b.id)!.state).toBe('running')
+    h.manager.complete(b.id)
+    expect(h.store.getTask(c.id)!.state).toBe('running')
+    expect(h.manager.pendingCount()).toBe(0)
+    expect(h.slots.runningCount()).toBe(1)
+
+    const started = h.bridge.createWorkerSession.mock.calls.map((call) => call[0])
+    expect(started).toEqual([a.id, b.id, c.id])
+  })
+
+  it('never exceeds maxWorkers while draining a longer queue', async () => {
+    const h = makeHarness({ maxWorkers: 2 })
+    const tasks = ['a', 'b', 'c', 'd', 'e'].map((text, i) =>
+      h.store.createTask({ text, ref: `r${i}` }, 'general'))
+    for (const t of tasks) await h.manager.launch(t.id)
+
+    expect(h.slots.runningCount()).toBe(2)
+    expect(h.manager.pendingCount()).toBe(3)
+    expect(h.slots.runningCount()).toBeLessThanOrEqual(h.config.maxWorkers)
+  })
+
+  it('records a drain-launched failure as failed without an unhandled rejection', async () => {
+    const h = makeHarness({ maxWorkers: 1 })
+    const a = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    const b = h.store.createTask({ text: 'b', ref: 'r2' }, 'general')
+    await h.manager.launch(a.id)
+    await h.manager.launch(b.id)
+
+    h.bridge.createWorkerSession.mockRejectedValue(new Error('unknown agent preset'))
+    h.manager.complete(a.id) // drain now launches b, which fails permanently
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(h.store.getTask(b.id)!.state).toBe('failed')
+    // The failed drain launch released its own slot: the pool is empty again.
+    expect(h.slots.runningCount()).toBe(0)
+    expect(h.manager.pendingCount()).toBe(0)
+  })
+
+  it('drops a task that was stopped while queued instead of launching it', async () => {
+    const h = makeHarness({ maxWorkers: 1 })
+    const a = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    const b = h.store.createTask({ text: 'b', ref: 'r2' }, 'general')
+    await h.manager.launch(a.id)
+    await h.manager.launch(b.id)
+
+    h.manager.stop(b.id, 'human')
+    h.manager.complete(a.id)
+
+    // The drain skipped the stopped task and created no session for it.
+    expect(h.bridge.createWorkerSession).toHaveBeenCalledTimes(1)
+    expect(h.store.getTask(b.id)!.state).toBe('stopped')
+    expect(h.manager.pendingCount()).toBe(0)
+    expect(h.slots.runningCount()).toBe(0)
+  })
+})
+
+describe('WorkerManager.complete (finding #2)', () => {
+  it('frees exactly one slot for a normally finished task and starts the next', async () => {
+    const h = makeHarness({ maxWorkers: 1 })
+    const a = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    const b = h.store.createTask({ text: 'b', ref: 'r2' }, 'general')
+    await h.manager.launch(a.id)
+    await h.manager.launch(b.id)
+    expect(h.slots.runningCount()).toBe(1)
+
+    h.store.setReport(a.id, { kind: 'ready', summary: '完成', producedAt: Date.now() })
+    h.store.transition(a.id, 'ready', 'worker')
+    h.manager.complete(a.id)
+
+    expect(h.store.getTask(b.id)!.state).toBe('running')
+    expect(h.slots.runningCount()).toBe(1)
+    expect(h.manager.pendingCount()).toBe(0)
+  })
+
+  it('does not double-release when complete is followed by stop', async () => {
+    const h = makeHarness({ maxWorkers: 1 })
+    const a = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    const b = h.store.createTask({ text: 'b', ref: 'r2' }, 'general')
+    await h.manager.launch(a.id)
+    await h.manager.launch(b.id)
+
+    h.manager.complete(a.id) // a's slot -> b
+    expect(h.store.getTask(b.id)!.state).toBe('running')
+    expect(h.slots.runningCount()).toBe(1)
+
+    // A stop/complete for the ALREADY-COMPLETED task must not free b's slot.
+    h.store.transition(a.id, 'stopped', 'human')
+    h.manager.complete(a.id)
+    h.manager.stop(a.id, 'human')
+
+    expect(h.slots.runningCount()).toBe(1)
+    expect(h.store.getTask(b.id)!.state).toBe('running')
+
+    // And b's own slot is still releasable exactly once.
+    h.manager.complete(b.id)
+    expect(h.slots.runningCount()).toBe(0)
+  })
+
+  it('is a no-op for a task that never held a slot', async () => {
+    const h = makeHarness({ maxWorkers: 1 })
+    const a = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    const b = h.store.createTask({ text: 'b', ref: 'r2' }, 'general')
+    await h.manager.launch(a.id)
+    await h.manager.launch(b.id) // queued
+
+    h.manager.complete(b.id)
+
+    expect(h.slots.runningCount()).toBe(1)
+    expect(h.store.getTask(a.id)!.state).toBe('running')
+  })
+})
+
+describe('WorkerManager stop of a queued task (finding #3)', () => {
+  it('removes the queued id from pendingCount', async () => {
+    const h = makeHarness({ maxWorkers: 1 })
+    const a = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    const b = h.store.createTask({ text: 'b', ref: 'r2' }, 'general')
+    await h.manager.launch(a.id)
+    await h.manager.launch(b.id)
+    expect(h.manager.pendingCount()).toBe(1)
+
+    h.manager.stop(b.id, 'human')
+
+    expect(h.manager.pendingCount()).toBe(0)
+  })
+
+  it('leaves the surviving queued tasks queued and launchable', async () => {
+    const h = makeHarness({ maxWorkers: 1 })
+    const a = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    const b = h.store.createTask({ text: 'b', ref: 'r2' }, 'general')
+    const c = h.store.createTask({ text: 'c', ref: 'r3' }, 'general')
+    await h.manager.launch(a.id)
+    await h.manager.launch(b.id)
+    await h.manager.launch(c.id)
+    expect(h.manager.pendingCount()).toBe(2)
+
+    h.manager.stop(b.id, 'human')
+
+    expect(h.manager.pendingCount()).toBe(1)
+    // c survived the purge and starts as soon as a slot frees.
+    h.manager.complete(a.id)
+    expect(h.store.getTask(c.id)!.state).toBe('running')
+    expect(h.store.getTask(b.id)!.state).toBe('stopped')
+    expect(h.manager.pendingCount()).toBe(0)
+  })
+
+  it('does not try to launch the stopped id on a later drain', async () => {
+    const h = makeHarness({ maxWorkers: 1 })
+    const a = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    const b = h.store.createTask({ text: 'b', ref: 'r2' }, 'general')
+    await h.manager.launch(a.id)
+    await h.manager.launch(b.id)
+
+    h.manager.stop(b.id, 'human')
+    // An explicit external drain (Task 8's old wiring) must find nothing.
+    expect(h.slots.drain()).toEqual([])
+    expect(h.bridge.createWorkerSession).toHaveBeenCalledTimes(1)
   })
 })
 
