@@ -17,10 +17,15 @@ describe('cordis.patch.yml', () => {
     expect(patch).toContain("name: '@deepseek-ai/dsh-agent-preset'")
   })
 
-  it('declares the host plugin row and the client panel row', () => {
+  it('declares the host plugin row and relies on dsh.client for the browser half', () => {
     expect(patch).toContain('- id: dsh-router-worker')
     expect(patch).toContain('name: dsh-router-worker')
-    expect(patch).toContain('name: dsh-router-worker/client')
+    // The browser half is loaded via the package.json `dsh.client` declaration,
+    // NOT via a cordis.patch.yml insert row: a `name: <pkg>/client` row would
+    // make Cordis try to import the browser module as a host plugin, which
+    // fails ("failed to import"). Mirrors the official prototype's patch and
+    // the installed dsh-context / dsh-preview-media bundles.
+    expect(patch).not.toContain('name: dsh-router-worker/client')
   })
 
   it('gives the router no write tools and 5s shell/job waits', () => {

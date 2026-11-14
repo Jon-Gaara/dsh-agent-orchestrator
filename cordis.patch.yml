@@ -3,9 +3,6 @@
 - insert:
     - id: dsh-router-worker
       name: dsh-router-worker
-    # The Client panel half; Task 11 must export it from module `dsh-router-worker/client`.
-    - id: dsh-router-worker-client
-      name: dsh-router-worker/client
     # The agent preset of the main Session (ROUTER). Only what routing needs: no subagents, web, file search or writes, todo
     # list, questions to a person, presenting, plan mode, plugin manager, scheduling, goals or workflows. The shell group keeps
     # a foreground command to 5 s so it does not hold back the next candidates, and there is no file write/edit capability at
