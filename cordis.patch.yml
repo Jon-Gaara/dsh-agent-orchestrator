@@ -1,5 +1,8 @@
-# dsh-router-worker bundle layer: inserts the host plugin, the Client panel half (implemented in Task 11 as src/client/index.tsx,
-# exported from module dsh-router-worker/client), and the two agent presets the Sessions run under.
+# dsh-router-worker bundle layer: inserts the host plugin and the two agent
+# presets the Sessions run under. The Client panel half is loaded by DSH from
+# `package.json` `dsh.client` (browser half) + `exports["./client"]` — it is
+# NOT a cordis.patch.yml insert row (a `name: <pkg>/client` row would make
+# Cordis import the browser module as a host plugin and fail).
 - insert:
     - id: dsh-router-worker
       name: dsh-router-worker

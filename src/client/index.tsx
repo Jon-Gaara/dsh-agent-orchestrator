@@ -1,8 +1,9 @@
 /**
- * The Client half of the dsh-router-worker bundle — module `dsh-router-worker/client`.
+ * The Client half of the dsh-router-worker bundle.
  *
- * Shape (evidence: `research/api-contract.md` §文档确认 ③, and the shipped
- * `node_modules/@deepseek-ai/dsh-client-ui-sidebar/lib/client.js`):
+ * Shape (evidence: `research/api-contract.md` §文档确认 ③, the shipped
+ * `node_modules/@deepseek-ai/dsh-client-ui-sidebar/lib/client.js`, and the
+ * working installed bundles `dsh-context` / `dsh-guizang-design`):
  *
  * ```js
  * window.__ModuleLoader__.load({
@@ -14,10 +15,11 @@
  * })
  * ```
  *
- * The `id` MUST equal the package name the loader resolves it by. The bundle
- * row in `cordis.patch.yml` declares `name: dsh-router-worker/client`, and the
- * bundle's `package.json` exports `./client`, so the module id is
- * `dsh-router-worker/client`.
+ * The `id` MUST equal the PACKAGE NAME (`dsh-router-worker`) — that is the
+ * name the loader resolves the module by — NOT an export subpath.
+ * The DSH host finds this script via `package.json` `dsh.client` (browser
+ * half) + `exports["./client"]` (a plain string path); the ModuleLoader id
+ * is the package name, exactly like `dsh-context`'s `load({ id: "dsh-context" })`.
  *
  * React comes from the browser module table through the factory's `require`;
  * it is NEVER installed twice, and no Harness Client package is `require()`d
@@ -103,7 +105,7 @@ function registerModule(): void {
   }).__ModuleLoader__
   if (loader === undefined) return
   loader.load({
-    id: 'dsh-router-worker/client',
+    id: 'dsh-router-worker',
     factory: (require) => {
       const react = require('react') as ReactSurface
       React = react
