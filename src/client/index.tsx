@@ -41,7 +41,7 @@
 import { PanelContainer, type HostActions } from './host.tsx'
 import { setReact } from './panel.tsx'
 import { LOCALE_NS, en, zh, type PanelKey } from './locale.ts'
-import { openWorker, selectTarget, snapshot, stopTask, viewSource } from './api.ts'
+import { openWorker, selectTarget, snapshot, stopTask, viewReport, viewSource } from './api.ts'
 import type { ClientContext } from './types-client.ts'
 
 /** The panel id / main-slot key of this package. */
@@ -81,6 +81,9 @@ function PanelHost(): unknown {
     // The original request is READ-ONLY — a genuine Host read, never an
     // alias of a mutating action.
     loadSource: (taskId: string) => viewSource(ctx, taskId),
+    // IMPORTANT #11: the truncated summary's "more" button fetches the FULL
+    // report summary, never the original request.
+    loadReport: (taskId: string) => viewReport(ctx, taskId),
     actions,
     t,
   })

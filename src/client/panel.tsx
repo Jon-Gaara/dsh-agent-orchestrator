@@ -42,6 +42,12 @@ export interface PanelActions {
   stopTask: (taskId: string) => void | Promise<void>
   /** Show the original request behind the task. */
   viewSource: (taskId: string) => void | Promise<void>
+  /**
+   * Show the FULL (untruncated) report summary (IMPORTANT #11). The
+   * truncated-summary button calls THIS — never `viewSource`, which returns
+   * the original request.
+   */
+  viewReport: (taskId: string) => void | Promise<void>
 }
 
 /**
@@ -118,6 +124,11 @@ export interface PanelProps {
    * through a mutating action.
    */
   sources?: Record<string, string>
+  /**
+   * The FULL report summaries fetched so far, keyed by task id (IMPORTANT
+   * #11) — what the truncated-summary affordance shows.
+   */
+  reports?: Record<string, string>
 }
 
 /**
@@ -130,6 +141,7 @@ export function Panel(props: PanelProps): ReactElement {
   const t = props.t ?? ((key: PanelKey) => fallback[key] ?? key)
   const { snapshot, actions } = props
   const sources = props.sources ?? {}
+  const reports = props.reports ?? {}
   const tasks = orderTasks(snapshot.tasks as PanelTaskLike[])
 
   const button = (label: PanelKey, onClick: () => void) =>
@@ -166,11 +178,21 @@ export function Panel(props: PanelProps): ReactElement {
                     key: 'more',
                     type: 'button',
                     className: 'dsrw-action',
-                    onClick: () => { void actions.viewSource(task.id) },
+                    // IMPORTANT #11: the truncated affordance shows the FULL
+                    // REPORT SUMMARY (viewReport), never the original request.
+                    onClick: () => { void actions.viewReport(task.id) },
                   },
                   `${t('task.viewSource')} (${t('task.truncated')})`,
                 )
               : null,
+          ),
+      // The full report summary, once fetched (IMPORTANT #11).
+      reports[task.id] === undefined
+        ? null
+        : h(
+            'div',
+            { key: 'report', className: 'dsrw-task-source' },
+            `${t('task.fullReport')}: ${reports[task.id]}`,
           ),
       // The original request, once fetched: READ-ONLY text. It is never a
       // button that would trigger a mutating action.
@@ -209,18 +231,23 @@ export function Panel(props: PanelProps): ReactElement {
     h(
       'div',
       { key: 'stats', className: 'dsrw-stats' },
-      // `running` and `queued` are hardcoded to 0 by the Host's pure
-      // projection (it cannot see the live Worker slots), so the panel shows
-      // them as unavailable rather than pretending they are real.
+      // IMPORTANT #8: the Host now supplies LIVE counts (running/queued from
+      // WorkerSlots/WorkerManager); when they are 0-and-maxWorkers-0 the
+      // counts are genuinely unavailable and the panel says so instead of
+      // pretending. `running` counts NORMAL slots only (documented meaning).
       h(
         'span',
         { key: 'running', className: 'dsrw-stat', title: t('panel.slotsUnavailable') },
-        `${t('panel.running')}: — / ${snapshot.maxWorkers}`,
+        snapshot.maxWorkers > 0
+          ? `${t('panel.running')}: ${snapshot.running} / ${snapshot.maxWorkers}`
+          : `${t('panel.running')}: — / ${snapshot.maxWorkers}`,
       ),
       h(
         'span',
         { key: 'queued', className: 'dsrw-stat', title: t('panel.slotsUnavailable') },
-        `${t('panel.queued')}: —`,
+        snapshot.maxWorkers > 0
+          ? `${t('panel.queued')}: ${snapshot.queued}`
+          : `${t('panel.queued')}: —`,
       ),
       h(
         'span',

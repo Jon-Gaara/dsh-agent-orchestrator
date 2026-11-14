@@ -10,6 +10,7 @@
   "task.selectTarget": "Set as follow-up target",
   "task.stop": "Stop",
   "task.viewSource": "View original request",
+  "task.fullReport": "Full report",
   "task.truncated": "truncated",
   "task.sourceUnavailable": "the original request is not exposed by the Host surface",
   "task.workerSession": "Worker session",

@@ -10,6 +10,7 @@
   "task.selectTarget": "设为追问目标",
   "task.stop": "停止",
   "task.viewSource": "查看原始请求",
+  "task.fullReport": "完整报告",
   "task.truncated": "已截断",
   "task.sourceUnavailable": "Host 未暴露原始请求",
   "task.workerSession": "Worker 会话",

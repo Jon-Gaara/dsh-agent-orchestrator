@@ -33,7 +33,7 @@ import { makeRouterTools, handleFastPath } from './host/router-tools.ts'
 import type { ToolDeps } from './host/router-tools.ts'
 import { makeWorkerTools } from './host/worker-tools.ts'
 import { registerPrompts } from './host/prompts.ts'
-import { registerRemote, makeSnapshot } from './host/remote.ts'
+import { registerRemote } from './host/remote.ts'
 import { TaskStore } from './core/store.ts'
 
 export const name = 'dsh-router-worker'
@@ -217,6 +217,9 @@ export async function apply(
   ctx.effect(() => registerRemote(ctx, {
     store,
     cfg,
+    // IMPORTANT #8: the LIVE slot counters the panel shows. `runningCount()`
+    // counts NORMAL slots only — the documented meaning of `running / maxWorkers`.
+    liveCounts: () => ({ running: slots.runningCount(), queued: workerManager.pendingCount() }),
     onSelectTarget: (taskId) => { runtime.selectedTaskId = taskId },
     onStopTask: (taskId) => {
       // stop() can synchronously start a Worker (its queue drain calls
@@ -225,17 +228,13 @@ export async function apply(
       workerManager.stop(taskId, 'human')
     },
   }))
-  // Queued tasks are drained by WorkerManager itself; this listener is a
-  // notification hook only, so a refresh never throws into the release path.
-  // The panel reads `makeSnapshot` on demand through its own Remote method, so
-  // this notification is a hint, not the data path.
+  // Queued tasks are drained by WorkerManager itself; queue drain runs before
+  // listeners, and the panel reads its snapshot on demand through its own
+  // Remote method, so a refresh here would be redundant — the notification is
+  // a hint, not the data path.
   ctx.effect(() => workerManager.onSlotFree(() => {
-    const snapshot = makeSnapshot(store, cfg)
-    // Not a declared DSH event: the Client-facing panel pulls `snapshot()`
-    // through its Remote method, so this emit is a local diagnostic only and is
-    // dispatched through the plain string escape hatch rather than a fake
-    // `keyof Events` name.
-    void snapshot
+    // The panel pulls `snapshot()` through its Remote method itself; the
+    // discarded local snapshot (IMPORTANT #8) is gone — nothing to build here.
   }))
 
   /**

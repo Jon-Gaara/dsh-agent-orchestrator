@@ -513,4 +513,18 @@ describe('makeSnapshot', () => {
     const snap = makeSnapshot(store, cfg())
     expect(snap.tasks.find(t2 => t2.id === t.id)!.workerSessionId).toBe('ws-1')
   })
+
+  // IMPORTANT #8: the live slot counters are supplied by the entry, not
+  // hardcoded to 0.
+  it('merges the live slot counters into the snapshot', () => {
+    const store = new TaskStore()
+    const snap = makeSnapshot(store, cfg(), () => ({ running: 2, queued: 3 }))
+    expect(snap.running).toBe(2)
+    expect(snap.queued).toBe(3)
+    expect(snap.maxWorkers).toBe(3)
+    // Absent supplier: genuine zeros, never fabricated numbers.
+    const plain = makeSnapshot(store, cfg())
+    expect(plain.running).toBe(0)
+    expect(plain.queued).toBe(0)
+  })
 })

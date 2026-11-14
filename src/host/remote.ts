@@ -85,13 +85,21 @@ const panelTask = (task: Task, now: number): PanelTask => {
 }
 
 /** Pure panel projection: no DSH service is read, so it is directly testable. */
-export function makeSnapshot(store: TaskStore, cfg: PluginConfig): PanelSnapshot {
+export function makeSnapshot(
+  store: TaskStore,
+  cfg: PluginConfig,
+  liveCounts?: () => { running: number; queued: number },
+): PanelSnapshot {
   const now = Date.now()
   const projected = store.listTasks().map(t => panelTask(t, now))
+  const counts = liveCounts?.() ?? { running: 0, queued: 0 }
   return {
-    running: 0,
+    // IMPORTANT #8: the live slot counters come from the entry's
+    // WorkerSlots/WorkerManager (`runningCount` counts NORMAL slots only —
+    // the documented meaning the panel shows as `running / maxWorkers`).
+    running: counts.running,
     maxWorkers: cfg.maxWorkers,
-    queued: 0,
+    queued: counts.queued,
     needsHuman: projected.filter(t => t.needsHuman).length,
     tasks: projected,
   }
@@ -100,6 +108,13 @@ export function makeSnapshot(store: TaskStore, cfg: PluginConfig): PanelSnapshot
 export interface RemoteDeps {
   store: TaskStore
   cfg: PluginConfig
+  /**
+   * IMPORTANT #8: live slot occupancy, supplied by the plugin entry (the
+   * WorkerSlots/WorkerManager the Snapshots are projected from). A pure
+   * projection cannot see the live counters, so the panel's `running` /
+   * `queued` were hardcoded to 0.
+   */
+  liveCounts?: () => { running: number; queued: number }
   /** Called after the panel selects a task, so the next message can Fast Path to it. */
   onSelectTarget?: (taskId: string) => void
   /** Stop a task from the panel (spec §13 叫停优先). */
@@ -132,7 +147,7 @@ class RouterWorkerPanel extends TypertRemoteService {
   }
 
   async snapshot(): Promise<PanelSnapshot> {
-    return makeSnapshot(this.deps.store, this.deps.cfg)
+    return makeSnapshot(this.deps.store, this.deps.cfg, this.deps.liveCounts)
   }
 
   async selectTarget(taskId: string): Promise<{ selected: string }> {
@@ -161,6 +176,20 @@ class RouterWorkerPanel extends TypertRemoteService {
     if (task === undefined) return null
     return { taskId, ref: task.source.ref, text: task.source.text }
   }
+
+  /**
+   * The FULL (untruncated) report summary — a READ-ONLY method.
+   *
+   * IMPORTANT #11: the truncated-summary affordance in the panel must fetch
+   * the full SUMMARY, never the ORIGINAL REQUEST (which `viewSource` returns
+   * and which has its own unconditional button).
+   */
+  async viewReport(taskId: string): Promise<{ taskId: string; summary: string } | null> {
+    const task = this.deps.store.getTask(taskId)
+    const summary = task?.latestReport?.summary
+    if (summary === undefined) return null
+    return { taskId, summary }
+  }
 }
 
 // Marker attachment in declaration order (the order the Gateway's
@@ -170,6 +199,7 @@ markRemoteMethod(RouterWorkerPanel.prototype, 'selectTarget')
 markRemoteMethod(RouterWorkerPanel.prototype, 'stopTask')
 markRemoteMethod(RouterWorkerPanel.prototype, 'openWorker')
 markRemoteMethod(RouterWorkerPanel.prototype, 'viewSource')
+markRemoteMethod(RouterWorkerPanel.prototype, 'viewReport')
 
 /**
  * Register the panel Remote service; returns the disposer that lifts it.

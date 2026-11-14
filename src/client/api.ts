@@ -41,7 +41,8 @@ export interface RemoteContext {
 export const REMOTE_NAMESPACE = 'routerWorkerPanel'
 
 /** The endpoint suffix of each Remote method. */
-export type RemoteMethod = 'snapshot' | 'selectTarget' | 'stopTask' | 'openWorker' | 'viewSource'
+export type RemoteMethod =
+  | 'snapshot' | 'selectTarget' | 'stopTask' | 'openWorker' | 'viewSource' | 'viewReport'
 
 /**
  * The result of a Remote call: the Gateway's `{ ok, value }` envelope, or a
@@ -198,4 +199,22 @@ export async function viewSource(ctx: RemoteContext, taskId: string): Promise<st
   const record = value as { ref?: unknown; text?: unknown }
   if (typeof record.text !== 'string') return null
   return record.text
+}
+
+/**
+ * Read the FULL (untruncated) report summary behind a task.
+ *
+ * IMPORTANT #11: the truncated-summary affordance calls THIS, not
+ * `viewSource` (which returns the original request and which has its own
+ * unconditional button).
+ * @param ctx - the Client context.
+ * @param taskId - the task id.
+ * @returns the full report summary, or null when the Host cannot be reached.
+ */
+export async function viewReport(ctx: RemoteContext, taskId: string): Promise<string | null> {
+  const value = await callRemote(ctx, 'viewReport', { taskId })
+  if (value === null || typeof value !== 'object') return null
+  const record = value as { summary?: unknown }
+  if (typeof record.summary !== 'string') return null
+  return record.summary
 }

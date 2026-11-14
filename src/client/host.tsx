@@ -39,6 +39,11 @@ export interface PanelContainerProps {
   load: () => Promise<PanelSnapshot | null>
   /** Read the original request behind a task; `null` when unreachable. */
   loadSource: (taskId: string) => Promise<string | null>
+  /**
+   * Read the FULL (untruncated) report summary of a task; `null` when
+   * unreachable. The truncated-summary affordance calls this (IMPORTANT #11).
+   */
+  loadReport?: (taskId: string) => Promise<string | null>
   /** The Host-backed actions. */
   actions: HostActions
   /** The translate function. */
@@ -57,6 +62,7 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
   const h = R.createElement
   const [snapshot, setSnapshot] = R.useState<PanelSnapshot>(EMPTY_SNAPSHOT)
   const [sources, setSources] = R.useState<SourceMap>({})
+  const [reports, setReports] = R.useState<SourceMap>({})
 
   R.useEffect(() => {
     let alive = true
@@ -88,12 +94,23 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
         }
       })
     },
+    // IMPORTANT #11: the truncated summary's "more" button shows the FULL
+    // REPORT SUMMARY (loadReport), never the original request.
+    viewReport: (taskId: string) => {
+      if (props.loadReport === undefined) return
+      void props.loadReport(taskId).then((text) => {
+        if (text !== null) {
+          setReports((previous: SourceMap) => ({ ...previous, [taskId]: text }))
+        }
+      })
+    },
   }
 
   return h(Panel, {
     snapshot,
     actions,
     sources,
+    reports,
     ...(props.t !== undefined ? { t: props.t } : {}),
   }) as ReactElement
 }

@@ -69,6 +69,7 @@ describe('Panel render', () => {
       selectTarget: vi.fn(async () => undefined),
       stopTask: vi.fn(async () => undefined),
       viewSource: vi.fn(async () => undefined),
+      viewReport: vi.fn(async () => undefined),
     }
     await act(async () => {
       root.render(React.createElement(Panel, { snapshot, actions, t: (key: string) => zh[key as never] ?? key }))
@@ -92,20 +93,26 @@ describe('Panel render', () => {
     await act(async () => root.unmount())
   })
 
-  it('shows the honest unavailable slot counts', async () => {
+  it('renders the Host-supplied live slot counts verbatim', async () => {
     const { container, root } = await mount(baseSnapshot([]))
     const text = container.textContent ?? ''
-    // The Host projection hardcodes running/queued to 0; the panel must not
-    // pretend they are real counts.
-    expect(text).toContain('运行中: — / 2')
-    expect(text).toContain('排队中: —')
+    // IMPORTANT #8: the Host projection now merges LIVE counts (running /
+    // queued from WorkerSlots/WorkerManager) into the snapshot, so the panel
+    // shows them verbatim — genuine zeros included.
+    expect(text).toContain('运行中: 0 / 2')
+    expect(text).toContain('排队中: 0')
     await act(async () => root.unmount())
   })
 
   it('shows the truncation pointer for a truncated summary', async () => {
     const truncated = task({ id: 't3', state: 'ready', summary: 'head of a very long report', truncated: true })
-    const { container, root } = await mount(baseSnapshot([truncated]))
+    const { container, root, actions } = await mount(baseSnapshot([truncated]))
     expect(container.textContent).toContain('已截断')
+    // IMPORTANT #11: the truncated button shows the FULL REPORT SUMMARY
+    // (viewReport), never the original request (viewSource).
+    clickButton(container, '查看原始请求')
+    expect(actions.viewReport).toHaveBeenCalledWith('t3')
+    expect(actions.viewSource).not.toHaveBeenCalled()
     await act(async () => root.unmount())
   })
 
@@ -176,6 +183,7 @@ describe('PanelContainer (the reactive state holder)', () => {
       root.render(React.createElement(PanelContainer, {
         load: async () => baseSnapshot([task({ id: 't7', state: 'waiting', needsHuman: true })]),
         loadSource,
+        loadReport: vi.fn(async () => null),
         actions: {
           openWorker: vi.fn(async () => undefined),
           selectTarget: vi.fn(async () => undefined),
@@ -195,6 +203,32 @@ describe('PanelContainer (the reactive state holder)', () => {
     expect(loadSource).toHaveBeenCalledWith('t7')
     // The original request shows up as READ-ONLY text.
     expect(container.textContent).toContain('original text of t7')
+    await act(async () => root.unmount())
+  })
+
+  // IMPORTANT #8: the panel container must not fabricate slot counts.
+  it('renders the live slot counters the Host reports', async () => {
+    const load = vi.fn(async () => ({ ...baseSnapshot([]), running: 3, queued: 4, maxWorkers: 5 }))
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    await act(async () => {
+      root.render(React.createElement(PanelContainer, {
+        load,
+        loadSource: async () => null,
+        loadReport: vi.fn(async () => null),
+        actions: {
+          openWorker: vi.fn(async () => undefined),
+          selectTarget: vi.fn(async () => undefined),
+          stopTask: vi.fn(async () => undefined),
+        },
+        t: (key: string) => zh[key as never] ?? key,
+        pollMs: 0,
+      }))
+    })
+    await act(async () => { await Promise.resolve() })
+    expect(container.textContent).toContain('运行中: 3 / 5')
+    expect(container.textContent).toContain('排队中: 4')
     await act(async () => root.unmount())
   })
 })
