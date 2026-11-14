@@ -3,10 +3,12 @@
  *
  * The router/worker prose lives in `prompts/router.md` / `prompts/worker.md` and
  * is read from disk at import time, so the text can be edited without touching
- * code. The path is resolved relative to this module's own location, which works
- * both for the dev tree (src/ → ../prompts/) and for the bundled output
- * (lib/ → ../prompts/), because tsdown keeps `lib/` as a sibling of `prompts/`
- * inside the package root. `prompts/` is shipped via package.json `files`.
+ * code. The path is resolved by walking upward from this module's own directory
+ * until a folder containing `prompts/router.md` is found, which works for the
+ * dev tree (src/host/ → pkg root) AND the built layout (lib/ → pkg root) as
+ * well as any deeper nesting tsdown might introduce. `prompts/` is shipped via
+ * package.json `files` (added by the controller in ffa3ed1), so packaged
+ * installs find it too; a missing file raises an error naming every path tried.
  *
  * Rules carried here (spec §9.3, prototype prompts/orchestrator.md + dispatch.md):
  * - Router: 只评估与路由 / 不扩写需求 / 不调查技术细节 / 报告自己到达 /
@@ -21,14 +23,40 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { RoleConfig, PluginConfig } from '../config.ts'
 import type { Task } from '../types.ts'
 
-/** Resolve a prompts/*.md file next to the package root (dev: src/, built: lib/). */
-const loadPromptFile = (name: string): string => {
-  const here = dirname(fileURLToPath(import.meta.url))
-  return readFileSync(join(here, '..', '..', 'prompts', name), 'utf-8')
+/** Prompt file names — the single list callers and tests must stay in sync with. */
+export const PROMPT_FILES = { router: 'router.md', worker: 'worker.md' } as const
+
+/**
+ * Resolve prompts/<name> by walking upward from `baseDir` (default: this
+ * module's own directory) until a folder containing `prompts/<name>` is found.
+ * This survives the dev tree (src/host/ → pkg root), the built layout
+ * (lib/ → pkg root), and any deeper nesting; a miss raises an error naming
+ * every path tried. Exported for tests: pass `baseDir` to simulate layouts.
+ */
+export const loadPromptFile = (name: string, baseDir?: string): string => {
+  const here = baseDir ?? dirname(fileURLToPath(import.meta.url))
+  let dir = here
+  const tried: string[] = []
+  for (;;) {
+    const candidate = join(dir, 'prompts', name)
+    tried.push(candidate)
+    try {
+      return readFileSync(candidate, 'utf-8')
+    } catch (error) {
+      const parent = dirname(dir)
+      if (parent === dir) {
+        throw new Error(
+          `dsh-router-worker: cannot load prompts/${name}. Paths tried:\n${tried.map((p) => `  - ${p}`).join('\n')}`,
+          { cause: error },
+        )
+      }
+      dir = parent
+    }
+  }
 }
 
-const ROUTER_TEXT = loadPromptFile('router.md')
-const WORKER_TEXT = loadPromptFile('worker.md')
+const ROUTER_TEXT = loadPromptFile(PROMPT_FILES.router)
+const WORKER_TEXT = loadPromptFile(PROMPT_FILES.worker)
 
 /** Register the router/worker prompt sections; returns the disposer. */
 export function registerPrompts(ctx: Context, cfg: PluginConfig): () => void {

@@ -1,4 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
+import { mkdtempSync, mkdirSync, copyFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import * as prompts from '../src/host/prompts.ts'
 import { registerPrompts, buildAssignment } from '../src/host/prompts.ts'
 
 describe('prompts', () => {
@@ -74,5 +78,31 @@ describe('prompts', () => {
     )
     expect(text).toContain('x')
     expect(text).toContain('r')
+  })
+
+  it('resolves prompt files from a simulated BUILT layout (lib/ one level under pkg root)', () => {
+    // <tmp>/<pkg>/lib/  ← simulated built module location ("here")
+    // <tmp>/<pkg>/prompts/router.md
+    const tmp = mkdtempSync(join(tmpdir(), 'dsh-rw-prompts-'))
+    try {
+      const pkg = join(tmp, 'pkg')
+      mkdirSync(join(pkg, 'lib'), { recursive: true })
+      mkdirSync(join(pkg, 'prompts'), { recursive: true })
+      copyFileSync(resolve('prompts/router.md'), join(pkg, 'prompts', 'router.md'))
+      copyFileSync(resolve('prompts/worker.md'), join(pkg, 'prompts', 'worker.md'))
+      // The real walker, aimed at a built-shaped base: from <pkg>/lib the old
+      // join(here,'..','..') would escape the package root and ENOENT.
+      const text = prompts.loadPromptFile('router.md', join(pkg, 'lib'))
+      expect(text).toContain('不扩写需求')
+      // Deeper nesting must also resolve (survives bundler restructuring).
+      const deep = join(pkg, 'lib', 'chunks')
+      mkdirSync(deep, { recursive: true })
+      expect(prompts.loadPromptFile('worker.md', deep)).toContain('worker_report')
+      // Failure is diagnosable: names the file and every path tried.
+      expect(() => prompts.loadPromptFile('definitely-missing.md', join(pkg, 'lib')))
+        .toThrow(/prompts\/definitely-missing\.md[\s\S]*Paths tried/)
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
   })
 })
