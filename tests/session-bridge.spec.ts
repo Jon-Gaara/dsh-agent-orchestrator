@@ -6,41 +6,55 @@
 //   SessionPromptRequest = { requestId, sessionId, mode: 'queue'|'steer', content: PromptContentPart[] }
 //   cancel({ sessionId })
 import { describe, it, expect, vi } from 'vitest'
+import type {
+  SessionCreateRequest,
+  SessionCreateValue,
+  SessionPromptRequest,
+  SessionPromptValue,
+  SessionRenameRequest,
+  SessionCancelRequest,
+  SessionCancelValue,
+  SessionController,
+} from '@deepseek-ai/dsh-api-session-controller'
+import type { Context } from '@deepseek-ai/cordis'
 import { SessionBridge } from '../src/host/session-bridge.ts'
 
-// Argument types are spelled out so `mock.calls` is tuple-typed and typechecks
-// under `strict` without `any` casts at every assertion site.
-type CreateRequest = Record<string, unknown>
-type PromptRequest = {
-  requestId: string
-  sessionId: string
-  mode: 'queue' | 'steer'
-  content: readonly { type: 'text'; text: string }[]
-}
-type RenameRequest = { sessionId: string; title: string }
-type AgentResult = { agent: unknown } | { error: unknown }
+// `ApiSessionAgentResult` is NOT re-exported from the package root (index.d.ts
+// imports it privately and the `./agent` subpath has no export entry), so it is
+// derived from the real service signature rather than hand-mirrored.
+type ApiSessionAgentResult = Awaited<ReturnType<SessionController['resolveAgent']>>
 
+// The fakes are typed with the REAL request/response types so that a future
+// `.d.ts` change to SessionCreateRequest / SessionPromptRequest breaks these
+// tests instead of leaving them green against a stale hand-written shape.
 const makeCtx = () => {
   const controller = {
     // SessionCreateValue = { sessionId, agentPreset? }
-    create: vi.fn(async (_request: CreateRequest) => ({
-      sessionId: 'sess-1',
-      agentPreset: 'worker-preset',
-    })),
-    // SessionPromptValue = { accepted: true }
-    prompt: vi.fn(async (_request: PromptRequest, _signal: AbortSignal) => ({
-      accepted: true as const,
-    })),
-    // SessionCancelValue = { accepted: true }
-    cancel: vi.fn((_request: { sessionId: string }) => ({ accepted: true as const })),
+    create: vi.fn(
+      async (_request: SessionCreateRequest): Promise<SessionCreateValue> => ({
+        sessionId: 'sess-1' as SessionCreateValue['sessionId'],
+        agentPreset: 'worker-preset',
+      }),
+    ),
+    // SessionPromptValue = { accepted: true }; signal is the required 2nd arg
+    prompt: vi.fn(
+      async (_request: SessionPromptRequest, _signal: AbortSignal): Promise<SessionPromptValue> => ({
+        accepted: true,
+      }),
+    ),
+    // SessionCancelValue = { accepted: true }, synchronous
+    cancel: vi.fn((_request: SessionCancelRequest): SessionCancelValue => ({ accepted: true })),
     // SessionRenameValue = { title, seq }
-    rename: vi.fn(async (request: RenameRequest) => ({ title: request.title, seq: 3 })),
-    // ApiSessionAgentResult = { agent } | { error }
-    resolveAgent: vi.fn(async (_sessionId: string): Promise<AgentResult> => ({
-      agent: { id: 'agent-1' },
-    })),
+    rename: vi.fn(async (request: SessionRenameRequest) => ({ title: request.title, seq: 3 })),
+    // ApiSessionAgentResult = { agent } | { error }; a stand-in Agent object is
+    // enough to prove the union is unwrapped, so one cast builds it.
+    resolveAgent: vi.fn(
+      async (_sessionId: string): Promise<ApiSessionAgentResult> =>
+        ({ agent: { id: 'agent-1' } }) as unknown as ApiSessionAgentResult,
+    ),
   }
-  return { ctx: { sessionController: controller } as any, controller }
+  // A test double is deliberately partial, so one cast builds the fake Context.
+  return { ctx: { sessionController: controller } as unknown as Context, controller }
 }
 
 describe('SessionBridge.createWorkerSession', () => {
@@ -64,14 +78,16 @@ describe('SessionBridge.createWorkerSession', () => {
 
     await bridge.createWorkerSession('task-a', 'worker-preset', '/w/task-a')
 
-    const request = controller.create.mock.calls[0][0] as Record<string, unknown>
+    const request: SessionCreateRequest = controller.create.mock.calls[0][0]
     expect(Object.keys(request).sort()).toEqual(['agentPreset', 'cwd'])
     expect(request).not.toHaveProperty('title')
   })
 
   it('surfaces the created session id even when the host reports the preset back', async () => {
     const { ctx, controller } = makeCtx()
-    controller.create.mockResolvedValueOnce({ sessionId: 'sess-42' } as any)
+    controller.create.mockResolvedValueOnce({
+      sessionId: 'sess-42' as SessionCreateValue['sessionId'],
+    })
     const bridge = new SessionBridge(ctx)
 
     await expect(bridge.createWorkerSession('task-b', 'worker-preset', '/w/task-b')).resolves.toBe(
@@ -83,7 +99,7 @@ describe('SessionBridge.createWorkerSession', () => {
   // `sessionId`, so this only fires on Host/version skew.
   it('fails loudly when the host create returns no session id', async () => {
     const { ctx, controller } = makeCtx()
-    controller.create.mockResolvedValueOnce({} as any)
+    controller.create.mockResolvedValueOnce({} as unknown as SessionCreateValue)
     const bridge = new SessionBridge(ctx)
 
     await expect(bridge.createWorkerSession('task-c', 'worker-preset', '/w/task-c')).rejects.toThrow(
@@ -92,11 +108,30 @@ describe('SessionBridge.createWorkerSession', () => {
   })
 
   it('fails with an actionable error when the deployment has no sessionController', async () => {
-    const bridge = new SessionBridge({} as any)
+    // Deliberately a profile without the service, i.e. a partial Context.
+    const bridge = new SessionBridge({} as unknown as Context)
 
     await expect(bridge.createWorkerSession('task-a', 'worker-preset', '/w/task-a')).rejects.toThrow(
       /sessionController/,
     )
+  })
+
+  it('rejects an empty cwd instead of creating a misplaced session', async () => {
+    const { ctx, controller } = makeCtx()
+    const bridge = new SessionBridge(ctx)
+
+    await expect(bridge.createWorkerSession('task-a', 'worker-preset', '  ')).rejects.toThrow(/cwd/i)
+    expect(controller.create).not.toHaveBeenCalled()
+  })
+
+  it('rejects an empty agentPreset instead of falling back to the deployment default', async () => {
+    const { ctx, controller } = makeCtx()
+    const bridge = new SessionBridge(ctx)
+
+    await expect(bridge.createWorkerSession('task-a', '', '/w/task-a')).rejects.toThrow(
+      /agentPreset/i,
+    )
+    expect(controller.create).not.toHaveBeenCalled()
   })
 })
 
@@ -108,14 +143,15 @@ describe('SessionBridge.inject', () => {
     await bridge.inject('sess-1', 'hello')
 
     expect(controller.prompt).toHaveBeenCalledTimes(1)
-    const request = controller.prompt.mock.calls[0][0] as Record<string, unknown>
+    // `mock.calls` is nominally typed, so no cast is needed here.
+    const request = controller.prompt.mock.calls[0][0]
     expect(request).toMatchObject({
       sessionId: 'sess-1',
       mode: 'queue',
       content: [{ type: 'text', text: 'hello' }],
     })
     expect(typeof request.requestId).toBe('string')
-    expect((request.requestId as string).length).toBeGreaterThan(0)
+    expect(request.requestId.length).toBeGreaterThan(0)
     // The Host requires an AbortSignal as the second argument.
     expect(controller.prompt.mock.calls[0][1]).toBeInstanceOf(AbortSignal)
   })
@@ -126,7 +162,7 @@ describe('SessionBridge.inject', () => {
 
     await bridge.inject('sess-1', 'multi\nline 内容')
 
-    const request = controller.prompt.mock.calls[0][0] as { content: unknown }
+    const request = controller.prompt.mock.calls[0][0]
     expect(request.content).toEqual([{ type: 'text', text: 'multi\nline 内容' }])
     expect(Array.isArray(request.content)).toBe(true)
   })
@@ -138,9 +174,42 @@ describe('SessionBridge.inject', () => {
     await bridge.inject('sess-1', 'first')
     await bridge.inject('sess-1', 'second')
 
-    const first = (controller.prompt.mock.calls[0][0] as { requestId: string }).requestId
-    const second = (controller.prompt.mock.calls[1][0] as { requestId: string }).requestId
+    const first = controller.prompt.mock.calls[0][0].requestId
+    const second = controller.prompt.mock.calls[1][0].requestId
     expect(first).not.toBe(second)
+  })
+
+  it('defaults to queue mode so a running turn is never interrupted', async () => {
+    const { ctx, controller } = makeCtx()
+    const bridge = new SessionBridge(ctx)
+
+    await bridge.inject('sess-1', 'hello')
+
+    expect(controller.prompt.mock.calls[0][0].mode).toBe('queue')
+  })
+
+  it('passes steer through when the caller asks to redirect a running turn', async () => {
+    const { ctx, controller } = makeCtx()
+    const bridge = new SessionBridge(ctx)
+
+    await bridge.inject('sess-1', 'x', 'steer')
+
+    expect(controller.prompt).toHaveBeenCalledTimes(1)
+    const request = controller.prompt.mock.calls[0][0]
+    expect(request.mode).toBe('steer')
+    // The rest of the shape is identical to the queue path.
+    expect(request).toMatchObject({
+      sessionId: 'sess-1',
+      content: [{ type: 'text', text: 'x' }],
+    })
+  })
+
+  it('rejects an empty sessionId instead of prompting a blank target', async () => {
+    const { ctx, controller } = makeCtx()
+    const bridge = new SessionBridge(ctx)
+
+    await expect(bridge.inject('', 'hello')).rejects.toThrow(/sessionId/i)
+    expect(controller.prompt).not.toHaveBeenCalled()
   })
 
   it('rejects empty content instead of sending a whitespace-only prompt', async () => {
@@ -153,7 +222,7 @@ describe('SessionBridge.inject', () => {
 
   it('rejects when the host does not acknowledge the prompt', async () => {
     const { ctx, controller } = makeCtx()
-    controller.prompt.mockResolvedValueOnce({ accepted: false } as any)
+    controller.prompt.mockResolvedValueOnce({ accepted: false } as unknown as SessionPromptValue)
     const bridge = new SessionBridge(ctx)
 
     await expect(bridge.inject('sess-1', 'hello')).rejects.toThrow(/prompt/i)
@@ -183,7 +252,9 @@ describe('SessionBridge.resolveAgent', () => {
 
   it('throws the host failure instead of returning a silent error result', async () => {
     const { ctx, controller } = makeCtx()
-    controller.resolveAgent.mockResolvedValueOnce({ error: { message: 'Session not found' } } as any)
+    controller.resolveAgent.mockResolvedValueOnce({
+      error: { message: 'Session not found' },
+    } as unknown as ApiSessionAgentResult)
     const bridge = new SessionBridge(ctx)
 
     await expect(bridge.resolveAgent('gone')).rejects.toThrow(/Session not found/)

@@ -7,122 +7,72 @@
  * themselves. Keeping the risk here also keeps the class free of store/tools
  * imports: it is a thin adapter, not business logic.
  *
- * Shapes below were taken from `research/api-contract.md` §"最高风险结论" and
- * re-verified against the installed declaration files of
- * `@deepseek-ai/dsh-api-session-controller@0.2.1-rc.5` (the version pnpm
- * resolves for this workspace):
+ * Nominal types: request/response shapes come straight from
+ * `@deepseek-ai/dsh-api-session-controller` (installed 0.2.1-rc.5), whose
+ * declaration augments Cordis with `interface Context { sessionController:
+ * SessionController }`. Nothing here mirrors a DSH shape, so a future `.d.ts`
+ * change to `SessionCreateRequest`/`SessionPromptRequest` becomes a compile
+ * error instead of a silent runtime break.
  *
+ * Contract facts pinned by those types:
  * - `SessionCreateRequest = { workspaceId?, cwd?, sessionId?, agentPreset? }`
  *   — there is NO `title` field; `cwd` is exclusive with `workspaceId`.
- * - `SessionCreateValue = { sessionId, agentPreset? }`.
  * - `SessionPromptRequest = { requestId, sessionId, mode: 'queue'|'steer',
  *   content: PromptContentPart[], clientTimeZone? }` — `requestId` is
- *   caller-minted and required; `prompt(request, signal)` takes a REQUIRED
- *   AbortSignal as its second argument; `content` is an array of content
- *   parts, not a string.
- * - `SessionPromptValue = { accepted: true }`.
- * - `cancel({ sessionId })` is synchronous and returns `{ accepted: true }`.
- * - `rename({ sessionId, title })` is the only way to set a title.
- * - `resolveAgent(sessionId)` returns `ApiSessionAgentResult = { agent } |
- *   { error }`.
+ *   caller-minted and required, `content` is a part array, and `prompt(request,
+ *   signal)` takes a REQUIRED AbortSignal.
+ * - `cancel({ sessionId })` is synchronous; `rename({ sessionId, title })` is
+ *   the only way to set a title; `resolveAgent` returns `{ agent } | { error }`.
  *
  * Form used: the Host SERVICE (`ctx.sessionController.*`), not the Remote
- * namespace (`ctx.remote.session.*`). This class already holds a `Context`,
- * and the service methods are the documented Host-side equivalent of the
- * Remote ones; going through `ctx.remote` would require a Remote transport
- * binding the Router does not own.
+ * namespace (`ctx.remote.session.*`). This class already holds a `Context`, and
+ * the service methods are the documented Host-side equivalent; the Remote
+ * namespace would need a transport binding the Router does not own.
  *
- * Fallback path (documented, NOT implemented here — see the report):
- * `research/api-contract.md` offers `ctx.subagents.sendMessage(senderAgent,
- * childSessionId, ContentBlock[], { signal })` if create/prompt are
- * unavailable. It is not wired up because its `senderAgent` argument cannot be
- * supplied through this class's fixed public signatures, and turning Workers
- * into subagents changes them from top-level Sessions into Router sub-sessions
- * (an intentional spec §16 decision that is not this task's call). When the
- * service is missing, the class fails fast with an error that names this
- * fallback so the decision stays visible.
+ * Fallback path (documented, NOT implemented — see the task-5 report):
+ * `ctx.subagents.sendMessage(senderAgent, childSessionId, ContentBlock[],
+ * { signal })` per research/api-contract.md. It is not wired up because its
+ * `senderAgent` cannot be supplied through this class's fixed public
+ * signatures, and turning Workers into subagents changes them from top-level
+ * Sessions into Router sub-sessions (a spec §16 decision, not this task's
+ * call). When the service is missing, the class fails fast with an error that
+ * names this fallback so the decision stays visible.
  */
 import type { Context } from '@deepseek-ai/cordis'
+import type {
+  SessionController,
+  SessionCreateRequest,
+  SessionPromptRequest,
+  SessionRequestId,
+} from '@deepseek-ai/dsh-api-session-controller'
+import type { SessionId as HostSessionId } from '@deepseek-ai/dsh-session'
 import { randomBytes } from 'node:crypto'
 
+/**
+ * Public session identity, kept as a plain `string` by this plugin's contract
+ * (brief: `export type SessionId = string`). The Host brands its own
+ * `SessionId`, so the bridge is the single conversion point — see
+ * {@link asHostSessionId}. Keeping the plain alias keeps Tasks 6/7 ergonomic:
+ * they hold ids in `Task.workerSessionId: string` and must not have to brand
+ * values at every call site.
+ */
 export type SessionId = string
-
-/** `SessionPromptRequest.mode` — delivery choice for one inbox prompt. */
-export type PromptMode = 'queue' | 'steer'
-
-/**
- * Structural mirror of `SessionCreateRequest` (no `title`, by contract).
- * Declared locally so this module stays importable without pulling the whole
- * DSH declaration graph into the plugin's compile face.
- */
-export interface SessionCreateRequestLike {
-  workspaceId?: string
-  cwd?: string
-  sessionId?: string
-  agentPreset?: string
-}
-
-/** Structural mirror of `SessionCreateValue`. */
-export interface SessionCreateValueLike {
-  sessionId: SessionId
-  agentPreset?: string
-}
-
-/** Structural mirror of the text member of `PromptContentPart`. */
-export interface TextContentPart {
-  type: 'text'
-  text: string
-}
-
-/** Structural mirror of `SessionPromptRequest`. */
-export interface SessionPromptRequestLike {
-  requestId: string
-  sessionId: SessionId
-  mode: PromptMode
-  content: readonly TextContentPart[]
-  clientTimeZone?: string
-}
-
-/** Structural mirror of `SessionPromptValue`. */
-export interface SessionPromptValueLike {
-  accepted: true
-}
-
-/** Structural mirror of `SessionRenameRequest`. */
-export interface SessionRenameRequestLike {
-  sessionId: SessionId
-  title: string
-}
-
-/** Structural mirror of `ApiSessionAgentResult`: a live Agent or a failure. */
-export type ApiSessionAgentResultLike = { agent: unknown } | { error: unknown }
-
-/**
- * The slice of the Host `sessionController` service this bridge depends on.
- * Every method matches the installed Host declaration; `rename` stays optional
- * so a deployment without it degrades to an actionable error instead of a
- * `TypeError`.
- */
-export interface SessionControllerLike {
-  create(request: SessionCreateRequestLike): Promise<SessionCreateValueLike>
-  prompt(request: SessionPromptRequestLike, signal: AbortSignal): Promise<SessionPromptValueLike>
-  cancel(request: { sessionId: SessionId }): { accepted: true }
-  rename?(request: SessionRenameRequestLike): Promise<{ title: string; seq: number }>
-  resolveAgent(sessionId: SessionId): Promise<ApiSessionAgentResultLike>
-}
-
-/** The Host context shape this class consumes. */
-interface SessionBridgeHost {
-  sessionController?: SessionControllerLike
-}
 
 /**
  * Mint the caller-side prompt identity (`SessionRequestId`) for one inject.
- * The contract types it as an opaque string and does not publish a format
+ * The contract types it as an opaque string and publishes no format
  * (api-contract.md §未决 4), so a random, practically collision-free id is
- * used; uniqueness per call is what the Host reconciles against.
+ * used; per-call uniqueness is what the Host reconciles against.
  */
-const mintRequestId = (): string => `req-${randomBytes(8).toString('hex')}`
+const mintRequestId = (): SessionRequestId => `req-${randomBytes(8).toString('hex')}` as SessionRequestId
+
+/**
+ * Present a public plain-string id as the Host's branded `SessionId`.
+ * The brand is compile-time only, so this is a no-op at runtime (it is exactly
+ * what `brandString` from `@deepseek-ai/dsh-brand` does, which is not a direct
+ * dependency of this plugin). This is the only cast in the module.
+ */
+const asHostSessionId = (sessionId: SessionId): HostSessionId => sessionId as HostSessionId
 
 /** Turn any thrown/returned Host failure into a readable message. */
 const describeFailure = (error: unknown): string => {
@@ -141,12 +91,11 @@ export class SessionBridge {
   constructor(private readonly ctx: Context) {}
 
   /**
-   * Resolve the Host session service, or fail with an error that names the
-   * documented `subagents.sendMessage` fallback.
+   * The Host session service, or a fail-fast error that names the documented
+   * `subagents.sendMessage` fallback.
    */
-  private host(): SessionControllerLike {
-    const host = this.ctx as unknown as SessionBridgeHost
-    const controller = host?.sessionController
+  private host(): SessionController {
+    const controller = this.ctx.sessionController
     if (!controller) {
       throw new Error(
         'SessionBridge: ctx.sessionController is unavailable in this deployment. ' +
@@ -163,14 +112,28 @@ export class SessionBridge {
    *
    * `taskId` is part of the public contract for attribution/diagnostics but is
    * deliberately NOT sent to the Host: `SessionCreateRequest` has no `title`
-   * field, and `cwd`+`workspaceId` are the only placement inputs. Set a title
+   * field, and `cwd`/`workspaceId` are the only placement inputs. Set a title
    * afterwards with {@link rename}.
    */
   async createWorkerSession(taskId: string, preset: string, cwd: string): Promise<SessionId> {
+    if (typeof taskId !== 'string' || taskId.trim().length === 0) {
+      throw new Error('SessionBridge.createWorkerSession: taskId must be a non-empty string')
+    }
+    if (typeof preset !== 'string' || preset.trim().length === 0) {
+      throw new Error(
+        `SessionBridge.createWorkerSession: agentPreset must be a non-empty string for task "${taskId}"`,
+      )
+    }
+    if (typeof cwd !== 'string' || cwd.trim().length === 0) {
+      throw new Error(
+        `SessionBridge.createWorkerSession: cwd must be a non-empty string for task "${taskId}"`,
+      )
+    }
+
     const controller = this.host()
     // SessionCreateRequest: { workspaceId?, cwd?, sessionId?, agentPreset? }.
     // Exactly `agentPreset` + `cwd` — never `title`, never `workspaceId`.
-    const request: SessionCreateRequestLike = { agentPreset: preset, cwd }
+    const request: SessionCreateRequest = { agentPreset: preset, cwd }
     const value = await controller.create(request)
     if (!value || typeof value.sessionId !== 'string' || value.sessionId.length === 0) {
       throw new Error(
@@ -188,7 +151,14 @@ export class SessionBridge {
    * requires both. `mode` defaults to `'queue'` (never interrupts a running
    * turn); pass `'steer'` to redirect one.
    */
-  async inject(sessionId: SessionId, content: string, mode: PromptMode = 'queue'): Promise<void> {
+  async inject(
+    sessionId: SessionId,
+    content: string,
+    mode: 'queue' | 'steer' = 'queue',
+  ): Promise<void> {
+    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+      throw new Error('SessionBridge.inject: sessionId must be a non-empty string')
+    }
     // SessionPromptRequest.content: "At least one non-whitespace text part or
     // attachment." Fail here rather than at the Host.
     if (typeof content !== 'string' || content.trim().length === 0) {
@@ -197,13 +167,16 @@ export class SessionBridge {
           'non-whitespace text part',
       )
     }
+
     const controller = this.host()
-    const request: SessionPromptRequestLike = {
+    const request: SessionPromptRequest = {
       requestId: mintRequestId(),
-      sessionId,
+      sessionId: asHostSessionId(sessionId),
       mode,
       content: [{ type: 'text', text: content }],
     }
+    // The signal bounds admission only, and this fixed signature has no caller
+    // cancellation to forward, so it deliberately never aborts.
     const value = await controller.prompt(request, new AbortController().signal)
     if (!value || value.accepted !== true) {
       throw new Error(
@@ -217,7 +190,7 @@ export class SessionBridge {
    * (`SessionCancelRequest = { sessionId }`).
    */
   cancel(sessionId: SessionId): void {
-    this.host().cancel({ sessionId })
+    this.host().cancel({ sessionId: asHostSessionId(sessionId) })
   }
 
   /**
@@ -232,7 +205,7 @@ export class SessionBridge {
           'titles cannot be set from a create request (SessionCreateRequest has no title field).',
       )
     }
-    await controller.rename({ sessionId, title })
+    await controller.rename({ sessionId: asHostSessionId(sessionId), title })
   }
 
   /**
@@ -243,11 +216,14 @@ export class SessionBridge {
    */
   async resolveAgent(sessionId: SessionId): Promise<unknown> {
     const controller = this.host()
-    const result = await controller.resolveAgent(sessionId)
+    const result = await controller.resolveAgent(asHostSessionId(sessionId))
     if (result && typeof result === 'object' && 'agent' in result) {
-      return (result as { agent: unknown }).agent
+      return result.agent
     }
-    const failure = result && typeof result === 'object' ? (result as { error?: unknown }).error : result
+    // Defensive: a null/undefined result (Host/version skew) must not reach a
+    // bare `in` operator, which throws on non-objects.
+    const failure =
+      result && typeof result === 'object' && 'error' in result ? result.error : result
     throw new Error(
       `SessionBridge.resolveAgent: could not resolve an Agent for session "${sessionId}": ` +
         describeFailure(failure),
