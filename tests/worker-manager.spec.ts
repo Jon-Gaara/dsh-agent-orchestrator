@@ -470,6 +470,34 @@ describe('WorkerManager.deliver', () => {
 
     await expect(h.manager.deliver(t.id, 'x')).rejects.toThrow(/no worker session/)
   })
+
+  // CRITICAL #3: `complete()` and `sessionOf()` must agree on liveness. A
+  // Worker that reported `ready` is DONE but its session is still ALIVE, so an
+  // `attach` (which revives the Task to `running`) must actually deliver the
+  // message into that session. Before the fix `complete()` marked the
+  // assignment `ended` while keeping the session id, so `launch` early-returned
+  // (a session id existed) and the Input was recorded but never injected.
+  it('delivers into a task that reported ready and was then attached', async () => {
+    const h = makeHarness()
+    const t = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    await h.manager.launch(t.id)
+    const sessionId = h.store.getTask(t.id)!.assignments[0].workerSessionId!
+    // The Worker reports `ready`: the phase is finished, the session is alive.
+    h.store.setReport(t.id, { kind: 'ready', summary: 'done', producedAt: Date.now() })
+    h.store.transition(t.id, 'ready', 'worker')
+    h.manager.complete(t.id)
+
+    // `attach` revives the Task to `running` (routeDecision) and the tool layer
+    // launches it — the launch must NOT be a no-op, and the follow-up must
+    // reach the SAME worker session.
+    h.store.transition(t.id, 'running', 'router')
+    await h.manager.launch(t.id)
+    h.bridge.inject.mockClear()
+    await h.manager.deliver(t.id, '再补一条')
+
+    expect(h.bridge.inject).toHaveBeenCalledWith(sessionId, '再补一条')
+    expect(h.store.getTask(t.id)!.inputs.map(i => i.content)).toContain('再补一条')
+  })
 })
 
 describe('buildAssignment', () => {

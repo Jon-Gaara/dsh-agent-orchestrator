@@ -264,8 +264,39 @@ describe('end-to-end in-memory flow', () => {
     expect(slots.runningCount()).toBe(1)
   })
 
-  it('a human-stopped task is never delivered to and never relaunched', async () => {
+  // CRITICAL #3: `complete()` and `sessionOf()` must agree on liveness. After a
+  // terminal report the Worker's session is still ALIVE, so a follow-up
+  // (the Fast Path / an attach) must be INJECTED into it — not merely
+  // recorded as an Input while the delivery silently no-ops.
+  it('a task that reported ready still receives a follow-up in its live session', async () => {
     const { ctx, controller } = makeCtx()
+    const config = cfg()
+    const store = new TaskStore()
+    const slots = new WorkerSlots(config.maxWorkers)
+    const bridge = new SessionBridge(ctx)
+    const workerManager = new WorkerManager({ ctx, store, slots, bridge, config })
+    const relay = new ReportRelay(store, bridge, 'router-session', workerManager)
+    const deps: ToolDeps = {
+      store, slots, bridge, relay, workerManager,
+      routerSessionId: 'router-session', config, onError: (e) => { throw e },
+    }
+
+    const r = routeDecision({ sourceRef: 'm1', kind: 'accept', title: '任务一', type: 'general' }, store)
+    await workerManager.launch(r.taskId!)
+    const sessionId = store.getTask(r.taskId!)!.assignments[0].workerSessionId!
+
+    // The Worker reports `ready`: complete() releases the slot but the session
+    // is still alive.
+    await relay.submit(r.taskId!, { kind: 'ready', summary: '完成', producedAt: Date.now() })
+    expect(slots.runningCount()).toBe(0)
+
+    // A follow-up to that task is delivered INTO the live session.
+    const fp = await handleFastPath(`@${r.taskId} 再加一个开关`, undefined, deps)
+    expect(fp).toBe('fan-out')
+    expect(injected(controller, sessionId)).toContain(`@${r.taskId} 再加一个开关`)
+  })
+
+  it('a human-stopped task is never delivered to and never relaunched', async () => {    const { ctx, controller } = makeCtx()
     const config = cfg()
     const store = new TaskStore()
     const slots = new WorkerSlots(config.maxWorkers)

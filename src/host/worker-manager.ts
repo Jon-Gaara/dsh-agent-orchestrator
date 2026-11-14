@@ -141,9 +141,24 @@ export const isTransientFailure = (error: unknown): boolean => {
 // import sites (tests/worker-manager.spec.ts) stay valid.
 export { buildAssignment } from './prompts.ts'
 
+/**
+ * The LIVE Worker session of a Task, if any.
+ *
+ * THIS is the single definition of liveness (CRITICAL #3). An assignment is
+ * live while it holds a session id and was not ended — `complete()` no longer
+ * marks an assignment `ended` (the slot ledger, not that marker, owns slot
+ * ownership), so a Worker that reported `ready` keeps a DELIVERABLE session:
+ * an `attach` revives the Task and the message must actually reach the
+ * Worker instead of being recorded and dropped.
+ *
+ * `stop()` and a failed launch DO end the assignment (they cancel the
+ * session), so a stopped or dead Worker is never "live".
+ */
 const sessionOf = (task: Task): SessionId | undefined => {
   for (const assignment of task.assignments) {
-    if (assignment.workerSessionId) return assignment.workerSessionId
+    if (assignment.workerSessionId && assignment.state !== 'ended') {
+      return assignment.workerSessionId
+    }
   }
   return undefined
 }
@@ -353,12 +368,14 @@ export class WorkerManager {
    * does NOT cancel the Session, because the panel still links to it.
    */
   complete(taskId: string): void {
-    const task = this.requireTask(taskId)
-    const assignment = task.assignments[0]
-    if (assignment && assignment.state === 'running') {
-      assignment.state = 'ended'
-      assignment.endedAt = Date.now()
-    }
+    // An unknown Task is an error (the caller must name a real Task).
+    this.requireTask(taskId)
+    // The assignment is NOT marked `ended` here (CRITICAL #3). Slot ownership
+    // is tracked solely by the `held` ledger, so the `ended` marker was
+    // redundant — and harmful: it made `sessionOf()` report "no live session"
+    // for a Worker that is still alive, so an `attach` recorded an Input that
+    // was never injected. A Worker that reported `ready` keeps its session:
+    // `stop()` is what ends it (and cancels it).
     this.releaseSlot(taskId)
   }
 
