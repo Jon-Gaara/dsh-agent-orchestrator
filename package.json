@@ -16,6 +16,7 @@
   },
   "files": [
     "lib",
+    "prompts",
     "cordis.patch.yml",
     "locale/*.json",
     "README.md",
