@@ -73,7 +73,6 @@ export class ReportRelay {
       // still notifies once the session is known. `complete()` runs here AND in
       // the notification path below: idempotent by design, and the count stays
       // bounded at one per submit.
-      const terminal = TERMINAL_KINDS.includes(report.kind)
       if (terminal) this.workerManager?.complete(taskId)
       return
     }
