@@ -1,10 +1,12 @@
 import { defineConfig } from 'tsdown'
 
-// Entry files (src/index.ts, src/client/index.tsx) are wired by later tasks.
-// Every @deepseek-ai/dsh-* package is a peer and must stay external.
+// Host half only. The Client half is built separately by tsdown.client.config.ts
+// as a flat `lib/client.js` IIFE script (the DSH web shell loads client bundles
+// as classic scripts; a `.mjs` with `export {}` fails to parse there).
 export default defineConfig({
-  entry: ['src/index.ts', 'src/client/index.tsx'],
+  entry: ['src/index.ts'],
   outDir: 'lib',
+  clean: false,
   format: 'esm',
   dts: true,
   external: [

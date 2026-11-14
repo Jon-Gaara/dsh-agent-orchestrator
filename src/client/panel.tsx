@@ -21,7 +21,7 @@ import type { PanelSnapshot, PanelTask } from '../types.ts'
  *
  * Re-exported from THIS module so the Client half (`index.tsx`), the tests
  * and any other consumer have ONE entry point for it — the built
- * `lib/client/index.mjs` imports `setReact` from `./panel.tsx`, so it must be
+ * `lib/client.js` imports `setReact` from `./panel.tsx`, so it must be
  * exported here (a missing export is a hard build error, not a runtime one).
  */
 export { setReact } from './react.ts'

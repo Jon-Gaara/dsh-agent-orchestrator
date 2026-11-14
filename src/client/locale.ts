@@ -11,7 +11,7 @@
  *
  * The JSON form is the conventional one for `ctx.locale.register(ns, dicts)`
  * (the shipped ui-sidebar registers flat `{ key: string }` dictionaries), and
- * the JSON is INLINED into `lib/client/index.mjs` at build time, so the built
+ * the JSON is INLINED into `lib/client.js` at build time, so the built
  * browser module stays self-contained (no runtime JSON import that the
  * browser module table could not serve).
  */

@@ -40,11 +40,11 @@
  * stray ESM export would make the built file differ in shape from the shipped
  * Client modules.
  */
-import { PanelContainer, type HostActions } from './host.tsx'
-import { setReact } from './panel.tsx'
-import { LOCALE_NS, en, zh, type PanelKey } from './locale.ts'
-import { openWorker, selectTarget, snapshot, stopTask, viewReport, viewSource } from './api.ts'
-import type { ClientContext } from './types-client.ts'
+import { PanelContainer, type HostActions } from './client/host.tsx'
+import { setReact } from './client/panel.tsx'
+import { LOCALE_NS, en, zh, type PanelKey } from './client/locale.ts'
+import { openWorker, selectTarget, snapshot, stopTask, viewReport, viewSource } from './client/api.ts'
+import type { ClientContext } from './client/types-client.ts'
 
 /** The panel id / main-slot key of this package. */
 const PANEL_ID = 'super-agent'
