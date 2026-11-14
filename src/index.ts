@@ -180,30 +180,10 @@ export async function apply(
     config: cfg,
     onError: recordError,
   }
-  const workerDeps: ToolDeps = {
-    ...routerDeps,
-    onSlowPath: (content, sourceRef) => {
-      // IMPORTANT #7: the requeued message goes to the Router session, which
-      // is where the model authors `router_route` items. It is never attached
-      // back to the origin task (router_route refuses that with
-      // handbackOrigin). Before the Router session is identified the message
-      // is QUEUED (mirroring ReportRelay's "do not consume the dedup key"
-      // behaviour) instead of dropped, and every inject is observed so a
-      // bridge throw (empty id / whitespace / host refusal) is surfaced.
-      const sessionId = runtime.routerSessionId
-      if (!sessionId) {
-        slowPathQueue.push({ content, sourceRef })
-        return
-      }
-      void bridge
-        .inject(sessionId, JSON.stringify({ type: 'slow-path', sourceRef, content }))
-        .catch(recordError)
-    },
-  }
 
   // IMPORTANT #7: handed-back messages that arrive before Router
   // identification are queued (never dropped) and flushed once the session is
-  // known.
+  // known. Declared BEFORE `workerDeps` (whose `onSlowPath` closes over it).
   const slowPathQueue: Array<{ content: string; sourceRef: string }> = []
   const flushSlowPath = (): void => {
     const sessionId = runtime.routerSessionId
@@ -214,6 +194,26 @@ export async function apply(
         .inject(sessionId, JSON.stringify({ type: 'slow-path', sourceRef, content }))
         .catch(recordError)
     }
+  }
+  const workerDeps: ToolDeps = {
+    ...routerDeps,
+    onSlowPath: (content, sourceRef) => {
+      // The requeued message goes to the Router session, which is where the
+      // model authors `router_route` items. It is never attached back to the
+      // origin task (router_route refuses that with handbackOrigin). Before
+      // the Router session is identified the message is QUEUED (mirroring
+      // ReportRelay's "do not consume the dedup key" behaviour) instead of
+      // dropped, and every inject is observed so a bridge throw (empty id /
+      // whitespace / host refusal) is surfaced.
+      const sessionId = runtime.routerSessionId
+      if (!sessionId) {
+        slowPathQueue.push({ content, sourceRef })
+        return
+      }
+      void bridge
+        .inject(sessionId, JSON.stringify({ type: 'slow-path', sourceRef, content }))
+        .catch(recordError)
+    },
   }
 
   const toolDefs = [
