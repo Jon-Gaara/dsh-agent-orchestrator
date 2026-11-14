@@ -3,10 +3,11 @@
  * `src/index.ts` (a `tools.restrict({ deny })` mask on the agent's own
  * `agent.ctx`), so a Router session never sees `worker_*`.
  *
- * All three tools are worker-scoped reads/writes of the caller's own task:
+ * All three tools are worker-scoped writes of the caller's own task:
  * `deps.actingTaskId` (set by the plugin entry from the worker session
  * binding) is the task a Worker acts on. A tool call naming a different task is
- * refused rather than executed.
+ * refused — see {@link ownTask} below, which mirrors `router_read`'s
+ * `forbidden` pattern on the read side (router-tools.ts).
  */
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
@@ -41,6 +42,24 @@ const parse = <S extends z.ZodType>(schema: S, args: unknown): z.infer<S> =>
 export function makeWorkerTools(deps: ToolDeps): { defs: ToolDefinition[] } {
   const { store } = deps
 
+  /**
+   * Worker scoping, the write-side mirror of `router_read`'s `forbidden` check
+   * in router-tools.ts: a Worker session is bound to ONE task
+   * (`deps.actingTaskId`, set by the plugin entry from the session binding), so
+   * a tool call naming another task is refused instead of being executed.
+   *
+   * The check is deliberately independent of existence: a foreign taskId is
+   * refused whether or not that task exists, so the refusal carries no
+   * information about other tasks. The existing `task not found` / `terminal`
+   * refusals stay below it, for the caller's OWN task.
+   *
+   * `undefined` (a tool executed outside a worker session binding — tests, and
+   * any future non-worker call site) keeps the old permissive behaviour; the
+   * plugin entry only ever hands these defs to worker-preset agents.
+   */
+  const ownTask = (taskId: string): boolean =>
+    deps.actingTaskId === undefined || deps.actingTaskId === taskId
+
   const workerAck: ToolDefinition = {
     name: 'worker_ack',
     description: 'Acknowledge the assignment: mark it running so the Router knows work has started.',
@@ -52,6 +71,9 @@ export function makeWorkerTools(deps: ToolDeps): { defs: ToolDefinition[] } {
     output: { schema: jsonOutput, render: renderJson },
     async execute(args) {
       const { taskId } = parse(ackArgsSchema, args)
+      if (!ownTask(taskId)) {
+        return { refused: true, reason: `forbidden: worker for task ${deps.actingTaskId} may only act on its own task` }
+      }
       const task = store.getTask(taskId)
       if (!task) return { refused: true, reason: 'task not found' }
       const assignment = task.assignments[0]
@@ -82,6 +104,9 @@ export function makeWorkerTools(deps: ToolDeps): { defs: ToolDefinition[] } {
     output: { schema: jsonOutput, render: renderJson },
     async execute(args) {
       const { taskId, kind, summary, attention } = parse(reportArgsSchema, args)
+      if (!ownTask(taskId)) {
+        return { refused: true, reason: `forbidden: worker for task ${deps.actingTaskId} may only act on its own task` }
+      }
       const task = store.getTask(taskId)
       if (!task || store.isTerminal(taskId)) {
         throw new Error(`terminal: task ${taskId} is terminal or missing; reports are refused`)
@@ -120,6 +145,9 @@ export function makeWorkerTools(deps: ToolDeps): { defs: ToolDefinition[] } {
     output: { schema: jsonOutput, render: renderJson },
     async execute(args) {
       const { taskId, inputId, reason } = parse(handbackArgsSchema, args)
+      if (!ownTask(taskId)) {
+        return { refused: true, reason: `forbidden: worker for task ${deps.actingTaskId} may only act on its own task` }
+      }
       const result = handback(taskId, inputId, reason, store)
       if (result.requeue) {
         // The requeued message goes back to the Slow Path. It must NOT be

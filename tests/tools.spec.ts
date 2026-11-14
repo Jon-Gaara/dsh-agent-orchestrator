@@ -40,7 +40,17 @@ const makeTestDeps = (store: TaskStore, actingTaskId?: string): TestDeps => {
     resolveAgent: vi.fn(async () => ({})),
   }
   const workerManager = {
-    launch: vi.fn(async () => {}),
+    launch: vi.fn(async (taskId: string) => {
+      // The real WorkerManager attaches the session synchronously inside
+      // launch, before its first await; model that so the Fast Path's
+      // "is a session live yet?" check sees it.
+      const task = store.getTask(taskId)
+      if (task) {
+        const a = task.assignments[0]
+        a.workerSessionId = `ws-${taskId}`
+        a.state = 'running'
+      }
+    }),
     deliver: vi.fn(async () => {}),
     stop: vi.fn(),
     complete: vi.fn(),
@@ -168,7 +178,10 @@ describe('router_reply', () => {
     const { router_reply } = defsOf(deps, makeRouterTools)
     const out: any = await router_reply.execute({ purpose: 'answer', text: 'here is the answer' }, exec)
     expect(out.replied).toBe(true)
-    expect(deps.bridge.inject).toHaveBeenCalledWith('router-session', 'here is the answer')
+    expect(deps.bridge.inject).toHaveBeenCalledWith('router-session', expect.any(String))
+    const payload = JSON.parse(deps.bridge.inject.mock.calls[0][1] as string)
+    expect(payload.text).toBe('here is the answer')
+    expect(payload.purpose).toBe('answer')
   })
 
   it('passes humanAction through as structured question', async () => {
@@ -181,6 +194,92 @@ describe('router_reply', () => {
       humanAction: { question: 'which env?', options: ['staging', 'prod'] },
     }, exec)
     expect(out.humanAction.question).toBe('which env?')
+  })
+
+  it('injects a JSON envelope carrying purpose and humanAction', async () => {
+    const store = new TaskStore()
+    const deps = makeTestDeps(store)
+    const { router_reply } = defsOf(deps, makeRouterTools)
+    await router_reply.execute({
+      purpose: 'attention',
+      text: 'need input',
+      humanAction: { question: 'which env?', options: ['staging', 'prod'] },
+    }, exec)
+    expect(deps.bridge.inject).toHaveBeenCalledTimes(1)
+    const payload = JSON.parse(deps.bridge.inject.mock.calls[0][1] as string)
+    expect(payload).toMatchObject({
+      type: 'router-reply',
+      purpose: 'attention',
+      text: 'need input',
+      humanAction: { question: 'which env?', options: ['staging', 'prod'] },
+    })
+  })
+
+  it('injects an envelope without humanAction for a plain answer', async () => {
+    const store = new TaskStore()
+    const deps = makeTestDeps(store)
+    const { router_reply } = defsOf(deps, makeRouterTools)
+    await router_reply.execute({ purpose: 'answer', text: 'here is the answer' }, exec)
+    const payload = JSON.parse(deps.bridge.inject.mock.calls[0][1] as string)
+    expect(payload).toEqual({ type: 'router-reply', purpose: 'answer', text: 'here is the answer' })
+  })
+})
+
+describe('worker tools are scoped to their own task', () => {
+  it('worker_ack refuses a foreign task and leaves its assignment untouched', async () => {
+    const store = new TaskStore()
+    const mine = store.createTask({ text: 'mine', ref: 'r1' }, 'general')
+    const other = store.createTask({ text: 'other', ref: 'r2' }, 'general')
+    // `pending` is the state a fresh Task is created in, so `other` needs no
+    // transition: the assertion is that the foreign ack does NOT start it.
+    const deps = makeTestDeps(store, mine.id)
+    const { worker_ack } = defsOf(deps, makeWorkerTools)
+    const out: any = await worker_ack.execute({ taskId: other.id }, exec)
+    expect(out.refused).toBe(true)
+    expect(out.reason).toMatch(/forbidden/)
+    // The foreign task's assignment was NOT started by this Worker.
+    expect(store.getTask(other.id)!.assignments[0].state).toBe('pending')
+    // And its own task still works.
+    await worker_ack.execute({ taskId: mine.id }, exec)
+    expect(store.getTask(mine.id)!.assignments[0].state).toBe('running')
+  })
+
+  it('worker_report refuses a foreign task without recording a report', async () => {
+    const store = new TaskStore()
+    const mine = store.createTask({ text: 'mine', ref: 'r1' }, 'general')
+    const other = store.createTask({ text: 'other', ref: 'r2' }, 'general')
+    store.transition(other.id, 'running', 'router')
+    const deps = makeTestDeps(store, mine.id)
+    const { worker_report } = defsOf(deps, makeWorkerTools)
+    const out: any = await worker_report.execute({ taskId: other.id, kind: 'ready', summary: 'stolen' }, exec)
+    expect(out.refused).toBe(true)
+    expect(out.reason).toMatch(/forbidden/)
+    expect(store.getTask(other.id)!.latestReport).toBeUndefined()
+    expect(deps.relay.submit).not.toHaveBeenCalled()
+    // Its own task still reports.
+    store.transition(mine.id, 'running', 'router')
+    await worker_report.execute({ taskId: mine.id, kind: 'ready', summary: 'done' }, exec)
+    expect(deps.relay.submit).toHaveBeenCalledWith(mine.id, expect.objectContaining({ kind: 'ready' }))
+  })
+
+  it('worker_handback refuses a foreign task without requeueing it', async () => {
+    const store = new TaskStore()
+    const mine = store.createTask({ text: 'mine', ref: 'r1' }, 'general')
+    const other = store.createTask({ text: 'other', ref: 'r2' }, 'general')
+    store.transition(other.id, 'running', 'router')
+    const input = store.addInput(other.id, 'fan-out', 'the message')
+    const onSlowPath = vi.fn()
+    const deps = { ...makeTestDeps(store, mine.id), onSlowPath }
+    const { worker_handback } = defsOf(deps, makeWorkerTools)
+    const out: any = await worker_handback.execute({ taskId: other.id, inputId: input.id, reason: 'wrong task' }, exec)
+    expect(out.refused).toBe(true)
+    expect(out.reason).toMatch(/forbidden/)
+    expect(onSlowPath).not.toHaveBeenCalled()
+    // No handback disposition was recorded for the foreign task. (The `accept`
+    // disposition comes from createTask itself, so filter to the handback kinds.)
+    const kinds = store.listDispositions().map(d => d.kind)
+    expect(kinds).not.toContain('handback')
+    expect(kinds).not.toContain('handback-origin')
   })
 })
 
@@ -278,6 +377,22 @@ describe('Fast Path delivery', () => {
     const result = await handleFastPath('continue this', t.id, deps)
     expect(result).toBe('fan-out')
     expect(deps.workerManager.deliver).toHaveBeenCalledWith(t.id, 'continue this')
+  })
+
+  it('queues a wake instead of dropping the message when every slot is taken', async () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    store.transition(t.id, 'running', 'router')
+    const deps = makeTestDeps(store)
+    // A launch that only queues the task (pool full) leaves no live session.
+    vi.mocked(deps.workerManager.launch).mockImplementation(async () => {})
+    const result = await handleFastPath(`@${t.id} still here`, undefined, deps)
+    expect(result).toBe('fan-out')
+    // Not delivered (nowhere to deliver to), not lost: queued as a wake.
+    expect(deps.workerManager.deliver).not.toHaveBeenCalled()
+    expect(deps.slots.pendingCount()).toBe(1)
+    // And still recorded durably, so a later accept is idempotent.
+    expect(store.listDispositions().find(d => d.kind === 'fan-out')?.taskId).toBe(t.id)
   })
 })
 

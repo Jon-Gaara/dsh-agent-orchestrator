@@ -177,7 +177,17 @@ export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
     output: { schema: jsonOutput, render: renderJson },
     async execute(args) {
       const { purpose, text, humanAction } = parse(replyArgsSchema, args)
-      await deps.bridge.inject(deps.routerSessionId, text)
+      // A JSON envelope, mirroring ReportRelay's `worker-report` message: the
+      // Router model must see `purpose` and the structured `humanAction`
+      // question, not just the prose. The tool result still carries them too,
+      // but the tool result is consumed by the model that made the call — the
+      // envelope is what reaches the Router session's own turn.
+      await deps.bridge.inject(deps.routerSessionId, JSON.stringify({
+        type: 'router-reply',
+        purpose,
+        text,
+        ...(humanAction ? { humanAction } : {}),
+      }))
       return { replied: true, purpose, ...(humanAction ? { humanAction } : {}) }
     },
   }
@@ -195,8 +205,12 @@ export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
  * sourceRef is idempotent: `createTask` returns the fan-out target instead of
  * creating a duplicate Task. That is intentional, not a bug.
  *
- * A task with no live Worker session yet (e.g. a revived ready/failed task) is
- * launched first so the delivery has somewhere to land. `stopped` targets are
+ * Delivery order matters: a task with no live Worker session yet (a revived
+ * ready/failed task, or one still waiting for a slot) is launched first, so the
+ * message has somewhere to land. When the pool is full `launch` only QUEUES the
+ * task and no session exists, so the message is queued as a wake instead of
+ * being dropped — `WorkerManager.drainQueue` starts it as soon as a slot frees,
+ * and the recorded Input keeps it durable either way. `stopped` targets are
  * never delivered to; `slow` falls through to normal routing.
  */
 export async function handleFastPath(
@@ -207,11 +221,22 @@ export async function handleFastPath(
   const decision = decideFastPath(text, selectedTaskId, deps.store)
   if (decision.kind !== 'fan-out' || !decision.taskId) return decision.kind
   const { taskId } = decision
-  const task = deps.store.getTask(taskId)
-  if (task && !task.assignments.some(a => a.workerSessionId !== undefined && a.state !== 'ended')) {
-    await deps.workerManager.launch(taskId)
+  const hasLiveSession = (): boolean => {
+    const task = deps.store.getTask(taskId)
+    return task?.assignments.some(a => a.workerSessionId !== undefined && a.state !== 'ended') ?? false
   }
-  await deps.workerManager.deliver(taskId, text)
+  if (!hasLiveSession()) {
+    // `launch` rethrows on a real failure; the caller already knows the task is
+    // `failed` from the manager, so record the cause instead of swallowing it.
+    await deps.workerManager.launch(taskId).catch((error: unknown) => deps.onError?.(error))
+  }
+  if (hasLiveSession()) {
+    await deps.workerManager.deliver(taskId, text)
+  } else {
+    // Still no session (slot-full queue): the message must not be lost. Queue a
+    // wake so the task is started ahead of fresh accepts when a slot frees.
+    deps.slots.enqueueWake(taskId)
+  }
   // The source message's ref is the explicit reference when present, else the
   // panel selection is the routing source. recordFanOut writes BOTH the Input
   // and the fan-out Disposition, keeping the accept-idempotency invariant.

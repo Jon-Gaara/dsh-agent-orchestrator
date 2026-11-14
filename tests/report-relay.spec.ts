@@ -125,4 +125,62 @@ describe('ReportRelay', () => {
     const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
     await expect(relay.submit(t.id, report('ready'))).rejects.toThrow('inbox down')
   })
+
+  it('records the report and releases the slot when the Router session is not identified yet', async () => {
+    const store = new TaskStore()
+    const bridge = makeBridge()
+    const wm = makeWorkerManager()
+    // An empty reader: the Router session is learned at `agent/created` time,
+    // so a Worker can report before it is identified.
+    const relay = new ReportRelay(store, bridge, () => '', wm)
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    await relay.submit(t.id, report('ready', 5))
+    // The report is durable and the slot is freed...
+    expect(store.getTask(t.id)!.latestReport!.producedAt).toBe(5)
+    expect(wm.complete).toHaveBeenCalledWith(t.id)
+    // ...but nothing was injected into the empty session id.
+    expect(bridge.inject).not.toHaveBeenCalled()
+  })
+
+  it('notifies once the Router session becomes known, with the dedup key unconsumed', async () => {
+    const store = new TaskStore()
+    const bridge = makeBridge()
+    const wm = makeWorkerManager()
+    let routerSessionId = ''
+    const relay = new ReportRelay(store, bridge, () => routerSessionId, wm)
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    await relay.submit(t.id, report('ready', 1))
+    expect(bridge.inject).not.toHaveBeenCalled()
+    // The Router Agent is announced. A non-terminal kind always injects, and it
+    // now has a destination.
+    routerSessionId = 'router-42'
+    await relay.submit(t.id, report('progress', 2))
+    expect(bridge.inject).toHaveBeenCalledTimes(1)
+    expect(bridge.inject.mock.calls[0][0]).toBe('router-42')
+  })
+
+  it('still notifies the same terminal kind once the Router session is known', async () => {
+    const store = new TaskStore()
+    const bridge = makeBridge()
+    const wm = makeWorkerManager()
+    let routerSessionId = ''
+    const relay = new ReportRelay(store, bridge, () => routerSessionId, wm)
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    // Terminal report before identification: recorded + slot released, no inject,
+    // and the dedup key is NOT consumed.
+    await relay.submit(t.id, report('ready', 1))
+    expect(bridge.inject).not.toHaveBeenCalled()
+    expect(wm.complete).toHaveBeenCalledTimes(1)
+    routerSessionId = 'router-42'
+    // Same kind again: the deferred notification is now delivered exactly once,
+    // carrying the NEWER report.
+    await relay.submit(t.id, report('ready', 2))
+    expect(bridge.inject).toHaveBeenCalledTimes(1)
+    expect(bridge.inject.mock.calls[0][0]).toBe('router-42')
+    expect(JSON.parse(bridge.inject.mock.calls[0][1] as string).report.producedAt).toBe(2)
+    // `complete` ran in the skip branch and again here — idempotent by design,
+    // and the count stays bounded at one per submit.
+    expect(wm.complete).toHaveBeenCalledTimes(2)
+    expect(wm.complete).toHaveBeenCalledWith(t.id)
+  })
 })

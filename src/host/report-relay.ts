@@ -5,9 +5,13 @@
  * Rules this class owns:
  * - **Write-then-notify.** `submit` first persists the report on the Task via
  *   `store.setReport`, then injects ONE structured message
-   * (`{ type: 'worker-report', taskId, report }`) into the Router session. The
+ *   (`{ type: 'worker-report', taskId, report }`) into the Router session. The
  *   Router is never made to wait: there is no `job_output`, no sleep, no
  *   polling — the report simply arrives as an inbox message.
+ * - **A report never waits for the Router.** If the Router session has not been
+ *   identified yet (it is learned at `agent/created` time), the notification is
+ *   skipped — the report is recorded and the slot released regardless, and the
+ *   dedup key is left unconsumed so the same kind can still notify later.
  * - **Terminal-report dedup by `taskId:kind`.** A terminal report (`ready` /
  *   `blocked` / `failed`) must not produce a SECOND terminal notification for
  *   the same task+kind, so a Router that resumes a Task and gets the same
@@ -56,17 +60,34 @@ export class ReportRelay {
   async submit(taskId: string, report: Report): Promise<void> {
     // Throws TaskTerminalError for a stopped Task — surfaced, not swallowed.
     this.store.setReport(taskId, report)
-    const key = `${taskId}:${report.kind}`
+    const routerSessionId = this.sessionId()
     const terminal = TERMINAL_KINDS.includes(report.kind)
+    if (!routerSessionId) {
+      // The Router session is learned at `agent/created` time, so a report can
+      // arrive before it is identified (a Worker that reports before its Router
+      // Agent is announced). The report is recorded and the slot released, but
+      // the notification has nowhere to go: injecting into `''` would throw
+      // inside SessionBridge and lose the write, so it is skipped, not failed.
+      //
+      // The dedup key is deliberately NOT consumed, so the same terminal kind
+      // still notifies once the session is known. `complete()` runs here AND in
+      // the notification path below: idempotent by design, and the count stays
+      // bounded at one per submit.
+      const terminal = TERMINAL_KINDS.includes(report.kind)
+      if (terminal) this.workerManager?.complete(taskId)
+      return
+    }
+    const key = `${taskId}:${report.kind}`
     if (terminal && this.notified.has(key)) return
     if (terminal) {
       this.notified.add(key)
-      // Exactly one complete() per terminal kind; WorkerManager.complete is
-      // idempotent, but we keep the call site deduped too.
+      // Exactly one complete() per terminal kind within the notification path;
+      // WorkerManager.complete is idempotent, so the deferred-report path above
+      // may also have released it.
       this.workerManager?.complete(taskId)
     }
     await this.bridge.inject(
-      this.sessionId(),
+      routerSessionId,
       JSON.stringify({ type: 'worker-report', taskId, report }),
     )
   }

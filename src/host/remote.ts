@@ -18,6 +18,12 @@
  * production bundle (tsdown, TC39 decorators) would get the identical marker
  * from the decorator itself; this is the one place the two build paths must
  * agree, and they agree on the written artifact, not on syntax.
+ *
+ * `vitest.config.ts` sets `oxc.decorator.legacy: true` for the same reason this
+ * file exists: it only lets the transform PARSE the legacy decorator syntax
+ * found in the dependency graph — it does not make those decorators TC39, and
+ * it is not what makes these methods work. Recorded as an approved deviation
+ * (Task 8 review, fix round 1).
  */
 import { Context, Service } from '@deepseek-ai/cordis'
 import { TaskStore } from '../core/store.ts'
