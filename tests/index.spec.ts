@@ -3,9 +3,10 @@ import * as plugin from '../src/index.ts'
 import { TaskStore } from '../src/core/store.ts'
 import { makeTestCtx, mapKv, persisted, seedStore } from './fake-ctx.ts'
 
-const fireAgentCreated = (ctx: any, sessionId: string): void => {
+const fireAgentCreated = (fake: ReturnType<typeof makeTestCtx>, sessionId: string): void => {
+  const ctx = fake.ctx
   ctx.__listeners.get('agent/created').forEach((fn: any) =>
-    fn({ agent: { session: { id: sessionId }, ctx: {} } }))
+    fn({ agent: { session: { id: sessionId }, ctx: fake.agentCtxFor(sessionId) } }))
 }
 
 describe('plugin entry', () => {
@@ -61,29 +62,40 @@ describe('plugin entry', () => {
   })
 
   it('identifies the Router session from agent/created by preset, not a hardcoded id', async () => {
-    const { ctx, runtime } = await boot()
+    const fake = await boot()
+    const ctx = fake.ctx
+    const runtime = fake.runtime
     expect(ctx.__listeners.get('agent/created')).toHaveLength(1)
     // A worker-preset agent must NOT be taken as the Router session.
-    fireAgentCreated(ctx, 'ws-1')
+    fireAgentCreated(fake, 'ws-1')
     expect(runtime()!.routerSessionId).toBe('')
     // A router-preset agent is: the id comes from the session, never hardcoded.
-    fireAgentCreated(ctx, 'router-42')
+    fireAgentCreated(fake, 'router-42')
     expect(runtime()!.routerSessionId).toBe('router-42')
     // The first Router wins; a second one does not steal the role.
-    fireAgentCreated(ctx, 'router-99')
+    fireAgentCreated(fake, 'router-99')
     expect(runtime()!.routerSessionId).toBe('router-42')
   })
 
   it('scopes tools per preset with tools.restrict on the agent own context', async () => {
-    const { ctx, restrict } = await boot()
-    fireAgentCreated(ctx, 'ws-2')
-    expect(restrict).toHaveBeenCalledWith({ deny: ['router_route', 'router_read', 'router_reply'] })
-    fireAgentCreated(ctx, 'router-7')
-    expect(restrict).toHaveBeenCalledWith({ deny: ['worker_ack', 'worker_report', 'worker_handback'] })
+    const fake = await boot()
+    // The mask is applied on the AGENT's own scoped context: the runtime
+    // resolves `restrict`'s scope from the context the service is read through,
+    // so a plugin-global read would be rejected outright.
+    fireAgentCreated(fake, 'ws-2')
+    expect(fake.agentCtxFor('ws-2').tools.restrict)
+      .toHaveBeenCalledWith({ deny: ['router_route', 'router_read', 'router_reply'] })
+    fireAgentCreated(fake, 'router-7')
+    expect(fake.agentCtxFor('router-7').tools.restrict)
+      .toHaveBeenCalledWith({ deny: ['worker_ack', 'worker_report', 'worker_handback'] })
+    // The plugin never restricts through its own (global) context.
+    expect(fake.restrict).not.toHaveBeenCalled()
   })
 
   it('the panel selection becomes the Fast Path target', async () => {
-    const { ctx, runtime } = await boot()
+    const fake = await boot()
+    const ctx = fake.ctx
+    const runtime = fake.runtime
     await ctx.remote.routerWorkerPanel.selectTarget('task-abc')
     expect(runtime()!.selectedTaskId).toBe('task-abc')
   })

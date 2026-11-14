@@ -45,16 +45,6 @@ const renderJson = (_args: unknown, value: unknown) => [
   { type: 'text' as const, text: JSON.stringify(value) },
 ]
 
-const routeItemSchema = z.object({
-  sourceRef: z.string(),
-  kind: z.enum(['accept', 'attach', 'stop', 'ignore']),
-  title: z.string().optional(),
-  type: z.string().optional(),
-  targetTaskId: z.string().optional(),
-  routingNote: z.string().optional(),
-  reason: z.string().optional(),
-})
-
 const routeArgsSchema = z.object({ items: z.array(z.unknown()).min(1).max(20) })
 const readArgsSchema = z.object({
   resource: z.enum(['tasks', 'task', 'report', 'source']),

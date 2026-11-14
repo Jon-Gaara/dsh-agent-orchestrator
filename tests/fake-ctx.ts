@@ -37,6 +37,18 @@ export const makeTestCtx = (opts: {
   const kv = opts.kv ?? new Map<string, unknown>()
   const restrict = vi.fn(() => () => {})
   const services = new Map<string, unknown>()
+  /**
+   * Per-agent scoped contexts: `agentPresets.presetForSession` names a preset
+   * from the session id, and each agent's own `ctx.tools.restrict` is where the
+   * plugin scopes its tools (the runtime resolves the scope from the context
+   * the service is read through, so it must be the agent's, not the plugin's).
+   */
+  const agentCtxs = new Map<string, { tools: { restrict: ReturnType<typeof vi.fn> } }>()
+  const agentCtxFor = (sessionId: string | undefined) => {
+    const id = sessionId ?? 'anonymous'
+    if (!agentCtxs.has(id)) agentCtxs.set(id, { tools: { restrict: vi.fn(() => () => {}) } })
+    return agentCtxs.get(id)!
+  }
   const ctx = {
     tools: {
       register: vi.fn(() => () => {}),
@@ -82,6 +94,7 @@ export const makeTestCtx = (opts: {
         session?.id === undefined ? undefined
         : session.id.startsWith('router-') ? cfg.routerPreset
         : cfg.workerPreset,
+      agentCtxFor,
     },
     // Test-only seams: read by the spec, never by the plugin.
     __kv: kv,
@@ -99,6 +112,7 @@ export const makeTestCtx = (opts: {
     listeners,
     kv,
     services,
+    agentCtxFor,
     /** Read the live runtime the plugin built (Router session, selection). */
     runtime: () => ctx.__runtime,
   }

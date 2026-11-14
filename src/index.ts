@@ -206,21 +206,25 @@ export async function apply(
     }).agentPresets
     const preset = presets?.presetForSession?.(agent.session) ?? ''
     const agentCtx = (agent as unknown as { ctx: Context }).ctx
-    if (preset === cfg.routerPreset) {
-      if (!runtime.routerSessionId) {
-        runtime.routerSessionId = String((agent.session as { id?: unknown }).id ?? '')
-      }
+    // `restrict` resolves its scope from the CONTEXT the tools service is read
+    // through (`scopeOf(this.ctx)`), so it must be read from the agent's own
+    // scoped context — never the plugin's global one, which the runtime rejects
+    // with "requires a scoped context (agent.ctx)".
+    const agentTools = (agentCtx as unknown as { tools?: { restrict?: (f: unknown) => unknown } }).tools
+    const deny = preset === cfg.routerPreset
+      ? [...WORKER_TOOLS]
+      : preset === cfg.workerPreset ? [...ROUTER_TOOLS] : undefined
+    if (deny && agentTools?.restrict) {
       try {
-        ctx.tools.restrict.call(agentCtx, { deny: [...WORKER_TOOLS] })
+        agentTools.restrict({ deny })
       } catch (error) {
+        // A preset whose agent context exposes no scope (or an already-torn-down
+        // agent) must not fail the creation announcement.
         recordError(error)
       }
-    } else if (preset === cfg.workerPreset) {
-      try {
-        ctx.tools.restrict.call(agentCtx, { deny: [...ROUTER_TOOLS] })
-      } catch (error) {
-        recordError(error)
-      }
+    }
+    if (preset === cfg.routerPreset && !runtime.routerSessionId) {
+      runtime.routerSessionId = String((agent.session as { id?: unknown }).id ?? '')
     }
   })
 
