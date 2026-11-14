@@ -42,6 +42,11 @@ describe('WorkerSlots accounting', () => {
     expect(s.tryAcquire('launch')).toBe(true)
     expect(s.tryAcquire('human')).toBe(true) // only the extra slot is left
     s.release() // must free the extra, not the normal slot
+    // This is the assertion that makes the rule falsifiable: with extra-first
+    // ordering `running` is still 1, so a launch is refused; with normal-first
+    // ordering `running` dropped to 0 and the launch would be granted. The
+    // refusal consumes no slot, so the rest of the test is unaffected.
+    expect(s.tryAcquire('launch')).toBe(false)
     expect(s.tryAcquire('human')).toBe(true)
     expect(s.tryAcquire('human')).toBe(false)
     s.release()
