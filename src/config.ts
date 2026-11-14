@@ -24,7 +24,7 @@ const roleMapSchema = Schema.dict(Schema.object({
   modelTier: Schema.union(['light', 'strong']).default('strong'),
 })).default({ general: { promptFragment: '', toolAllowList: [], modelTier: 'strong' } })
 
-export const Config = Schema.object({
+const configSchema = Schema.object({
   maxWorkers: Schema.number().min(1).max(16).default(3),
   routerPreset: Schema.string().default('dsh-router-worker-router'),
   workerPreset: Schema.string().default('dsh-router-worker-worker'),
@@ -36,5 +36,19 @@ export const Config = Schema.object({
     attempts: Schema.number().default(3),
   }).default({ baseMs: 5000, maxMs: 300000, attempts: 3 }),
 })
+
+/**
+ * The plugin's config validator.
+ *
+ * The annotation is deliberate: `Schema.object()` returns
+ * `Schema<ObjectS<X>, ObjectT<X>>`, whose inferred type intersects cosmokit's
+ * `Dict`. `cosmokit` is a transitive dependency of schemastery, not a direct
+ * one, so emitting that inferred type in the generated `.d.ts` fails the
+ * build with TS2883 ("The inferred type of 'Config' cannot be named without a
+ * reference to 'Dict' … not portable"). Annotating the exported const with
+ * this local-only shape keeps the emitted declaration portable.
+ */
+export const Config: (input?: unknown) => PluginConfig = (input?: unknown) =>
+  configSchema(input as never) as PluginConfig
 
 export type { PluginConfig as RuntimeConfig }
