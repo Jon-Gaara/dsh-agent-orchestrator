@@ -10,10 +10,7 @@
       "types": "./lib/index.d.mts",
       "default": "./lib/index.mjs"
     },
-    "./client": {
-      "types": "./lib/client/index.d.mts",
-      "default": "./lib/client/index.mjs"
-    },
+    "./client": "./lib/client/index.mjs",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json"
   },
