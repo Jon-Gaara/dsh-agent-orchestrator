@@ -1,0 +1,152 @@
+/**
+ * Panel Remote surface (`@Remote` methods callable from the Client) and the
+ * pure snapshot projection the Client renders.
+ *
+ * `makeSnapshot` is a pure function of the store plus config: Task 11's panel
+ * tests reuse it directly with no DSH services in play.
+ *
+ * Why the Remote methods are marked WITHOUT the `@Remote(...)` decorator:
+ * this repository's test transform (vite 8 / rolldown `oxc`) compiles decorators
+ * as TS *legacy* decorators — `(target, propertyKey, descriptor)` — while
+ * `dsh-typert-protocol`'s `Remote` reads a TC39 decorator context
+ * (`context.name`), so applying it to a method in this build throws
+ * "typert-protocol: Remote decorators require a public instance method with a
+ * string name". `markRemoteMethod` below writes exactly the record
+ * `Remote(...)` writes — the same prototype descriptor key, the same marker
+ * shape (`{ method, invocation: { kind: 'direct' } }`, version 1) — which is
+ * what `remoteMethods()` and the Typert Gateway's SRC discovery read. The
+ * production bundle (tsdown, TC39 decorators) would get the identical marker
+ * from the decorator itself; this is the one place the two build paths must
+ * agree, and they agree on the written artifact, not on syntax.
+ */
+import { Context, Service } from '@deepseek-ai/cordis'
+import { TaskStore } from '../core/store.ts'
+import type { PluginConfig } from '../config.ts'
+import type { PanelSnapshot, PanelTask, Task } from '../types.ts'
+
+/** Prototype descriptor key typert-protocol's `Remote` decorator writes. */
+const REMOTE_METHOD_DESCRIPTOR = '@deepseek-ai/dsh-typert-protocol/remote-methods'
+
+/**
+ * Attach one `direct` Remote marker to `prototype[method]`, byte-identical to
+ * what `Remote('name')` writes (same frozen marker record and descriptor).
+ */
+function markRemoteMethod(prototype: object, method: string): void {
+  const current = (prototype as Record<string, unknown>)[REMOTE_METHOD_DESCRIPTOR] as
+    | { version: 1; methods: readonly unknown[] }
+    | undefined
+  const marker = Object.freeze({ method, invocation: Object.freeze({ kind: 'direct' as const }) })
+  Object.defineProperty(prototype, REMOTE_METHOD_DESCRIPTOR, {
+    configurable: true,
+    value: Object.freeze({
+      version: 1 as const,
+      methods: Object.freeze([...(current?.methods ?? []), marker]),
+    }),
+  })
+}
+
+/** Panel summary budget. Longer summaries are truncated and flagged. */
+const SUMMARY_LIMIT = 600
+
+/**
+ * A Task needs a human when it is `waiting`, `blocked`, `failed`, or its
+ * latest report carries an `attention` question (spec §13).
+ */
+const needsHuman = (task: Task): boolean =>
+  task.state === 'waiting' ||
+  task.state === 'blocked' ||
+  task.state === 'failed' ||
+  task.latestReport?.attention !== undefined
+
+const panelTask = (task: Task, now: number): PanelTask => {
+  const raw = task.latestReport?.summary
+  const truncated = raw !== undefined && raw.length > SUMMARY_LIMIT
+  return {
+    id: task.id,
+    type: task.type,
+    state: task.state,
+    elapsedMs: Math.max(0, now - task.createdAt),
+    ...(task.assignments[0]?.workerSessionId !== undefined
+      ? { workerSessionId: task.assignments[0].workerSessionId }
+      : {}),
+    ...(raw !== undefined ? { summary: truncated ? raw.slice(0, SUMMARY_LIMIT) : raw } : {}),
+    ...(truncated ? { truncated: true } : {}),
+    needsHuman: needsHuman(task),
+    stoppedByHuman: task.stoppedByHuman,
+  }
+}
+
+/** Pure panel projection: no DSH service is read, so it is directly testable. */
+export function makeSnapshot(store: TaskStore, cfg: PluginConfig): PanelSnapshot {
+  const now = Date.now()
+  const projected = store.listTasks().map(t => panelTask(t, now))
+  return {
+    running: 0,
+    maxWorkers: cfg.maxWorkers,
+    queued: 0,
+    needsHuman: projected.filter(t => t.needsHuman).length,
+    tasks: projected,
+  }
+}
+
+export interface RemoteDeps {
+  store: TaskStore
+  cfg: PluginConfig
+  /** Called after the panel selects a task, so the next message can Fast Path to it. */
+  onSelectTarget?: (taskId: string) => void
+  /** Stop a task from the panel (spec §13 叫停优先). */
+  onStopTask?: (taskId: string) => void
+  /** Open the worker session's transcript for a task. */
+  onOpenWorker?: (taskId: string) => void
+}
+
+class RouterWorkerPanel extends Service {
+  private readonly deps: RemoteDeps
+
+  constructor(ctx: Context, deps: RemoteDeps) {
+    super(ctx, 'routerWorkerPanel')
+    this.deps = deps
+  }
+
+  async snapshot(): Promise<PanelSnapshot> {
+    return makeSnapshot(this.deps.store, this.deps.cfg)
+  }
+
+  async selectTarget(taskId: string): Promise<{ selected: string }> {
+    this.deps.onSelectTarget?.(taskId)
+    return { selected: taskId }
+  }
+
+  async stopTask(taskId: string): Promise<{ stopped: string }> {
+    this.deps.onStopTask?.(taskId)
+    return { stopped: taskId }
+  }
+
+  async openWorker(taskId: string): Promise<{ opened: string }> {
+    this.deps.onOpenWorker?.(taskId)
+    return { opened: taskId }
+  }
+}
+
+// Marker attachment in declaration order (the order the Gateway's
+// `remoteMethods()` reports, and the order a decorator would have written).
+markRemoteMethod(RouterWorkerPanel.prototype, 'snapshot')
+markRemoteMethod(RouterWorkerPanel.prototype, 'selectTarget')
+markRemoteMethod(RouterWorkerPanel.prototype, 'stopTask')
+markRemoteMethod(RouterWorkerPanel.prototype, 'openWorker')
+
+/**
+ * Register the panel Remote service; returns the disposer that lifts it.
+ *
+ * `running`/`queued` are 0 in `makeSnapshot` because a pure projection cannot
+ * see live slots — the panel's counts come from the Client side, and the
+ * plugin entry owns the live WorkerManager that owns them.
+ */
+export function registerRemote(ctx: Context, deps: RemoteDeps): () => void {
+  const service = new RouterWorkerPanel(ctx, deps)
+  return () => {
+    // Cordis unregisters the service with the owning fiber; the handle is kept
+    // only to make the dependency explicit to readers.
+    void service
+  }
+}

@@ -39,9 +39,19 @@ export class ReportRelay {
   constructor(
     private readonly store: TaskStore,
     private readonly bridge: SessionBridge,
-    private readonly routerSessionId: string,
+    /**
+     * The Router session id. A plain string, or a reader returning it, because
+     * the Router session is learned at `agent/created` time (Task 8) — after
+     * this object is constructed. A reader keeps that late binding in one place
+     * instead of leaving a stale empty id behind.
+     */
+    private readonly routerSessionId: string | (() => string),
     private readonly workerManager?: WorkerManager,
   ) {}
+
+  private sessionId(): string {
+    return typeof this.routerSessionId === 'function' ? this.routerSessionId() : this.routerSessionId
+  }
 
   async submit(taskId: string, report: Report): Promise<void> {
     // Throws TaskTerminalError for a stopped Task — surfaced, not swallowed.
@@ -56,7 +66,7 @@ export class ReportRelay {
       this.workerManager?.complete(taskId)
     }
     await this.bridge.inject(
-      this.routerSessionId,
+      this.sessionId(),
       JSON.stringify({ type: 'worker-report', taskId, report }),
     )
   }

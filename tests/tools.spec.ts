@@ -1,0 +1,322 @@
+import { describe, it, expect, vi } from 'vitest'
+import { TaskStore } from '../src/core/store.ts'
+import { WorkerSlots } from '../src/core/slots.ts'
+import { makeRouterTools, handleFastPath } from '../src/host/router-tools.ts'
+import { makeWorkerTools } from '../src/host/worker-tools.ts'
+import type { ToolDeps } from '../src/host/router-tools.ts'
+import { makeSnapshot } from '../src/host/remote.ts'
+import type { PluginConfig } from '../src/config.ts'
+import type { SessionBridge } from '../src/host/session-bridge.ts'
+import type { WorkerManager } from '../src/host/worker-manager.ts'
+import type { ReportRelay } from '../src/host/report-relay.ts'
+
+const cfg = (over: Partial<PluginConfig> = {}): PluginConfig => ({
+  maxWorkers: 3,
+  routerPreset: 'dsh-router-worker-router',
+  workerPreset: 'dsh-router-worker-worker',
+  roleMap: { general: { promptFragment: '', toolAllowList: [], modelTier: 'strong' } },
+  assessmentTimeoutMs: 120000,
+  retry: { baseMs: 5000, maxMs: 300000, attempts: 3 },
+  ...over,
+})
+
+/** The deps bag the tools need, plus the fakes the tests assert on. */
+interface TestDeps extends ToolDeps {
+  bridge: SessionBridge & { inject: ReturnType<typeof vi.fn> }
+  workerManager: WorkerManager & {
+    launch: ReturnType<typeof vi.fn>
+    deliver: ReturnType<typeof vi.fn>
+    stop: ReturnType<typeof vi.fn>
+    complete: ReturnType<typeof vi.fn>
+  }
+  relay: ReportRelay & { submit: ReturnType<typeof vi.fn> }
+}
+
+const makeTestDeps = (store: TaskStore, actingTaskId?: string): TestDeps => {
+  const bridge = {
+    inject: vi.fn(async () => {}),
+    createWorkerSession: vi.fn(async () => 'worker-session'),
+    cancel: vi.fn(),
+    resolveAgent: vi.fn(async () => ({})),
+  }
+  const workerManager = {
+    launch: vi.fn(async () => {}),
+    deliver: vi.fn(async () => {}),
+    stop: vi.fn(),
+    complete: vi.fn(),
+  }
+  const relay = { submit: vi.fn(async () => {}) }
+  return {
+    store,
+    slots: new WorkerSlots(3),
+    bridge: bridge as unknown as SessionBridge & { inject: ReturnType<typeof vi.fn> },
+    relay: relay as unknown as ReportRelay & { submit: ReturnType<typeof vi.fn> },
+    workerManager: workerManager as unknown as WorkerManager & { launch: ReturnType<typeof vi.fn> },
+    routerSessionId: 'router-session',
+    actingTaskId,
+    config: cfg(),
+    onSlowPath: vi.fn(),
+  } as unknown as TestDeps
+}
+
+/** The tool definitions of one factory, keyed by name. */
+const defsOf = (deps: ToolDeps, make: (d: ToolDeps) => { defs: any[] }) =>
+  Object.fromEntries(make(deps).defs.map(d => [d.name, d]))
+
+const exec = {} as never
+
+describe('router_route', () => {
+  it('accept creates a task and launches the worker; refused items do not abort the batch', async () => {
+    const store = new TaskStore()
+    const deps = makeTestDeps(store)
+    const { router_route } = defsOf(deps, makeRouterTools)
+    const out: any = await router_route.execute({ items: [
+      { sourceRef: 'r1', kind: 'accept', title: '任务一', type: 'general' },
+      { sourceRef: 'r2', kind: 'accept', routingNote: 'x '.repeat(31) },
+      { sourceRef: 'r3', kind: 'ignore', reason: '闲聊' },
+    ] }, exec)
+    expect(out.results).toHaveLength(3)
+    expect(out.results[0].decision).toBe('accepted')
+    expect(out.results[0].taskId).toBe(store.listTasks()[0].id)
+    expect(deps.workerManager.launch).toHaveBeenCalledWith(store.listTasks()[0].id)
+    expect(out.results[1].refused).toBe(true)
+    expect(out.results[1].reason).toMatch(/30 words/)
+    expect(out.results[2].decision).toBe('ignored')
+    expect(store.listTasks()).toHaveLength(1)
+  })
+
+  it('refuses a non-object item without aborting the batch', async () => {
+    const store = new TaskStore()
+    const deps = makeTestDeps(store)
+    const { router_route } = defsOf(deps, makeRouterTools)
+    const out: any = await router_route.execute({ items: [
+      null,
+      { sourceRef: 'r1', kind: 'accept', title: 'ok', type: 'general' },
+    ] }, exec)
+    expect(out.results).toHaveLength(2)
+    expect(out.results[0].refused).toBe(true)
+    expect(out.results[0].kind).toBe('ignore')
+    expect(out.results[0].sourceRef).toBe('')
+    expect(out.results[1].decision).toBe('accepted')
+  })
+
+  it('rejects empty items array via zod validation', async () => {
+    const store = new TaskStore()
+    const deps = makeTestDeps(store)
+    const { router_route } = defsOf(deps, makeRouterTools)
+    await expect(router_route.execute({ items: [] }, exec)).rejects.toThrow()
+  })
+
+  it('attach revival relaunches the worker so the input is consumed', async () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    store.transition(t.id, 'running', 'router')
+    store.transition(t.id, 'ready', 'worker')
+    const deps = makeTestDeps(store)
+    const { router_route } = defsOf(deps, makeRouterTools)
+    const out: any = await router_route.execute({ items: [
+      { sourceRef: 'r2', kind: 'attach', targetTaskId: t.id, reason: 'follow up' },
+    ] }, exec)
+    expect(out.results[0].decision).toBe('attached')
+    expect(store.getTask(t.id)!.state).toBe('running')
+    expect(deps.workerManager.launch).toHaveBeenCalledWith(t.id)
+  })
+
+  it('handback origin blocks re-attach to the same task', async () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    store.transition(t.id, 'running', 'router')
+    const input = store.addInput(t.id, 'fan-out', 'the message')
+    const { handback } = await import('../src/core/routing.ts')
+    const result = handback(t.id, input.id, 'not for me', store)
+    expect(result.requeue).toBe(true)
+    const deps = makeTestDeps(store)
+    const { router_route } = defsOf(deps, makeRouterTools)
+    const out: any = await router_route.execute({ items: [
+      { sourceRef: input.id, kind: 'attach', targetTaskId: t.id },
+    ] }, exec)
+    expect(out.results[0].refused).toBe(true)
+    expect(out.results[0].reason).toMatch(/handback|origin/i)
+    expect(deps.workerManager.launch).not.toHaveBeenCalled()
+  })
+})
+
+describe('router_read', () => {
+  it('a Worker cannot read another task', async () => {
+    const store = new TaskStore()
+    const a = store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    const b = store.createTask({ text: 'b', ref: 'r2' }, 'general')
+    const deps = makeTestDeps(store, a.id)
+    const { router_read } = defsOf(deps, makeRouterTools)
+    await expect(router_read.execute({ resource: 'task', id: b.id }, exec)).rejects.toThrow(/forbidden/)
+  })
+
+  it('a Worker can read its own task', async () => {
+    const store = new TaskStore()
+    const a = store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    const deps = makeTestDeps(store, a.id)
+    const { router_read } = defsOf(deps, makeRouterTools)
+    const out: any = await router_read.execute({ resource: 'task', id: a.id }, exec)
+    expect(out.task.id).toBe(a.id)
+  })
+})
+
+describe('router_reply', () => {
+  it('injects the reply into the Router session', async () => {
+    const store = new TaskStore()
+    const deps = makeTestDeps(store)
+    const { router_reply } = defsOf(deps, makeRouterTools)
+    const out: any = await router_reply.execute({ purpose: 'answer', text: 'here is the answer' }, exec)
+    expect(out.replied).toBe(true)
+    expect(deps.bridge.inject).toHaveBeenCalledWith('router-session', 'here is the answer')
+  })
+
+  it('passes humanAction through as structured question', async () => {
+    const store = new TaskStore()
+    const deps = makeTestDeps(store)
+    const { router_reply } = defsOf(deps, makeRouterTools)
+    const out: any = await router_reply.execute({
+      purpose: 'attention',
+      text: 'need input',
+      humanAction: { question: 'which env?', options: ['staging', 'prod'] },
+    }, exec)
+    expect(out.humanAction.question).toBe('which env?')
+  })
+})
+
+describe('worker tools', () => {
+  it('worker_ack marks the assignment running', async () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    const deps = makeTestDeps(store, t.id)
+    const { worker_ack } = defsOf(deps, makeWorkerTools)
+    await worker_ack.execute({ taskId: t.id }, exec)
+    expect(store.getTask(t.id)!.assignments[0].state).toBe('running')
+  })
+
+  it('worker_report after a terminal task is refused', async () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    store.transition(t.id, 'stopped', 'human')
+    const deps = makeTestDeps(store, t.id)
+    const { worker_report } = defsOf(deps, makeWorkerTools)
+    await expect(worker_report.execute({ taskId: t.id, kind: 'ready', summary: 'done' }, exec)).rejects.toThrow(/terminal/)
+    expect(deps.relay.submit).not.toHaveBeenCalled()
+  })
+
+  it('worker_report kind waiting without attention is refused', async () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    store.transition(t.id, 'running', 'router')
+    const deps = makeTestDeps(store, t.id)
+    const { worker_report } = defsOf(deps, makeWorkerTools)
+    await expect(worker_report.execute({ taskId: t.id, kind: 'waiting', summary: 'need input' }, exec)).rejects.toThrow(/attention/)
+  })
+
+  it('worker_report submits a valid report via relay', async () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    store.transition(t.id, 'running', 'router')
+    const deps = makeTestDeps(store, t.id)
+    const { worker_report } = defsOf(deps, makeWorkerTools)
+    await worker_report.execute({ taskId: t.id, kind: 'ready', summary: 'done' }, exec)
+    expect(deps.relay.submit).toHaveBeenCalledWith(t.id, expect.objectContaining({ kind: 'ready', summary: 'done' }))
+  })
+
+  it('worker_handback requeues to slow path and never re-attaches to origin', async () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    store.transition(t.id, 'running', 'router')
+    const input = store.addInput(t.id, 'fan-out', 'the message')
+    const onSlowPath = vi.fn()
+    const deps = { ...makeTestDeps(store, t.id), onSlowPath }
+    const { worker_handback } = defsOf(deps, makeWorkerTools)
+    const out: any = await worker_handback.execute({ taskId: t.id, inputId: input.id, reason: 'wrong task' }, exec)
+    expect(out.requeue).toBe(true)
+    expect(out.originTaskId).toBe(t.id)
+    expect(onSlowPath).toHaveBeenCalledWith('the message', input.id)
+  })
+})
+
+describe('Fast Path delivery', () => {
+  it('delivers + records fan-out disposition and calls NO router tool', async () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    store.transition(t.id, 'running', 'router')
+    const deps = makeTestDeps(store)
+    const result = await handleFastPath(`@${t.id} please continue`, undefined, deps)
+    expect(result).toBe('fan-out')
+    expect(deps.workerManager.deliver).toHaveBeenCalledWith(t.id, `@${t.id} please continue`)
+    const fanout = store.listDispositions().find(d => d.kind === 'fan-out')
+    expect(fanout).toBeDefined()
+    expect(fanout!.taskId).toBe(t.id)
+  })
+
+  it('does not deliver to a human-stopped task', async () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    store.transition(t.id, 'stopped', 'human')
+    const deps = makeTestDeps(store)
+    const result = await handleFastPath(`@${t.id} hi`, undefined, deps)
+    expect(result).toBe('stopped')
+    expect(deps.workerManager.deliver).not.toHaveBeenCalled()
+  })
+
+  it('falls through to slow path when no reference', async () => {
+    const store = new TaskStore()
+    const deps = makeTestDeps(store)
+    const result = await handleFastPath('just a message', undefined, deps)
+    expect(result).toBe('slow')
+    expect(deps.workerManager.deliver).not.toHaveBeenCalled()
+  })
+
+  it('uses panel-selected task when no explicit reference', async () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    store.transition(t.id, 'running', 'router')
+    const deps = makeTestDeps(store)
+    const result = await handleFastPath('continue this', t.id, deps)
+    expect(result).toBe('fan-out')
+    expect(deps.workerManager.deliver).toHaveBeenCalledWith(t.id, 'continue this')
+  })
+})
+
+describe('makeSnapshot', () => {
+  it('produces the panel snapshot with needsHuman derivation', () => {
+    const store = new TaskStore()
+    const a = store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    const b = store.createTask({ text: 'b', ref: 'r2' }, 'general')
+    store.transition(a.id, 'running', 'router')
+    store.transition(a.id, 'waiting', 'worker')
+    store.setReport(a.id, { kind: 'waiting', summary: 'need input', attention: { question: 'q' }, producedAt: 1 })
+    store.transition(b.id, 'running', 'router')
+    store.transition(b.id, 'blocked', 'worker')
+    const snap = makeSnapshot(store, cfg())
+    expect(snap.running).toBe(0)
+    expect(snap.maxWorkers).toBe(3)
+    expect(snap.needsHuman).toBe(2)
+    const pa = snap.tasks.find(t => t.id === a.id)!
+    expect(pa.needsHuman).toBe(true)
+    expect(pa.state).toBe('waiting')
+    expect(pa.elapsedMs).toBeGreaterThanOrEqual(0)
+  })
+
+  it('truncates summary to 600 chars', () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    store.transition(t.id, 'running', 'router')
+    store.setReport(t.id, { kind: 'progress', summary: 'a'.repeat(800), producedAt: 1 })
+    const snap = makeSnapshot(store, cfg())
+    const pt = snap.tasks.find(t2 => t2.id === t.id)!
+    expect(pt.summary).toHaveLength(600)
+    expect(pt.truncated).toBe(true)
+  })
+
+  it('workerSessionId comes from assignments[0]', () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    store.getTask(t.id)!.assignments[0].workerSessionId = 'ws-1'
+    const snap = makeSnapshot(store, cfg())
+    expect(snap.tasks.find(t2 => t2.id === t.id)!.workerSessionId).toBe('ws-1')
+  })
+})

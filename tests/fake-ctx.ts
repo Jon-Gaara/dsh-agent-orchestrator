@@ -1,0 +1,127 @@
+import { vi } from 'vitest'
+import { TaskStore } from '../src/core/store.ts'
+import { restoreStore } from '../src/core/store-domain.ts'
+import type { InjectableKv } from '../src/core/store-domain.ts'
+import type { PluginConfig } from '../src/config.ts'
+
+export const testCfg = (over: Partial<PluginConfig> = {}): PluginConfig => ({
+  maxWorkers: 3,
+  routerPreset: 'dsh-router-worker-router',
+  workerPreset: 'dsh-router-worker-worker',
+  roleMap: { general: { promptFragment: '', toolAllowList: [], modelTier: 'strong' } },
+  assessmentTimeoutMs: 120000,
+  retry: { baseMs: 5000, maxMs: 300000, attempts: 3 },
+  ...over,
+})
+
+/** A KV medium backed by a plain Map, matching `store-domain`'s shape. */
+export const mapKv = (data = new Map<string, unknown>()): InjectableKv => ({
+  get: (k: string) => data.get(k),
+  set: (k: string, v: unknown) => { data.set(k, v); return Promise.resolve() },
+})
+
+/**
+ * A fake Cordis context sufficient for `plugin.apply`: no real DSH service is
+ * touched. `__listeners` / `__routerSessionId` let the tests drive the
+ * `agent/created` path the plugin uses for Router-session identification and
+ * tool scoping. The store medium is the caller's KV map, so a seeded snapshot
+ * is restored exactly like a restart.
+ */
+export const makeTestCtx = (opts: {
+  kv?: Map<string, unknown>
+  cfg?: Partial<PluginConfig>
+} = {}) => {
+  const cfg = testCfg(opts.cfg)
+  const disposers: Array<() => unknown> = []
+  const listeners = new Map<string, Array<(...args: any[]) => any>>()
+  const kv = opts.kv ?? new Map<string, unknown>()
+  const restrict = vi.fn(() => () => {})
+  const services = new Map<string, unknown>()
+  const ctx = {
+    tools: {
+      register: vi.fn(() => () => {}),
+      restrict,
+    },
+    systemPrompt: { section: vi.fn(() => () => {}) },
+    remote: {} as Record<string, Record<string, (...args: any[]) => any>>,
+    // Minimal ReflectService stand-in: enough for cordis `Service` to register
+    // and unregister itself, which is all `registerRemote`'s panel needs.
+    reflect: {
+      props: {} as Record<string, unknown>,
+      store: {} as Record<string, unknown>,
+      provide: (name: string, value: unknown) => {
+        services.set(name, value)
+        ctx.remote[name] = value as Record<string, (...args: any[]) => any>
+        return () => { services.delete(name) }
+      },
+    },
+    // Cordis semantics: effect runs the callback immediately and keeps its
+    // return value (if a function) as the disposer.
+    // Cordis runs the effect body immediately and keeps the returned disposer,
+    // so the fake does the same. `runEffects` in the spec is therefore a no-op
+    // re-run used only to assert that the bodies are idempotent-safe.
+    effect: vi.fn((fn: any) => {
+      const ret = typeof fn === 'function' ? fn() : fn
+      if (typeof ret === 'function') disposers.push(ret)
+      return ret
+    }),
+    on: vi.fn((event: string, fn: any) => {
+      if (!listeners.has(event)) listeners.set(event, [])
+      listeners.get(event)!.push(fn)
+      return () => {}
+    }),
+    emit: vi.fn((event: string, ...args: any[]) => {
+      for (const fn of listeners.get(event) ?? []) fn(...args)
+    }),
+    get: vi.fn((name: string) => {
+      if (name === 'workingDirectory') return { defaultDirectory: process.cwd() }
+      return undefined
+    }),
+    agentPresets: {
+      presetForSession: (session: { id?: string } | undefined) =>
+        session?.id === undefined ? undefined
+        : session.id.startsWith('router-') ? cfg.routerPreset
+        : cfg.workerPreset,
+    },
+    // Test-only seams: read by the spec, never by the plugin.
+    __kv: kv,
+    __listeners: listeners,
+    /** The live runtime, filled in by the spec after `apply`. */
+    __runtime: undefined as undefined | { routerSessionId: string; selectedTaskId: string | undefined },
+    __disposers: disposers,
+    __services: services,
+  }
+  return {
+    ctx: ctx as any,
+    dispose: () => { for (const d of disposers) d() },
+    tools: ctx.tools,
+    restrict,
+    listeners,
+    kv,
+    services,
+    /** Read the live runtime the plugin built (Router session, selection). */
+    runtime: () => ctx.__runtime,
+  }
+}
+
+/** Build a store over a Map-backed KV, preloaded from an existing store. */
+export const seedStore = async (source: TaskStore): Promise<Map<string, unknown>> => {
+  const kv = new Map<string, unknown>()
+  kv.set('dsh-router-worker/tasks-v1', JSON.stringify({
+    tasks: source.listTasks(),
+    dispositions: source.listDispositions(),
+  }))
+  const store = await restoreStore({} as never, mapKv(kv))
+  expectLoaded(store, source.listTasks().length)
+  return kv
+}
+
+/** The persisted state of a Map-backed KV, parsed. */
+export const persisted = (kv: Map<string, unknown>): { tasks: any[]; dispositions: any[] } =>
+  JSON.parse(String(kv.get('dsh-router-worker/tasks-v1')))
+
+const expectLoaded = (store: TaskStore, count: number): void => {
+  if (store.listTasks().length !== count) {
+    throw new Error(`seedStore: expected ${count} tasks, restored ${store.listTasks().length}`)
+  }
+}

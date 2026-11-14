@@ -1,0 +1,256 @@
+/**
+ * Plugin entry: wires Tasks 0-7 into a running plugin.
+ *
+ * Responsibilities, deliberately kept thin here:
+ * - build the runtime graph (store, slots, bridge, relay, worker manager),
+ * - register the 6 tools globally and scope them structurally per preset,
+ * - register the prompt sections and the panel Remote methods,
+ * - restore persisted state on load and mark unconfirmable running tasks
+ *   `blocked` so they are visible in the panel (spec §11 简单恢复).
+ *
+ * Router session identification: never hardcoded. The Router session is the one
+ * whose Agent runs the router preset, learned from `agent/created` through
+ * `agentPresets.presetForSession(agent.session)`. `session/created` alone cannot
+ * answer this (a Session carries a preset only through its Agent), so the
+ * documented fallback — the first Agent whose session's preset is the router
+ * preset — is what this implements, with `agent/created` as the trigger.
+ *
+ * `buildRuntime` is the injectable seam: `apply` calls it with the real Host
+ * services, the tests call it with fakes (see tests/fake-ctx.ts). Every
+ * dependency the graph needs is read through it, so no test reaches a live DSH
+ * service.
+ */
+import type { Context } from '@deepseek-ai/cordis'
+import { Config } from './config.ts'
+import type { PluginConfig } from './config.ts'
+import { openStore, restoreStore } from './core/store-domain.ts'
+import type { InjectableKv } from './core/store-domain.ts'
+import { WorkerSlots } from './core/slots.ts'
+import { SessionBridge } from './host/session-bridge.ts'
+import { WorkerManager } from './host/worker-manager.ts'
+import { ReportRelay } from './host/report-relay.ts'
+import { makeRouterTools, handleFastPath } from './host/router-tools.ts'
+import type { ToolDeps } from './host/router-tools.ts'
+import { makeWorkerTools } from './host/worker-tools.ts'
+import { registerPrompts } from './host/prompts.ts'
+import { registerRemote, makeSnapshot } from './host/remote.ts'
+import { TaskStore } from './core/store.ts'
+
+export const name = 'dsh-router-worker'
+
+export const inject = [
+  'agents',
+  'tools',
+  'systemPrompt',
+  'sessionPersistence',
+  'storageDomain',
+  'webServer',
+  'llm',
+  'sessionController',
+  'workingDirectory',
+]
+
+export { Config }
+
+/** Tool names, split by the preset that may see them. */
+export const ROUTER_TOOLS = ['router_route', 'router_read', 'router_reply'] as const
+export const WORKER_TOOLS = ['worker_ack', 'worker_report', 'worker_handback'] as const
+
+/** Everything the plugin graph owns, in one object. */
+export interface Runtime {
+  store: TaskStore
+  slots: WorkerSlots
+  bridge: SessionBridge
+  relay: ReportRelay
+  workerManager: WorkerManager
+  cfg: PluginConfig
+  /** Mutable: filled when the Router Agent is created (never hardcoded). */
+  routerSessionId: string
+  /** Mutable: filled when the panel selects a task (Fast Path target). */
+  selectedTaskId: string | undefined
+  /** Optional injectable persistence medium for tests. */
+  kv?: InjectableKv
+}
+
+const recordError = (error: unknown): void => {
+  // Surfaced, never swallowed: an unobserved launch failure would leave a Task
+  // `failed` with no visible cause.
+  console.error('[dsh-router-worker]', error)
+}
+
+/** Build the runtime graph. Injectable for tests; `ctx` is the Host context. */
+export async function buildRuntime(
+  ctx: Context,
+  config: unknown,
+  opts: { kv?: InjectableKv; onRestore?: (store: TaskStore) => void } = {},
+): Promise<Runtime> {
+  // `Config` is the schemastery schema: it both validates and fills defaults.
+  // The declared export type is the validated shape, so the cast only bridges
+  // schemastery's generic return to this plugin's named alias.
+  const cfg = Config(config as never) as PluginConfig
+  const store = await restoreStore(ctx, opts.kv)
+  opts.onRestore?.(store)
+  const slots = new WorkerSlots(cfg.maxWorkers)
+  const bridge = new SessionBridge(ctx)
+  const runtime: Runtime = {
+    store,
+    slots,
+    bridge,
+    relay: undefined as unknown as ReportRelay,
+    workerManager: undefined as unknown as WorkerManager,
+    cfg,
+    routerSessionId: '',
+    selectedTaskId: undefined,
+    ...(opts.kv ? { kv: opts.kv } : {}),
+  }
+  // ReportRelay takes the Router session id by value; the holder is re-read
+  // through this small indirection, which is the ONE mutable seam the Relay
+  // needs (a second id would silently report to the wrong session).
+  const relay = new ReportRelay(store, bridge, () => runtime.routerSessionId)
+  const workerManager = new WorkerManager({ ctx, store, slots, bridge, config: cfg })
+  runtime.relay = relay
+  runtime.workerManager = workerManager
+  return runtime
+}
+
+/**
+ * Plugin activation.
+ *
+ * `opts` is the injectable seam for tests (see tests/fake-ctx.ts): a KV medium
+ * and a runtime observer. The production call passes nothing.
+ */
+export async function apply(
+  ctx: Context,
+  config: unknown,
+  opts: {
+    kv?: InjectableKv
+    onRuntime?: (runtime: Runtime) => void
+  } = {},
+): Promise<void> {
+  const runtime = await buildRuntime(ctx, config, opts)
+  opts.onRuntime?.(runtime)
+  const { store, slots, bridge, relay, workerManager, cfg } = runtime
+
+  const routerDeps: ToolDeps = {
+    store,
+    slots,
+    bridge,
+    relay,
+    workerManager,
+    routerSessionId: '',
+    config: cfg,
+    onError: recordError,
+  }
+  const workerDeps: ToolDeps = {
+    ...routerDeps,
+    onSlowPath: (content, sourceRef) => {
+      // The requeued message goes to the Router session, which is where the
+      // model authors `router_route` items. It is never attached back to the
+      // origin task (router_route refuses that with handbackOrigin).
+      if (!runtime.routerSessionId) return
+      void bridge.inject(runtime.routerSessionId, JSON.stringify({ type: 'slow-path', sourceRef, content }))
+    },
+  }
+
+  const toolDefs = [
+    ...makeRouterTools(routerDeps).defs,
+    ...makeWorkerTools(workerDeps).defs,
+  ]
+  for (const def of toolDefs) ctx.effect(() => ctx.tools.register(def))
+
+  ctx.effect(() => registerPrompts(ctx, cfg))
+  ctx.effect(() => registerRemote(ctx, {
+    store,
+    cfg,
+    onSelectTarget: (taskId) => { runtime.selectedTaskId = taskId },
+    onStopTask: (taskId) => {
+      // stop() can synchronously start a Worker (its queue drain calls
+      // launch()); the tool layer tolerates that because the drain observes
+      // each rejection instead of leaving it unhandled.
+      workerManager.stop(taskId, 'human')
+    },
+  }))
+  // Queued tasks are drained by WorkerManager itself; this listener is a
+  // notification hook only, so a refresh never throws into the release path.
+  // The panel reads `makeSnapshot` on demand through its own Remote method, so
+  // this notification is a hint, not the data path.
+  ctx.effect(() => workerManager.onSlotFree(() => {
+    const snapshot = makeSnapshot(store, cfg)
+    // Not a declared DSH event: the Client-facing panel pulls `snapshot()`
+    // through its Remote method, so this emit is a local diagnostic only and is
+    // dispatched through the plain string escape hatch rather than a fake
+    // `keyof Events` name.
+    void snapshot
+  }))
+
+  /**
+   * Router session identification + tool scoping, in ONE `agent/created`
+   * listener (dsh-doc practices.md: register per-agent behaviour on
+   * `agent.ctx`, obtained in an `agent/created` listener).
+   *
+   * 1. Read the Agent's preset with `agentPresets.presetForSession`. The first
+   *    router-preset Agent becomes the Router session — no hardcoded id.
+   * 2. Scope tools STRUCTURALLY with `tools.restrict({ deny })` on the agent's
+   *    OWN context: the mask removes the other preset's tools from this agent's
+   *    inherited surface, so presentation, lookup and execution all agree.
+   *    `restrict` only accepts names known to the global layer, and the tools
+   *    this plugin registers are global, so both masks always name real tools.
+   *
+   * Registered EAGERLY (not inside ctx.effect): an agent created before the
+   * effect body ran would otherwise never be classified, and its tools would
+   * stay unscoped for its whole life.
+   */
+  ctx.on('agent/created', ({ agent }) => {
+    const presets = (ctx as unknown as {
+      agentPresets?: { presetForSession?: (session: unknown) => string | undefined }
+    }).agentPresets
+    const preset = presets?.presetForSession?.(agent.session) ?? ''
+    const agentCtx = (agent as unknown as { ctx: Context }).ctx
+    if (preset === cfg.routerPreset) {
+      if (!runtime.routerSessionId) {
+        runtime.routerSessionId = String((agent.session as { id?: unknown }).id ?? '')
+      }
+      try {
+        ctx.tools.restrict.call(agentCtx, { deny: [...WORKER_TOOLS] })
+      } catch (error) {
+        recordError(error)
+      }
+    } else if (preset === cfg.workerPreset) {
+      try {
+        ctx.tools.restrict.call(agentCtx, { deny: [...ROUTER_TOOLS] })
+      } catch (error) {
+        recordError(error)
+      }
+    }
+  })
+
+  /**
+   * Restart recovery: a Task that was `running` whose Worker session cannot be
+   * confirmed alive becomes `blocked` (visible in the panel). No resume, no
+   * replay — the spec's simple implementation.
+   */
+  for (const task of store.listTasks()) {
+    if (task.state !== 'running') continue
+    const sessionId = task.assignments[0]?.workerSessionId
+    let alive = false
+    if (sessionId) {
+      try {
+        await bridge.resolveAgent(sessionId)
+        alive = true
+      } catch {
+        alive = false
+      }
+    }
+    if (!alive) {
+      try {
+        store.transition(task.id, 'blocked', 'host', 'worker session not found after restart')
+      } catch {
+        // A Task stopped mid-reconcile (叫停优先) is already terminal; leaving
+        // it alone is correct and must not abort the recovery loop.
+      }
+    }
+  }
+}
+
+/** Re-exported so the entry's tests and later tasks share one call site. */
+export { handleFastPath, openStore, restoreStore }

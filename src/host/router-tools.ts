@@ -1,0 +1,231 @@
+/**
+ * Router-side tools and Fast Path delivery.
+ *
+ * Tools are built against real DSH `ToolDefinition` contracts (required
+ * `parameters`, `output.schema`, `output.render`). They are registered globally
+ * by the plugin entry and scoped structurally in `src/index.ts`: every Router
+ * and Worker agent gets a `tools.restrict({ deny })` mask on its own `agent.ctx`
+ * inside an `agent/created` listener, so schema presentation, lookup and
+ * execution all agree (dsh-doc practices.md; the installed runtime confirms the
+ * mask rejects unknown names and requires a scoped context).
+ *
+ * Route results are correlated by `refused`/`reason`, never by `kind` shape:
+ * `routeDecision` fabricates `kind:'ignore'`/`sourceRef:''` for a non-object
+ * item, and one refused item never aborts the batch.
+ */
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
+import { z } from 'zod'
+import { TaskStore } from '../core/store.ts'
+import { routeDecision, recordFanOut, decideFastPath, handbackOrigin } from '../core/routing.ts'
+import type { RouteItem } from '../core/routing.ts'
+import type { WorkerSlots } from '../core/slots.ts'
+import type { PluginConfig } from '../config.ts'
+import type { SessionBridge } from './session-bridge.ts'
+import type { WorkerManager } from './worker-manager.ts'
+import type { ReportRelay } from './report-relay.ts'
+
+export interface ToolDeps {
+  store: TaskStore
+  slots: WorkerSlots
+  bridge: SessionBridge
+  relay: ReportRelay
+  workerManager: WorkerManager
+  routerSessionId: string
+  /** Present only when the calling agent is a Worker session. */
+  actingTaskId?: string
+  config: PluginConfig
+  onSlowPath?: (content: string, sourceRef: string) => void
+  onError?: (error: unknown) => void
+}
+
+const anyObject: JsonSchemaNode = { type: 'object' }
+const jsonOutput: JsonSchemaNode = {}
+const renderJson = (_args: unknown, value: unknown) => [
+  { type: 'text' as const, text: JSON.stringify(value) },
+]
+
+const routeItemSchema = z.object({
+  sourceRef: z.string(),
+  kind: z.enum(['accept', 'attach', 'stop', 'ignore']),
+  title: z.string().optional(),
+  type: z.string().optional(),
+  targetTaskId: z.string().optional(),
+  routingNote: z.string().optional(),
+  reason: z.string().optional(),
+})
+
+const routeArgsSchema = z.object({ items: z.array(z.unknown()).min(1).max(20) })
+const readArgsSchema = z.object({
+  resource: z.enum(['tasks', 'task', 'report', 'source']),
+  id: z.string().optional(),
+})
+const replyArgsSchema = z.object({
+  purpose: z.enum(['acknowledgement', 'answer', 'result', 'attention']),
+  text: z.string().min(1),
+  humanAction: z.record(z.string(), z.unknown()).optional(),
+})
+
+const parse = <S extends z.ZodType>(schema: S, args: unknown): z.infer<S> =>
+  schema.parse(args) as z.infer<S>
+
+/**
+ * Post-accept/attach worker activation. `routeDecision('attach')` revives a
+ * ready/failed task to `running` and adds the Input but deliberately starts no
+ * Worker, so the tool layer must close that gap or the input is left
+ * unconsumed (spec §8 表「attach 已结束任务」). `launch` is a no-op for a task
+ * that already has a live session, so calling it for both accept and attach is
+ * safe. `launch` rethrows on a real failure: observe the rejection through the
+ * error recorder instead of leaving an unhandled rejection (the task has
+ * already been marked `failed` by the manager).
+ */
+const launchAfterDecision = (taskId: string | undefined, deps: ToolDeps): void => {
+  if (!taskId) return
+  void deps.workerManager.launch(taskId).catch((error: unknown) => deps.onError?.(error))
+}
+
+export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
+  const { store } = deps
+
+  const routerRoute: ToolDefinition = {
+    name: 'router_route',
+    description:
+      'Apply routing decisions for 1..20 source messages. accept creates and launches a Task; ' +
+      'attach revives a finished task; stop stops a task; ignore drops the message. ' +
+      'Never expand a request into a plan; routingNote is routing background only, at most 30 words.',
+    parameters: {
+      type: 'object',
+      properties: { items: { type: 'array', items: anyObject } },
+      required: ['items'],
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: { results: { type: 'array', items: anyObject } },
+        required: ['results'],
+      },
+      render: renderJson,
+    },
+    async execute(args) {
+      const { items } = parse(routeArgsSchema, args)
+      const results: unknown[] = []
+      for (const raw of items) {
+        // Handback origin as a hard refusal: a handed-back message may re-enter
+        // the Slow Path under its own sourceRef but must never be attached back
+        // to the origin Task. Checked BEFORE routeDecision, so no Input is
+        // recorded and no state is revived on the origin.
+        if (raw && typeof raw === 'object') {
+          const item = raw as RouteItem
+          if (item.kind === 'attach' && item.sourceRef) {
+            const origin = handbackOrigin(item.sourceRef, store)
+            if (origin && item.targetTaskId === origin) {
+              results.push({
+                sourceRef: item.sourceRef,
+                kind: item.kind,
+                reason: 'handback origin: a handed-back message cannot be re-attached to its origin task',
+                refused: true,
+              })
+              continue
+            }
+          }
+        }
+        // routeDecision never throws on a bad item; a single refused item does
+        // not abort the batch. Results preserve input order and carry
+        // sourceRef/kind per item (fabricated by the primitive for non-objects).
+        const result = routeDecision(raw as RouteItem, store)
+        if (!result.refused && (result.kind === 'accept' || result.kind === 'attach')) {
+          launchAfterDecision(result.taskId, deps)
+        }
+        results.push(result)
+      }
+      return { results }
+    },
+  }
+
+  const routerRead: ToolDefinition = {
+    name: 'router_read',
+    description: 'Read tasks, one task, its latest report, or its source. A Worker may only read its own task.',
+    parameters: {
+      type: 'object',
+      properties: {
+        resource: { type: 'string', enum: ['tasks', 'task', 'report', 'source'] },
+        id: { type: 'string' },
+      },
+      required: ['resource'],
+    },
+    output: { schema: jsonOutput, render: renderJson },
+    async execute(args) {
+      const { resource, id } = parse(readArgsSchema, args)
+      // Worker scoping: anything other than its OWN task is a structured
+      // refusal, never an exception leaking as an opaque crash.
+      if (deps.actingTaskId !== undefined && (resource !== 'task' || id !== deps.actingTaskId)) {
+        throw new Error(`forbidden: worker for task ${deps.actingTaskId} may only read its own task`)
+      }
+      if (resource === 'tasks') return { tasks: store.listTasks() }
+      const task = id ? store.getTask(id) : undefined
+      if (!task) return { refused: true, reason: 'task not found' }
+      if (resource === 'task') return { task }
+      if (resource === 'report') return { report: task.latestReport }
+      return { source: task.source }
+    },
+  }
+
+  const routerReply: ToolDefinition = {
+    name: 'router_reply',
+    description:
+      'Produce a reply inside the Router session (there is no GitHub/飞书 channel in v1). ' +
+      'humanAction carries the structured question for attention purposes.',
+    parameters: {
+      type: 'object',
+      properties: {
+        purpose: { type: 'string', enum: ['acknowledgement', 'answer', 'result', 'attention'] },
+        text: { type: 'string' },
+        humanAction: anyObject,
+      },
+      required: ['purpose', 'text'],
+    },
+    output: { schema: jsonOutput, render: renderJson },
+    async execute(args) {
+      const { purpose, text, humanAction } = parse(replyArgsSchema, args)
+      await deps.bridge.inject(deps.routerSessionId, text)
+      return { replied: true, purpose, ...(humanAction ? { humanAction } : {}) }
+    },
+  }
+
+  return { defs: [routerRoute, routerRead, routerReply] }
+}
+
+/**
+ * Fast Path delivery (spec §8). An explicit `@task-<hex>` reference or a panel
+ * selection resolves a target. On `fan-out` the message is delivered to the
+ * task's Worker session AND recorded via `recordFanOut` (Input + `fan-out`
+ * Disposition) — the router model's routing path is never invoked for it.
+ *
+ * The Disposition row carries a taskId, so a later `accept` for the same
+ * sourceRef is idempotent: `createTask` returns the fan-out target instead of
+ * creating a duplicate Task. That is intentional, not a bug.
+ *
+ * A task with no live Worker session yet (e.g. a revived ready/failed task) is
+ * launched first so the delivery has somewhere to land. `stopped` targets are
+ * never delivered to; `slow` falls through to normal routing.
+ */
+export async function handleFastPath(
+  text: string,
+  selectedTaskId: string | undefined,
+  deps: ToolDeps,
+): Promise<'fan-out' | 'slow' | 'stopped'> {
+  const decision = decideFastPath(text, selectedTaskId, deps.store)
+  if (decision.kind !== 'fan-out' || !decision.taskId) return decision.kind
+  const { taskId } = decision
+  const task = deps.store.getTask(taskId)
+  if (task && !task.assignments.some(a => a.workerSessionId !== undefined && a.state !== 'ended')) {
+    await deps.workerManager.launch(taskId)
+  }
+  await deps.workerManager.deliver(taskId, text)
+  // The source message's ref is the explicit reference when present, else the
+  // panel selection is the routing source. recordFanOut writes BOTH the Input
+  // and the fan-out Disposition, keeping the accept-idempotency invariant.
+  const sourceRef = text.match(/@(task-[a-z0-9]+)/)?.[1] ?? taskId
+  recordFanOut(sourceRef, taskId, text, deps.store)
+  return 'fan-out'
+}
