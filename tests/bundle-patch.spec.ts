@@ -1,0 +1,65 @@
+import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+
+const patch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
+
+// Split the patch text at the two preset blocks so absence-assertions are
+// scoped to the right preset and not polluted by the other one's rows.
+// Split on the preset's *config* id lines (ending with a newline) so we do not match the
+// `-preset` insert-row ids (`dsh-router-worker-router-preset`) that precede each block.
+const routerBlock = patch.split('id: dsh-router-worker-router\n')[1].split('id: dsh-router-worker-worker\n')[0]
+const workerBlock = patch.split('id: dsh-router-worker-worker\n')[1]
+
+describe('cordis.patch.yml', () => {
+  it('defines both presets with the fixed ids', () => {
+    expect(patch).toContain('id: dsh-router-worker-router')
+    expect(patch).toContain('id: dsh-router-worker-worker')
+    expect(patch).toContain("name: '@deepseek-ai/dsh-agent-preset'")
+  })
+
+  it('declares the host plugin row and the client panel row', () => {
+    expect(patch).toContain('- id: dsh-router-worker')
+    expect(patch).toContain('name: dsh-router-worker')
+    expect(patch).toContain('name: dsh-router-worker/client')
+  })
+
+  it('gives the router no write tools and 5s shell/job waits', () => {
+    expect(routerBlock).toContain('write: false')
+    expect(routerBlock).toContain('edit: false')
+    expect(routerBlock).toContain('timeoutMs: 5000')
+    expect(routerBlock).toContain('waitTimeoutMs: 5000')
+  })
+
+  it('keeps forbidden tools out of the router preset block', () => {
+    for (const forbidden of [
+      'tool-subagent',
+      'tool-web',
+      'tool-fs-search',
+      'tool-todo',
+      'tool-ask-user',
+      'tool-present',
+      'plan-mode',
+      'tool-plugin-manager',
+      'tool-schedule',
+      'tool-goal',
+      'tool-workflow',
+      'persona',
+    ]) {
+      expect(routerBlock, `router must not contain ${forbidden}`).not.toContain(forbidden)
+    }
+  })
+
+  it('gives the worker execution tools but no cross-session messaging', () => {
+    expect(workerBlock).toContain('tool-fs')
+    expect(workerBlock).toContain('tool-fs-search')
+    expect(workerBlock).toContain('tool-subagent')
+    expect(workerBlock).toContain('tool-todo')
+    expect(workerBlock).toContain('agentPreset: standard')
+  })
+
+  it('keeps forbidden tools out of the worker preset block', () => {
+    for (const forbidden of ['tool-ask-user', 'tool-present', 'tool-plugin-manager', 'tool-schedule', 'tool-goal']) {
+      expect(workerBlock, `worker must not contain ${forbidden}`).not.toContain(forbidden)
+    }
+  })
+})
