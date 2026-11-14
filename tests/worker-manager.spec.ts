@@ -1,0 +1,514 @@
+// tests/worker-manager.spec.ts
+//
+// Every test uses a FAKE ctx / bridge and a throwaway temp root; no real DSH
+// session is ever created and nothing is written outside the temp directory
+// (created in beforeEach, removed in afterEach).
+//
+// Retry semantics: spec §「建 Worker 会话失败」says 「按 5s 起、翻倍至 300s、
+// 最多 3 次重试」, so `retry.attempts` counts RETRIES — total create attempts is
+// `attempts + 1` (4 calls for the default attempts: 3).
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { mkdtempSync, rmSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import { TaskStore } from '../src/core/store.ts'
+import { WorkerSlots } from '../src/core/slots.ts'
+import type { SessionBridge } from '../src/host/session-bridge.ts'
+import type { PluginConfig } from '../src/config.ts'
+import {
+  WorkerManager,
+  buildAssignment,
+  retryDelays,
+  isTransientFailure,
+} from '../src/host/worker-manager.ts'
+
+const TRANSIENT = (): Error =>
+  Object.assign(new Error('connect ECONNRESET'), { code: 'ECONNRESET' })
+
+const makeConfig = (overrides: Partial<PluginConfig> = {}): PluginConfig => ({
+  maxWorkers: 1,
+  routerPreset: 'dsh-router-worker-router',
+  workerPreset: 'dsh-router-worker-worker',
+  roleMap: {
+    general: { promptFragment: '你是通用执行者，只做被要求的改动。', toolAllowList: [], modelTier: 'strong' },
+  },
+  assessmentTimeoutMs: 120_000,
+  retry: { baseMs: 1, maxMs: 2, attempts: 3 },
+  ...overrides,
+})
+
+let root = ''
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'dsh-wm-'))
+})
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true })
+})
+
+const makeHarness = (opts: { maxWorkers?: number; config?: Partial<PluginConfig> } = {}) => {
+  const maxWorkers = opts.maxWorkers ?? 1
+  const store = new TaskStore()
+  const slots = new WorkerSlots(maxWorkers)
+  const bridge = {
+    createWorkerSession: vi.fn(async (taskId: string, _preset: string, _cwd: string) => `sess-${taskId}`),
+    inject: vi.fn(async (_sessionId: string, _content: string, _mode?: 'queue' | 'steer') => {}),
+    cancel: vi.fn((_sessionId: string) => {}),
+    resolveAgent: vi.fn(async (_sessionId: string) => ({})),
+  }
+  const config = makeConfig({ maxWorkers, ...opts.config })
+  // The fake Context only answers the one optional-service read WorkerManager
+  // performs (`ctx.get('workingDirectory')`), pointing at the temp root so the
+  // per-task directories land inside a disposable directory.
+  const ctx = {
+    get: (name: string) =>
+      name === 'workingDirectory' ? { defaultDirectory: root } : undefined,
+  } as unknown as Context
+  const manager = new WorkerManager({
+    ctx,
+    store,
+    slots,
+    bridge: bridge as unknown as SessionBridge,
+    config,
+  })
+  return { store, slots, bridge, config, manager }
+}
+
+describe('WorkerManager.launch', () => {
+  it('creates exactly one isolated session per task and delivers the original request', async () => {
+    const h = makeHarness()
+    const t = h.store.createTask({ text: '加个暗色模式', ref: 'r1' }, 'general')
+
+    await h.manager.launch(t.id)
+
+    expect(h.bridge.createWorkerSession).toHaveBeenCalledTimes(1)
+    const [taskArg, presetArg, cwdArg] = h.bridge.createWorkerSession.mock.calls[0]
+    expect(taskArg).toBe(t.id)
+    expect(presetArg).toBe('dsh-router-worker-worker')
+    // One directory per Task, named after the Task, under the workspace root.
+    expect(cwdArg).toBe(join(root, 'tasks', t.id))
+    expect(existsSync(cwdArg)).toBe(true)
+
+    expect(h.store.getTask(t.id)!.state).toBe('running')
+    expect(h.store.getTask(t.id)!.assignments[0].workerSessionId).toBe(`sess-${t.id}`)
+
+    expect(h.bridge.inject).toHaveBeenCalledTimes(1)
+    const [sessionArg, content] = h.bridge.inject.mock.calls[0]
+    expect(sessionArg).toBe(`sess-${t.id}`)
+    expect(content).toContain('加个暗色模式')
+    expect(content).toContain('r1')
+    expect(content).toContain('你是通用执行者')
+    // No plan / acceptance / test checklist wording may leak into an assignment.
+    expect(content).not.toMatch(/验收|清单|实施计划|实现步骤|需求扩写/)
+  })
+
+  it('never reuses or duplicates a session for the same task', async () => {
+    const h = makeHarness({ maxWorkers: 2 })
+    const t = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+
+    await h.manager.launch(t.id)
+    await h.manager.launch(t.id)
+
+    expect(h.bridge.createWorkerSession).toHaveBeenCalledTimes(1)
+    expect(h.bridge.inject).toHaveBeenCalledTimes(1)
+  })
+
+  it('gives two tasks two separate directories', async () => {
+    const h = makeHarness({ maxWorkers: 2 })
+    const a = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    const b = h.store.createTask({ text: 'b', ref: 'r2' }, 'general')
+
+    await h.manager.launch(a.id)
+    await h.manager.launch(b.id)
+
+    const dirA = h.bridge.createWorkerSession.mock.calls[0][2]
+    const dirB = h.bridge.createWorkerSession.mock.calls[1][2]
+    expect(dirA).not.toBe(dirB)
+    expect(dirA).toBe(join(root, 'tasks', a.id))
+    expect(dirB).toBe(join(root, 'tasks', b.id))
+    expect(existsSync(dirA)).toBe(true)
+    expect(existsSync(dirB)).toBe(true)
+  })
+
+  it('does not exceed maxWorkers and leaves the queued task pending', async () => {
+    const h = makeHarness({ maxWorkers: 1 })
+    const a = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    const b = h.store.createTask({ text: 'b', ref: 'r2' }, 'general')
+
+    await h.manager.launch(a.id)
+    await h.manager.launch(b.id)
+
+    expect(h.bridge.createWorkerSession).toHaveBeenCalledTimes(1)
+    expect(h.manager.pendingCount()).toBe(1)
+    expect(h.store.getTask(a.id)!.state).toBe('running')
+    expect(h.store.getTask(b.id)!.state).toBe('pending')
+    expect(existsSync(join(root, 'tasks', b.id))).toBe(false)
+  })
+
+  it('retries a transient failure with exponential backoff, then marks the task failed and frees the slot', async () => {
+    const h = makeHarness()
+    const t = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    h.bridge.createWorkerSession.mockRejectedValue(TRANSIENT())
+
+    await expect(h.manager.launch(t.id)).rejects.toThrow(/ECONNRESET/)
+
+    // 1 initial attempt + 3 retries (retry.attempts = 3), never more.
+    expect(h.bridge.createWorkerSession).toHaveBeenCalledTimes(4)
+    expect(h.store.getTask(t.id)!.state).toBe('failed')
+    expect(h.store.getTask(t.id)!.assignments[0].workerSessionId).toBeUndefined()
+    expect(h.bridge.inject).not.toHaveBeenCalled()
+
+    // Slot was released, so the next task can start.
+    h.bridge.createWorkerSession.mockImplementation(async (taskId: string) => `sess-${taskId}`)
+    const other = h.store.createTask({ text: 'b', ref: 'r2' }, 'general')
+    await h.manager.launch(other.id)
+    expect(h.store.getTask(other.id)!.state).toBe('running')
+  })
+
+  it('fails loudly instead of creating task directories inside the process cwd', async () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    const slots = new WorkerSlots(1)
+    const bridge = {
+      createWorkerSession: vi.fn(async (taskId: string) => `sess-${taskId}`),
+      inject: vi.fn(async () => {}),
+      cancel: vi.fn(),
+      resolveAgent: vi.fn(async () => ({})),
+    }
+    const manager = new WorkerManager({
+      ctx: {} as unknown as Context,
+      store,
+      slots,
+      bridge: bridge as unknown as SessionBridge,
+      config: makeConfig(),
+    })
+
+    await expect(manager.launch(t.id)).rejects.toThrow(/workspace root/)
+    expect(bridge.createWorkerSession).not.toHaveBeenCalled()
+    expect(slots.runningCount()).toBe(0)
+  })
+
+  it('resolves the root from ctx.workingDirectory as well as ctx.get', async () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    const slots = new WorkerSlots(1)
+    const bridge = {
+      createWorkerSession: vi.fn(async (taskId: string) => `sess-${taskId}`),
+      inject: vi.fn(async () => {}),
+      cancel: vi.fn(),
+      resolveAgent: vi.fn(async () => ({})),
+    }
+    const manager = new WorkerManager({
+      ctx: { workingDirectory: { defaultDirectory: root } } as unknown as Context,
+      store,
+      slots,
+      bridge: bridge as unknown as SessionBridge,
+      config: makeConfig(),
+    })
+
+    await manager.launch(t.id)
+
+    expect(bridge.createWorkerSession).toHaveBeenCalledWith(
+      t.id,
+      'dsh-router-worker-worker',
+      join(root, 'tasks', t.id),
+    )
+  })
+
+  it('succeeds on the second attempt after a transient hiccup', async () => {
+    const h = makeHarness()
+    const t = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    h.bridge.createWorkerSession.mockRejectedValueOnce(TRANSIENT())
+
+    await h.manager.launch(t.id)
+
+    expect(h.bridge.createWorkerSession).toHaveBeenCalledTimes(2)
+    expect(h.store.getTask(t.id)!.state).toBe('running')
+    expect(h.bridge.inject).toHaveBeenCalledTimes(1)
+  })
+
+  it('fails immediately on a non-transient error without retrying', async () => {
+    const h = makeHarness()
+    const t = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    h.bridge.createWorkerSession.mockRejectedValue(new Error('unknown agent preset'))
+
+    await expect(h.manager.launch(t.id)).rejects.toThrow(/unknown agent preset/)
+
+    expect(h.bridge.createWorkerSession).toHaveBeenCalledTimes(1)
+    expect(h.store.getTask(t.id)!.state).toBe('failed')
+    expect(existsSync(join(root, 'tasks', t.id))).toBe(true)
+
+    // The slot is free again despite the failure.
+    h.bridge.createWorkerSession.mockImplementation(async (taskId: string) => `sess-${taskId}`)
+    const other = h.store.createTask({ text: 'b', ref: 'r2' }, 'general')
+    await h.manager.launch(other.id)
+    expect(h.store.getTask(other.id)!.state).toBe('running')
+  })
+
+  it('keeps a human stop that lands while the session is being created', async () => {
+    const h = makeHarness()
+    const t = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    // The Host is mid-create when the human stops the Task.
+    h.bridge.createWorkerSession.mockImplementationOnce(async (taskId: string) => {
+      h.manager.stop(t.id, 'human')
+      return `sess-${taskId}`
+    })
+
+    await h.manager.launch(t.id)
+
+    const after = h.store.getTask(t.id)!
+    expect(after.state).toBe('stopped')
+    expect(after.stoppedByHuman).toBe(true)
+    // The Session created after the stop must be cancelled, not leaked.
+    expect(h.bridge.cancel).toHaveBeenCalledWith(`sess-${t.id}`)
+    expect(h.bridge.inject).not.toHaveBeenCalled()
+    expect(h.slots.runningCount()).toBe(0)
+  })
+
+  it('keeps a human stop that lands during the retry backoff', async () => {
+    const h = makeHarness({ config: { retry: { baseMs: 5, maxMs: 5, attempts: 3 } } })
+    const t = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    h.bridge.createWorkerSession.mockImplementation(async () => {
+      h.manager.stop(t.id, 'human')
+      throw TRANSIENT()
+    })
+
+    await h.manager.launch(t.id)
+
+    expect(h.store.getTask(t.id)!.state).toBe('stopped')
+    expect(h.store.getTask(t.id)!.stoppedByHuman).toBe(true)
+    // Only the first attempt ran; the backoff saw the stop and bailed out.
+    expect(h.bridge.createWorkerSession).toHaveBeenCalledTimes(1)
+    expect(h.slots.runningCount()).toBe(0)
+  })
+
+  it('leaves a stopped task untouched when the queue drain offers it again', async () => {
+    const h = makeHarness({ maxWorkers: 1 })
+    const a = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    await h.manager.launch(a.id)
+    h.manager.stop(a.id, 'human')
+
+    await h.manager.launch(a.id)
+
+    expect(h.bridge.createWorkerSession).toHaveBeenCalledTimes(1)
+    expect(h.store.getTask(a.id)!.state).toBe('stopped')
+  })
+
+  it('cancels the orphan session and frees the slot when the assignment cannot be injected', async () => {
+    const h = makeHarness()
+    const t = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    h.bridge.inject.mockRejectedValue(TRANSIENT())
+
+    await expect(h.manager.launch(t.id)).rejects.toThrow(/ECONNRESET/)
+
+    expect(h.bridge.inject).toHaveBeenCalledTimes(4)
+    expect(h.bridge.cancel).toHaveBeenCalledWith(`sess-${t.id}`)
+    expect(h.store.getTask(t.id)!.state).toBe('failed')
+
+    h.bridge.inject.mockImplementation(async () => {})
+    const other = h.store.createTask({ text: 'b', ref: 'r2' }, 'general')
+    await h.manager.launch(other.id)
+    expect(h.store.getTask(other.id)!.state).toBe('running')
+  })
+})
+
+describe('WorkerManager.stop', () => {
+  it('cancels a running worker, records the human stop and frees the slot', async () => {
+    const h = makeHarness()
+    const t = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    await h.manager.launch(t.id)
+
+    h.manager.stop(t.id, 'human')
+
+    expect(h.bridge.cancel).toHaveBeenCalledWith(`sess-${t.id}`)
+    const after = h.store.getTask(t.id)!
+    expect(after.state).toBe('stopped')
+    expect(after.stoppedByHuman).toBe(true)
+    expect(after.ended).toMatchObject({ by: 'human', outcome: 'stopped' })
+
+    // Slot freed: the next task starts.
+    const other = h.store.createTask({ text: 'b', ref: 'r2' }, 'general')
+    await h.manager.launch(other.id)
+    expect(h.store.getTask(other.id)!.state).toBe('running')
+  })
+
+  it('stops a queued pending task that has no session: no cancel, no slot corruption', async () => {
+    const h = makeHarness({ maxWorkers: 1 })
+    const a = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    const b = h.store.createTask({ text: 'b', ref: 'r2' }, 'general')
+    await h.manager.launch(a.id)
+    await h.manager.launch(b.id)
+    expect(h.manager.pendingCount()).toBe(1)
+
+    h.manager.stop(b.id, 'human')
+
+    expect(h.bridge.cancel).not.toHaveBeenCalled()
+    expect(h.store.getTask(b.id)!.state).toBe('stopped')
+    expect(h.store.getTask(b.id)!.stoppedByHuman).toBe(true)
+    // b never owned a slot, so a's slot must still be held.
+    expect(h.slots.runningCount()).toBe(1)
+
+    // A later drain must not resurrect the stopped task.
+    for (const id of h.slots.drain()) await h.manager.launch(id)
+    expect(h.bridge.createWorkerSession).toHaveBeenCalledTimes(1)
+    expect(h.store.getTask(b.id)!.state).toBe('stopped')
+    expect(h.slots.runningCount()).toBe(1)
+  })
+
+  it('is idempotent: a second stop cancels nothing and releases nothing', async () => {
+    const h = makeHarness()
+    const a = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    await h.manager.launch(a.id)
+    const b = h.store.createTask({ text: 'b', ref: 'r2' }, 'general')
+    await h.manager.launch(b.id) // queued, no slot
+
+    h.manager.stop(a.id, 'human')
+    h.manager.stop(a.id, 'human')
+
+    expect(h.bridge.cancel).toHaveBeenCalledTimes(1)
+    expect(h.slots.runningCount()).toBe(0)
+    // b's queued entry survives the double stop of a.
+    expect(h.manager.pendingCount()).toBe(1)
+  })
+
+  it('surfaces a cancel failure but still records the stop', async () => {
+    const h = makeHarness()
+    const t = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    await h.manager.launch(t.id)
+    h.bridge.cancel.mockImplementation(() => {
+      throw new Error('no such session')
+    })
+
+    expect(() => h.manager.stop(t.id, 'human')).toThrow(/no such session/)
+    expect(h.store.getTask(t.id)!.state).toBe('stopped')
+    expect(h.slots.runningCount()).toBe(0)
+  })
+})
+
+describe('WorkerManager.onSlotFree', () => {
+  it('notifies listeners after a release and unsubscribes on dispose', async () => {
+    const h = makeHarness()
+    const a = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    await h.manager.launch(a.id)
+
+    const seen: string[] = []
+    const off = h.manager.onSlotFree(() => seen.push('freed'))
+    h.manager.stop(a.id, 'human')
+    expect(seen).toEqual(['freed'])
+
+    off()
+    const b = h.store.createTask({ text: 'b', ref: 'r2' }, 'general')
+    await h.manager.launch(b.id)
+    h.manager.stop(b.id, 'human')
+    expect(seen).toEqual(['freed'])
+  })
+
+  it('fires after a failed launch frees its slot', async () => {
+    const h = makeHarness()
+    const t = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    h.bridge.createWorkerSession.mockRejectedValue(new Error('unknown agent preset'))
+    const seen: string[] = []
+    h.manager.onSlotFree(() => seen.push('freed'))
+
+    await expect(h.manager.launch(t.id)).rejects.toThrow(/unknown agent preset/)
+
+    expect(seen).toEqual(['freed'])
+  })
+})
+
+describe('WorkerManager.deliver', () => {
+  it('injects a follow-up into the running worker session and records it as an input', async () => {
+    const h = makeHarness()
+    const t = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    await h.manager.launch(t.id)
+
+    await h.manager.deliver(t.id, '再补一条：按钮要圆角')
+
+    expect(h.bridge.inject).toHaveBeenLastCalledWith(`sess-${t.id}`, '再补一条：按钮要圆角')
+    const inputs = h.store.getTask(t.id)!.inputs
+    expect(inputs).toHaveLength(1)
+    expect(inputs[0].kind).toBe('fan-out')
+    expect(inputs[0].content).toBe('再补一条：按钮要圆角')
+  })
+
+  it('delivers to a revived task without attempting an illegal transition', async () => {
+    const h = makeHarness()
+    const t = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    await h.manager.launch(t.id)
+    h.store.setReport(t.id, { kind: 'ready', summary: '完成', producedAt: Date.now() })
+    h.store.transition(t.id, 'ready', 'worker')
+    h.store.transition(t.id, 'running', 'router') // revived by the Fast Path
+
+    await h.manager.deliver(t.id, '继续：再加一个开关')
+
+    expect(h.store.getTask(t.id)!.state).toBe('running')
+    expect(h.store.getTask(t.id)!.inputs[0].kind).toBe('resume')
+  })
+
+  it('refuses to deliver to a stopped task and records no input', async () => {
+    const h = makeHarness()
+    const t = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    await h.manager.launch(t.id)
+    h.manager.stop(t.id, 'human')
+
+    await expect(h.manager.deliver(t.id, 'x')).rejects.toThrow(/terminal/)
+    expect(h.store.getTask(t.id)!.inputs).toHaveLength(0)
+  })
+
+  it('refuses to deliver to a task that has no worker session yet', async () => {
+    const h = makeHarness()
+    const t = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
+
+    await expect(h.manager.deliver(t.id, 'x')).rejects.toThrow(/no worker session/)
+  })
+})
+
+describe('buildAssignment', () => {
+  it('carries only the original request, the source ref, metadata and the role fragment', () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: '加个暗色模式', ref: 'r1' }, 'general')
+
+    const text = buildAssignment(t, {
+      promptFragment: '你是通用执行者',
+      toolAllowList: [],
+      modelTier: 'strong',
+    })
+
+    expect(text).toContain('加个暗色模式')
+    expect(text).toContain('r1')
+    expect(text).toContain(t.id)
+    expect(text).toContain('general')
+    expect(text).toContain('你是通用执行者')
+    expect(text).not.toMatch(/验收|清单|实施计划|实现步骤|需求扩写/)
+  })
+
+  it('omits the role section instead of throwing when the role is unknown', () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: '加个暗色模式', ref: 'r1' }, 'unknown-type')
+
+    const text = buildAssignment(t, undefined)
+
+    expect(text).toContain('加个暗色模式')
+    expect(text).not.toContain('角色配置')
+  })
+})
+
+describe('retry policy', () => {
+  it('doubles from baseMs, caps at maxMs and stops at the configured retry count', () => {
+    expect(retryDelays({ baseMs: 1000, maxMs: 3000, attempts: 3 })).toEqual([1000, 2000, 3000])
+    expect(retryDelays({ baseMs: 5000, maxMs: 300_000, attempts: 3 })).toEqual([5000, 10_000, 20_000])
+    expect(retryDelays({ baseMs: 1000, maxMs: 1000, attempts: 2 })).toEqual([1000, 1000])
+    expect(retryDelays({ baseMs: 10, maxMs: 100, attempts: 0 })).toEqual([])
+  })
+
+  it('classifies network/timeout/5xx failures as transient and validation failures as permanent', () => {
+    expect(isTransientFailure(TRANSIENT())).toBe(true)
+    expect(isTransientFailure(Object.assign(new Error('x'), { code: 'ETIMEDOUT' }))).toBe(true)
+    expect(isTransientFailure(Object.assign(new Error('x'), { status: 503 }))).toBe(true)
+    expect(isTransientFailure(new Error('socket hang up'))).toBe(true)
+    expect(isTransientFailure(new Error('unknown agent preset'))).toBe(false)
+    expect(isTransientFailure(undefined)).toBe(false)
+  })
+})
