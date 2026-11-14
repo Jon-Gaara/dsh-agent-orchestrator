@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 260" width="480" height="260" role="img" aria-label="Super Agent preview: one Router session fanning out to Worker sessions">
+  <rect width="480" height="260" fill="#12151c"/>
+  <g fill="none" stroke="#7f8ea3" stroke-width="1.5" stroke-linecap="round">
+    <path d="M150 130h60M210 130V60h60M210 130v70h60"/>
+  </g>
+  <g fill="#1b2330" stroke="#4f9cf7" stroke-width="2">
+    <rect x="70" y="105" width="80" height="50" rx="8"/>
+    <rect x="270" y="35" width="80" height="50" rx="8"/>
+    <rect x="270" y="175" width="80" height="50" rx="8"/>
+  </g>
+  <g fill="#e6edf6" font-family="system-ui, sans-serif" font-size="14" text-anchor="middle">
+    <text x="110" y="135">Router</text>
+    <text x="310" y="65">Worker 1</text>
+    <text x="310" y="205">Worker 2</text>
+  </g>
+  <g fill="#8fa3bd" font-family="system-ui, sans-serif" font-size="12" text-anchor="middle">
+    <text x="110" y="235">one session, structural split</text>
+  </g>
+</svg>

@@ -130,13 +130,31 @@ function registerModule(): void {
                 label: () => ctx.locale.bind?.(LOCALE_NS)?.('panel.title') ?? 'Super Agent',
               },
               // The panel row renders an icon; the text label is the sidebar's.
+              // The glyph is the SAME drawing as the bundle's `icon.svg`
+              // (a Router square fanning out to two Worker squares), inlined
+              // as SVG so it inherits the sidebar's colour — a text glyph like
+              // "SA" is not an icon.
               (props: { size?: number }) => {
                 const R = React
                 if (R === null) return null
+                const size = props.size ?? 16
                 return R.createElement(
-                  'span',
-                  { 'aria-hidden': 'true', style: { fontSize: props.size ?? 16 } },
-                  'SA',
+                  'svg',
+                  {
+                    'aria-hidden': 'true',
+                    width: size,
+                    height: size,
+                    viewBox: '0 0 24 24',
+                    fill: 'none',
+                    stroke: 'currentColor',
+                    strokeWidth: 1.6,
+                    strokeLinecap: 'round',
+                    strokeLinejoin: 'round',
+                  },
+                  R.createElement('path', { key: 'p', d: 'M8 12h4M12 12V6h3M12 12v6h3' }),
+                  R.createElement('rect', { key: 'r1', x: 2, y: 9, width: 6, height: 6, rx: 1.5 }),
+                  R.createElement('rect', { key: 'r2', x: 15, y: 3, width: 6, height: 6, rx: 1.5 }),
+                  R.createElement('rect', { key: 'r3', x: 15, y: 15, width: 6, height: 6, rx: 1.5 }),
                 )
               },
             ),
