@@ -299,8 +299,18 @@ export async function handleFastPath(
     await deps.workerManager.launch(taskId).catch((error: unknown) => deps.onError?.(error))
   }
   if (hasLiveSession()) {
-    // `deliver` injects ONLY — it must not record a second Input (IMPORTANT #6).
-    await deps.workerManager.deliver(taskId, text)
+    // A human-routed message (explicit @reference or panel selection) borrows a
+    // `human` slot for the duration of the delivery — the extra-slot rule
+    // (spec §7 槽位满: a human message may take ONE slot past maxWorkers), so
+    // it is never starved behind a full pool. `tryAcquire('human')` prefers a
+    // free normal slot; `release()` returns extra-first, so the pair balances.
+    const borrowed = deps.slots.tryAcquire('human')
+    try {
+      // `deliver` injects ONLY — it must not record a second Input (IMPORTANT #6).
+      await deps.workerManager.deliver(taskId, text)
+    } finally {
+      if (borrowed) deps.slots.release()
+    }
   } else {
     // Still no session (slot-full queue): the message must not be lost. Queue a
     // wake so the task is started ahead of fresh accepts when a slot frees.

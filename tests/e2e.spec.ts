@@ -246,9 +246,10 @@ describe('end-to-end in-memory flow', () => {
     // as a wake, and the recorded Input keeps it durable.
     const fp = await handleFastPath(`@${r2.taskId} 开工`, undefined, deps)
     expect(fp).toBe('fan-out')
-    // The queue holds the task AND the wake for its follow-up: `pendingCount()`
-    // counts both lists, and the wake drains FIRST when a slot frees.
-    expect(slots.pendingCount()).toBe(2)
+    // MINOR fix: the task is BOTH queued (the launch found the pool full) and
+    // woken (its Fast Path follow-up), but it is ONE task — `pendingCount()`
+    // counts it once, and the wake drains FIRST when a slot frees.
+    expect(slots.pendingCount()).toBe(1)
 
     // The first Worker reports ready -> complete() releases the slot and the
     // queued Task starts; the wake's follow-up lands in the fresh session.

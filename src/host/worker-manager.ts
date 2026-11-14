@@ -44,6 +44,8 @@ export interface WorkerManagerDeps {
   slots: WorkerSlots
   bridge: SessionBridge
   config: PluginConfig
+  /** Observe failures the manager surfaces (the entry records them). */
+  onError?: (error: unknown) => void
 }
 
 /** Invoked after a slot was actually released (Task 8 drains the queue here). */
@@ -448,9 +450,13 @@ export class WorkerManager {
       // Unknown or terminal ids can never start: drop them instead of leaving
       // them to occupy a queue slot forever (a stopped queued Task).
       if (this.store.getTask(id) === undefined || this.store.isTerminal(id)) continue
-      // Observe the rejection: a real failure already failed the Task, and an
-      // unhandled rejection here would escape a synchronous release path.
-      void this.launch(id).catch(() => {})
+      // Observe the rejection (MINOR): a real failure already failed the Task,
+      // but it must be LOGGED — silently swallowing a queued Task's launch
+      // failure left a `failed` Task with no visible cause.
+      void this.launch(id).catch((error: unknown) => {
+        this.deps.onError?.(error)
+        console.error('[dsh-router-worker] drainQueue: launch of queued task failed', id, error)
+      })
     }
   }
 

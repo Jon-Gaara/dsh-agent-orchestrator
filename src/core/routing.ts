@@ -160,7 +160,18 @@ export function recordFanOut(
 // One-shot dedup: a given (taskId, inputId) handback may be requeued only once
 // per module instance. No cross-instance persistence by design (Task 8 re-routes
 // the requeued message through Slow Path and must never reattach to this task).
+// Bounded (MINOR): entries are keyed by taskId:inputId and the module only ever
+// sees live tasks, so trimming the oldest entry keeps the set from growing
+// without bound across a long-lived Host.
 const handedBack = new Set<string>()
+const HANDED_BACK_MAX = 10_000
+const noteHandedBack = (key: string): void => {
+  if (handedBack.size >= HANDED_BACK_MAX) {
+    const oldest = handedBack.values().next().value
+    if (oldest !== undefined) handedBack.delete(oldest)
+  }
+  handedBack.add(key)
+}
 
 export type HandbackResult = { requeue: true; originTaskId: string } | { requeue: false }
 
@@ -193,7 +204,7 @@ export function handback(
 ): HandbackResult {
   const key = `${taskId}:${inputId}`
   if (handedBack.has(key)) return { requeue: false }
-  handedBack.add(key)
+  noteHandedBack(key)
   const input = store.getTask(taskId)?.inputs.find(i => i.id === inputId)
   if (!input) return { requeue: false }
   store.upsertDisposition(inputId, 'handback', taskId, reason)

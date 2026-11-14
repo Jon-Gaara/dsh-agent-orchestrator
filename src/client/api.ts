@@ -37,12 +37,29 @@ export interface RemoteContext {
   }
 }
 
-/** The Remote namespace this package's Host service answers on. */
+/** Remote namespace of this package's Host service. */
 export const REMOTE_NAMESPACE = 'routerWorkerPanel'
 
 /** The endpoint suffix of each Remote method. */
 export type RemoteMethod =
   | 'snapshot' | 'selectTarget' | 'stopTask' | 'openWorker' | 'viewSource' | 'viewReport'
+
+/**
+ * MINOR: log a transport failure once per method, so a wire-format mismatch is
+ * distinguishable from "no tasks" (the panel polls `snapshot()` every 2 s —
+ * a per-call log would flood the console).
+ */
+const loggedFailures = new Set<string>()
+const logFailureOnce = (channel: string, method: RemoteMethod, error: unknown): void => {
+  const key = `${channel}:${method}`
+  if (loggedFailures.has(key)) return
+  loggedFailures.add(key)
+  console.warn(
+    `[dsh-router-worker] client: ${REMOTE_NAMESPACE}.${method} via ${channel} failed — ` +
+      'the Host surface may be unreachable or the wire format may have changed; ' +
+      `returning null. ${error instanceof Error ? error.message : String(error)}`,
+  )
+}
 
 /**
  * The result of a Remote call: the Gateway's `{ ok, value }` envelope, or a
@@ -85,7 +102,8 @@ async function callNamespace(
   if (typeof fn !== 'function') return null
   try {
     return unwrap(await (fn as (input: unknown) => Promise<RemoteOutcome>)(args))
-  } catch {
+  } catch (error) {
+    logFailureOnce('namespace', method, error)
     return null
   }
 }
@@ -111,7 +129,8 @@ async function callChannel(
       return record.ok ? (record.value ?? null) : null
     }
     return result ?? null
-  } catch {
+  } catch (error) {
+    logFailureOnce('channel', method, error)
     return null
   }
 }

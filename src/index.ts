@@ -131,7 +131,16 @@ export async function buildRuntime(
   // through this small indirection, which is the ONE mutable seam the Relay
   // needs (a second id would silently report to the wrong session).
   const relay = new ReportRelay(store, bridge, () => runtime.routerSessionId)
-  const workerManager = new WorkerManager({ ctx, store, slots, bridge, config: cfg })
+  const workerManager = new WorkerManager({
+    ctx,
+    store,
+    slots,
+    bridge,
+    config: cfg,
+    // Observe queued launch failures (MINOR): the entry records every error
+    // the manager surfaces, so a drain-failed Task has a visible cause.
+    onError: recordError,
+  })
   runtime.relay = relay
   runtime.workerManager = workerManager
   return runtime

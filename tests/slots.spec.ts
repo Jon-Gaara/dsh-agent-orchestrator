@@ -72,6 +72,16 @@ describe('WorkerSlots accounting', () => {
     expect(s.pendingCount()).toBe(3)
   })
 
+  it('counts an id in BOTH the queue and the wakes as ONE pending task', () => {
+    const s = new WorkerSlots(1)
+    // A launch found the pool full (queued) and a Fast Path follow-up woke it.
+    s.enqueue('task-a'); s.enqueueWake('task-a')
+    expect(s.pendingCount()).toBe(1)
+    // And it drains exactly once — the wake first, the queue entry dropped.
+    expect(s.drain()).toEqual(['task-a'])
+    expect(s.pendingCount()).toBe(0)
+  })
+
   it('drains wakes before the queue and clears both lists', () => {
     const s = new WorkerSlots(1)
     s.enqueue('task-a'); s.enqueue('task-b')
