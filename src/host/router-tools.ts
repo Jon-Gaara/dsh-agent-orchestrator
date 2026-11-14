@@ -41,7 +41,14 @@ export interface ToolDeps {
    * other caller working.
    */
   routerSessionId: string | (() => string)
-  /** Present only when the calling agent is a Worker session. */
+  /**
+   * Present only when the caller binds a session itself.
+   *
+   * The plugin entry does NOT set it: the deps are built once, globally, so a
+   * static value could never identify the calling Worker. The acting task is
+   * resolved from the tool run context instead — see
+   * {@link resolveActingTaskId}.
+   */
   actingTaskId?: string
   config: PluginConfig
   onSlowPath?: (content: string, sourceRef: string) => void
@@ -71,6 +78,31 @@ const parse = <S extends z.ZodType>(schema: S, args: unknown): z.infer<S> =>
 /** Resolve the Router session id from a value or a late-bound reader. */
 export const resolveRouterSessionId = (value: string | (() => string)): string =>
   (typeof value === 'function' ? value() : value) ?? ''
+
+/**
+ * The Task the CALLING session may act on, derived from the tool run context.
+ *
+ * `ToolRunContext.agent` is the Agent the call runs on behalf of, so
+ * `agent.session.id` is the calling session id. The Worker session id is
+ * recorded on the Task's assignment, so the reverse lookup identifies the one
+ * Task this Worker owns. This is what makes the worker scoping check FIRE:
+ * a static dep could never identify the caller (the plugin's deps are built
+ * once, globally).
+ *
+ * `deps.actingTaskId` remains as an explicit override for callers that bind a
+ * session themselves (and for the tests that exercise the refusal path).
+ */
+export const resolveActingTaskId = (
+  deps: ToolDeps,
+  exec?: unknown,
+): string | undefined => {
+  const sessionId = (exec as { agent?: { session?: { id?: unknown } } } | undefined)?.agent?.session?.id
+  if (typeof sessionId === 'string' && sessionId.length > 0) {
+    // A live Worker session identifies exactly one Task.
+    return deps.store.findByWorkerSession(sessionId)
+  }
+  return deps.actingTaskId
+}
 
 /**
  * Post-accept/attach worker activation. `routeDecision('attach')` revives a
@@ -157,12 +189,15 @@ export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
       required: ['resource'],
     },
     output: { schema: jsonOutput, render: renderJson },
-    async execute(args) {
+    async execute(args, exec) {
       const { resource, id } = parse(readArgsSchema, args)
       // Worker scoping: anything other than its OWN task is a structured
-      // refusal, never an exception leaking as an opaque crash.
-      if (deps.actingTaskId !== undefined && (resource !== 'task' || id !== deps.actingTaskId)) {
-        throw new Error(`forbidden: worker for task ${deps.actingTaskId} may only read its own task`)
+      // refusal, never an exception leaking as an opaque crash. The acting
+      // task comes from the run context (the calling session), not from a
+      // static dep.
+      const acting = resolveActingTaskId(deps, exec)
+      if (acting !== undefined && (resource !== 'task' || id !== acting)) {
+        throw new Error(`forbidden: worker for task ${acting} may only read its own task`)
       }
       if (resource === 'tasks') return { tasks: store.listTasks() }
       const task = id ? store.getTask(id) : undefined

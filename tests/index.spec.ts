@@ -21,7 +21,7 @@ describe('plugin entry', () => {
     expect(plugin.name).toBe('dsh-router-worker')
     expect(typeof plugin.apply).toBe('function')
     expect(typeof plugin.Config).toBe('function')
-    for (const dep of ['agents', 'tools', 'systemPrompt', 'sessionPersistence', 'storageDomain', 'webServer', 'llm', 'sessionController', 'workingDirectory']) {
+    for (const dep of ['agents', 'tools', 'systemPrompt', 'sessionPersistence', 'storageDomain', 'webServer', 'llm', 'sessionController', 'workingDirectory', 'agentPresets']) {
       expect(plugin.inject).toContain(dep)
     }
   })
@@ -199,5 +199,65 @@ describe('plugin entry', () => {
       }))
     await new Promise(r => setTimeout(r, 10))
     expect((ctx.sessionController.prompt as any).mock.calls).toHaveLength(0)
+  })
+
+  // IMPORTANT #5: when NO Router-preset Agent ever appears, the plugin emits
+  // ONE explicit diagnostic instead of staying silent (no session id → no
+  // replies, nothing relayed).
+  it('diagnoses once when no router-preset agent is ever seen', async () => {
+    const fake = await boot()
+    const ctx = fake.ctx
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    errSpy.mockClear()
+    // A worker-preset agent is announced but never a router-preset one.
+    fireAgentCreated(fake, 'ws-1')
+    expect(errSpy).toHaveBeenCalledTimes(1)
+    expect(String(errSpy.mock.calls[0])).toMatch(/router preset.*unidentified/i)
+    // A second worker agent does NOT repeat the warning.
+    fireAgentCreated(fake, 'ws-2')
+    expect(errSpy).toHaveBeenCalledTimes(1)
+    // A late router-preset agent identifies the session and stops further warns.
+    fireAgentCreated(fake, 'router-1')
+    fireAgentCreated(fake, 'ws-3')
+    expect(errSpy).toHaveBeenCalledTimes(1)
+    errSpy.mockRestore()
+  })
+
+  // IMPORTANT #7: a handed-back message that arrives before Router
+  // identification is QUEUED and flushed once the session is known, never
+  // dropped; and an inject that throws is observed (no unhandled rejection).
+  it('queues a slow-path message until the Router session is identified', async () => {
+    const fake = await boot()
+    const ctx = fake.ctx
+    const runtime = fake.runtime()!
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    errSpy.mockClear()
+    // A Worker session exists and hands a message back BEFORE the Router is up.
+    const t = runtime.store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    runtime.store.transition(t.id, 'running', 'router')
+    runtime.store.getTask(t.id)!.assignments[0].workerSessionId = 'ws-1'
+    const workerDefs = Object.fromEntries(
+      ctx.tools.register.mock.calls.map(([d]: any[]) => d).filter((d: any) => d.name?.startsWith('worker_'))
+        .map((d: any) => [d.name, d]),
+    )
+    const input = runtime.store.addInput(t.id, 'fan-out', 'the original')
+    // onSlowPath fires with the Router session still unknown.
+    await workerDefs.worker_handback.execute(
+      { taskId: t.id, inputId: input.id, reason: 'not mine' },
+      { agent: { session: { id: 'ws-1' } } } as never,
+    )
+    // Nothing was injected yet (no Router session).
+    expect((ctx.sessionController.prompt as any).mock.calls).toHaveLength(0)
+    // The Router session is identified; the queued message is flushed.
+    fireAgentCreated(fake, 'router-1')
+    await vi.waitFor(() => {
+      expect((ctx.sessionController.prompt as any).mock.calls.length).toBeGreaterThan(0)
+    })
+    const payload = JSON.parse(
+      (ctx.sessionController.prompt as any).mock.calls[0][0].content[0].text as string,
+    )
+    expect(payload.type).toBe('slow-path')
+    expect(payload.sourceRef).toBe(input.id)
+    errSpy.mockRestore()
   })
 })

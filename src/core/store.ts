@@ -186,6 +186,20 @@ export class TaskStore {
     return undefined
   }
 
+  /**
+   * The Task a Worker session belongs to, if any.
+   *
+   * The Worker session id is recorded on the Task's assignment, so this is the
+   * reverse lookup the Worker tool scoping needs: the calling session (from the
+   * tool run context) → the Task it may act on.
+   */
+  findByWorkerSession(workerSessionId: string): string | undefined {
+    for (const t of this.tasks.values()) {
+      if (t.assignments.some(a => a.workerSessionId === workerSessionId)) return t.id
+    }
+    return undefined
+  }
+
   isTerminal(taskId: string): boolean {
     const t = this.tasks.get(taskId)
     return t ? TERMINAL.includes(t.state) || t.stoppedByHuman : false

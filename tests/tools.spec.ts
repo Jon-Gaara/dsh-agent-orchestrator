@@ -302,6 +302,44 @@ describe('worker tools are scoped to their own task', () => {
     expect(kinds).not.toContain('handback')
     expect(kinds).not.toContain('handback-origin')
   })
+
+  // IMPORTANT #4: the acting task is derived from the TOOL RUN CONTEXT (the
+  // calling session), because the plugin's deps are built once, globally — a
+  // static `actingTaskId` could never identify the caller, so the scoping
+  // check never fired and any Worker could act on any Task.
+  it('derives the acting task from the calling session in the run context', async () => {
+    const store = new TaskStore()
+    const mine = store.createTask({ text: 'mine', ref: 'r1' }, 'general')
+    const other = store.createTask({ text: 'other', ref: 'r2' }, 'general')
+    // The Worker's session id is recorded on its assignment.
+    store.getTask(mine.id)!.assignments[0].workerSessionId = 'ws-mine'
+    // No static `actingTaskId` at all: the context is the only source.
+    const deps = makeTestDeps(store)
+    const { worker_ack } = defsOf(deps, makeWorkerTools)
+    const ctx = (sessionId: string) => ({ agent: { session: { id: sessionId } } })
+    // The Worker session acts on its OWN task: allowed.
+    const own: any = await worker_ack.execute({ taskId: mine.id }, ctx('ws-mine') as never)
+    expect(own.refused).toBeUndefined()
+    expect(store.getTask(mine.id)!.assignments[0].state).toBe('running')
+    // The same Worker session acting on ANOTHER task: refused.
+    const foreign: any = await worker_ack.execute({ taskId: other.id }, ctx('ws-mine') as never)
+    expect(foreign.refused).toBe(true)
+    expect(foreign.reason).toMatch(/forbidden/)
+    expect(store.getTask(other.id)!.assignments[0].state).toBe('pending')
+  })
+
+  it('router_read scopes to the calling session task from the run context', async () => {
+    const store = new TaskStore()
+    const mine = store.createTask({ text: 'mine', ref: 'r1' }, 'general')
+    const other = store.createTask({ text: 'other', ref: 'r2' }, 'general')
+    store.getTask(mine.id)!.assignments[0].workerSessionId = 'ws-mine'
+    const deps = makeTestDeps(store)
+    const { router_read } = defsOf(deps, makeRouterTools)
+    const ctx = { agent: { session: { id: 'ws-mine' } } } as never
+    await expect(router_read.execute({ resource: 'task', id: other.id }, ctx)).rejects.toThrow(/forbidden/)
+    const out: any = await router_read.execute({ resource: 'task', id: mine.id }, ctx)
+    expect(out.task.id).toBe(mine.id)
+  })
 })
 
 describe('worker tools', () => {

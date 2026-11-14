@@ -3,19 +3,20 @@
  * `src/index.ts` (a `tools.restrict({ deny })` mask on the agent's own
  * `agent.ctx`), so a Router session never sees `worker_*`.
  *
- * All three tools are worker-scoped writes of the caller's own task:
- * `deps.actingTaskId` (set by the plugin entry from the worker session
- * binding) is the task a Worker acts on. A tool call naming a different task is
- * refused — see {@link ownTask} below, which mirrors `router_read`'s
- * `forbidden` pattern on the read side (router-tools.ts).
+ * All three tools are worker-scoped writes of the caller's own task. The task
+ * a Worker acts on is derived from the TOOL RUN CONTEXT (the calling agent's
+ * session → the Task whose assignment holds that session id), never from a
+ * static dep: the plugin's deps are built once, globally, so a static
+ * `actingTaskId` could never identify the caller. See {@link actingTask}.
  */
-import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import { TaskStore } from '../core/store.ts'
 import { handback } from '../core/routing.ts'
 import type { Report, ReportKind, Attention, Input } from '../types.ts'
 import type { ToolDeps } from './router-tools.ts'
+import { resolveActingTaskId } from './router-tools.ts'
 
 export type { ToolDeps } from './router-tools.ts'
 
@@ -43,22 +44,29 @@ export function makeWorkerTools(deps: ToolDeps): { defs: ToolDefinition[] } {
   const { store } = deps
 
   /**
-   * Worker scoping, the write-side mirror of `router_read`'s `forbidden` check
-   * in router-tools.ts: a Worker session is bound to ONE task
-   * (`deps.actingTaskId`, set by the plugin entry from the session binding), so
-   * a tool call naming another task is refused instead of being executed.
+   * Worker scoping, resolved from the TOOL RUN CONTEXT: the calling session is
+   * `exec.agent.session.id`, and the Task it may act on is the one whose
+   * assignment records that session id (`store.findByWorkerSession`). A tool
+   * call naming another task is refused instead of being executed.
    *
    * The check is deliberately independent of existence: a foreign taskId is
    * refused whether or not that task exists, so the refusal carries no
    * information about other tasks. The existing `task not found` / `terminal`
    * refusals stay below it, for the caller's OWN task.
    *
-   * `undefined` (a tool executed outside a worker session binding — tests, and
-   * any future non-worker call site) keeps the old permissive behaviour; the
-   * plugin entry only ever hands these defs to worker-preset agents.
+   * When the context cannot identify the calling session (a direct call in
+   * tests, or `actingTaskId` set explicitly), `deps.actingTaskId` is the
+   * fallback; `undefined` keeps the old permissive behaviour.
    */
-  const ownTask = (taskId: string): boolean =>
-    deps.actingTaskId === undefined || deps.actingTaskId === taskId
+  const ownTask = (taskId: string, exec?: ToolRunContext): boolean => {
+    const acting = resolveActingTaskId(deps, exec)
+    return acting === undefined || acting === taskId
+  }
+
+  const forbid = (taskId: string, exec?: ToolRunContext) => ({
+    refused: true as const,
+    reason: `forbidden: worker for task ${resolveActingTaskId(deps, exec) ?? '(unbound)'} may only act on its own task`,
+  })
 
   const workerAck: ToolDefinition = {
     name: 'worker_ack',
@@ -69,10 +77,10 @@ export function makeWorkerTools(deps: ToolDeps): { defs: ToolDefinition[] } {
       required: ['taskId'],
     },
     output: { schema: jsonOutput, render: renderJson },
-    async execute(args) {
+    async execute(args, exec) {
       const { taskId } = parse(ackArgsSchema, args)
-      if (!ownTask(taskId)) {
-        return { refused: true, reason: `forbidden: worker for task ${deps.actingTaskId} may only act on its own task` }
+      if (!ownTask(taskId, exec)) {
+        return forbid(taskId, exec)
       }
       const task = store.getTask(taskId)
       if (!task) return { refused: true, reason: 'task not found' }
@@ -102,10 +110,10 @@ export function makeWorkerTools(deps: ToolDeps): { defs: ToolDefinition[] } {
       required: ['taskId', 'kind', 'summary'],
     },
     output: { schema: jsonOutput, render: renderJson },
-    async execute(args) {
+    async execute(args, exec) {
       const { taskId, kind, summary, attention } = parse(reportArgsSchema, args)
-      if (!ownTask(taskId)) {
-        return { refused: true, reason: `forbidden: worker for task ${deps.actingTaskId} may only act on its own task` }
+      if (!ownTask(taskId, exec)) {
+        return forbid(taskId, exec)
       }
       const task = store.getTask(taskId)
       if (!task || store.isTerminal(taskId)) {
@@ -143,10 +151,10 @@ export function makeWorkerTools(deps: ToolDeps): { defs: ToolDefinition[] } {
       required: ['taskId', 'inputId', 'reason'],
     },
     output: { schema: jsonOutput, render: renderJson },
-    async execute(args) {
+    async execute(args, exec) {
       const { taskId, inputId, reason } = parse(handbackArgsSchema, args)
-      if (!ownTask(taskId)) {
-        return { refused: true, reason: `forbidden: worker for task ${deps.actingTaskId} may only act on its own task` }
+      if (!ownTask(taskId, exec)) {
+        return forbid(taskId, exec)
       }
       const result = handback(taskId, inputId, reason, store)
       if (result.requeue) {

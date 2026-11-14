@@ -48,6 +48,10 @@ export const inject = [
   'llm',
   'sessionController',
   'workingDirectory',
+  // IMPORTANT #5: Router-session identification reads this service; declaring
+  // it gates the plugin on it (no silent no-op) instead of casting through
+  // `unknown` and hoping it is present.
+  'agentPresets',
 ]
 
 export { Config }
@@ -150,6 +154,8 @@ export async function apply(
   const runtime = await buildRuntime(ctx, config, opts)
   opts.onRuntime?.(runtime)
   const { store, slots, bridge, relay, workerManager, cfg } = runtime
+  // IMPORTANT #5: a Router-preset agent that never appears is diagnosed once.
+  let routerWarned = false
 
   const routerDeps: ToolDeps = {
     store,
@@ -168,12 +174,37 @@ export async function apply(
   const workerDeps: ToolDeps = {
     ...routerDeps,
     onSlowPath: (content, sourceRef) => {
-      // The requeued message goes to the Router session, which is where the
-      // model authors `router_route` items. It is never attached back to the
-      // origin task (router_route refuses that with handbackOrigin).
-      if (!runtime.routerSessionId) return
-      void bridge.inject(runtime.routerSessionId, JSON.stringify({ type: 'slow-path', sourceRef, content }))
+      // IMPORTANT #7: the requeued message goes to the Router session, which
+      // is where the model authors `router_route` items. It is never attached
+      // back to the origin task (router_route refuses that with
+      // handbackOrigin). Before the Router session is identified the message
+      // is QUEUED (mirroring ReportRelay's "do not consume the dedup key"
+      // behaviour) instead of dropped, and every inject is observed so a
+      // bridge throw (empty id / whitespace / host refusal) is surfaced.
+      const sessionId = runtime.routerSessionId
+      if (!sessionId) {
+        slowPathQueue.push({ content, sourceRef })
+        return
+      }
+      void bridge
+        .inject(sessionId, JSON.stringify({ type: 'slow-path', sourceRef, content }))
+        .catch(recordError)
     },
+  }
+
+  // IMPORTANT #7: handed-back messages that arrive before Router
+  // identification are queued (never dropped) and flushed once the session is
+  // known.
+  const slowPathQueue: Array<{ content: string; sourceRef: string }> = []
+  const flushSlowPath = (): void => {
+    const sessionId = runtime.routerSessionId
+    if (!sessionId) return
+    while (slowPathQueue.length > 0) {
+      const { content, sourceRef } = slowPathQueue.shift()!
+      void bridge
+        .inject(sessionId, JSON.stringify({ type: 'slow-path', sourceRef, content }))
+        .catch(recordError)
+    }
   }
 
   const toolDefs = [
@@ -255,10 +286,22 @@ export async function apply(
    * stay unscoped for its whole life.
    */
   ctx.on('agent/created', ({ agent }) => {
+    // IMPORTANT #5: identification reads `agentPresets` (declared in `inject`,
+    // so it is guaranteed present here), and a Router-preset agent that never
+    // appears is surfaced ONCE instead of staying silent.
     const presets = (ctx as unknown as {
       agentPresets?: { presetForSession?: (session: unknown) => string | undefined }
     }).agentPresets
     const preset = presets?.presetForSession?.(agent.session) ?? ''
+    if (!runtime.routerSessionId && !routerWarned && preset !== '' && preset !== cfg.routerPreset) {
+      // It can no longer be "too early": a different-preset agent was
+      // announced, so if the Router preset existed it would have matched.
+      routerWarned = true
+      console.error(
+        `[dsh-router-worker] no agent with the router preset "${cfg.routerPreset}" was ever created; ` +
+          'the Router session is unidentified, so replies and report relays are not being delivered.',
+      )
+    }
     const agentCtx = (agent as unknown as { ctx: Context }).ctx
     // `restrict` resolves its scope from the CONTEXT the tools service is read
     // through (`scopeOf(this.ctx)`), so it must be read from the agent's own
@@ -279,6 +322,9 @@ export async function apply(
     }
     if (preset === cfg.routerPreset && !runtime.routerSessionId) {
       runtime.routerSessionId = String((agent.session as { id?: unknown }).id ?? '')
+      // IMPORTANT #7: flush handed-back messages that were queued while the
+      // Router session was unidentified.
+      flushSlowPath()
     }
   })
 
