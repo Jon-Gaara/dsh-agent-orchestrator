@@ -47,6 +47,27 @@ describe('plugin entry', () => {
     expect(snapshot.tasks).toEqual([])
   })
 
+  it('binds the panel Remote service to the typert remote namespace', async () => {
+    // The Gateway's source-mode discovery only finds services that expose a
+    // `typertRemote` binding; a plain Cordis Service registers fine but the
+    // endpoint is refused and every Client call returns null.
+    const { ctx } = await boot()
+    const panel = ctx.remote.routerWorkerPanel
+    expect(panel.typertRemote).toBeDefined()
+    expect(panel.typertRemote.serviceKey).toBe('routerWorkerPanel')
+    // The Client calls `ctx.remote.routerWorkerPanel` — the namespace MUST
+    // match the service key exactly.
+    expect(panel.typertRemote.namespace).toBe('routerWorkerPanel')
+  })
+
+  it('exposes the original request through a read-only Remote method', async () => {
+    const { ctx } = await boot()
+    const panel = ctx.remote.routerWorkerPanel
+    expect(typeof panel.viewSource).toBe('function')
+    // An unknown task has no original request.
+    expect(await panel.viewSource('no-such-task')).toBeNull()
+  })
+
   it('restores the store and marks unconfirmable running tasks blocked', async () => {
     const seed = new TaskStore()
     const t = seed.createTask({ text: 'x', ref: 'r1' }, 'general')

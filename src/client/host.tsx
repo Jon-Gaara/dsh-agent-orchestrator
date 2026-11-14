@@ -95,7 +95,7 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
     actions,
     sources,
     ...(props.t !== undefined ? { t: props.t } : {}),
-  })
+  }) as ReactElement
 }
 
 /** Re-export for the container's consumers. */
