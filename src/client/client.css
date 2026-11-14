@@ -1,0 +1,31 @@
+/* Super Agent panel styles — theme alias tokens only (practices.md). */
+.dsh-rw-panel {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-primary, transparent);
+  padding: 16px;
+  height: 100%;
+  box-sizing: border-box;
+  overflow-y: auto;
+}
+
+.dsh-rw-panel h2 {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+
+.dsh-rw-header {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+
+.dsh-rw-empty {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.dsh-rw-task-summary {
+  color: var(--dsw-alias-label-secondary);
+  margin-top: 4px;
+  white-space: pre-wrap;
+}

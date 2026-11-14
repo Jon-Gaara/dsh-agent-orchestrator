@@ -1,0 +1,19 @@
+{
+  "panel": {
+    "title": "Super Agent",
+    "running": "运行中",
+    "queued": "排队",
+    "needsHuman": "待人工决定",
+    "empty": "暂无任务",
+    "runningUnavailable": "—"
+  },
+  "task": {
+    "openWorker": "打开 Worker 会话",
+    "selectTarget": "设为追问目标",
+    "stop": "停止",
+    "viewSource": "查看原始请求",
+    "truncated": "已截断，查看原始请求",
+    "workerSession": "Worker 会话",
+    "noWorker": "无 Worker 会话"
+  }
+}
