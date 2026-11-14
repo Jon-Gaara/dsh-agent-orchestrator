@@ -133,6 +133,8 @@ export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
     description:
       'Apply routing decisions for 1..20 source messages. accept creates and launches a Task; ' +
       'attach revives a finished task; stop stops a task; ignore drops the message. ' +
+      'Every item MUST carry a non-empty sourceRef (the idempotency key). An accept MUST also ' +
+      'carry the ORIGINAL REQUEST as `request` (or `title`) — never the router\'s own summary or reason. ' +
       'Never expand a request into a plan; routingNote is routing background only, at most 30 words.',
     parameters: {
       type: 'object',

@@ -40,6 +40,12 @@ export function decideFastPath(
 export interface RouteItem {
   sourceRef: string
   kind: 'accept' | 'attach' | 'stop' | 'ignore'
+  /**
+   * The canonical ORIGINAL REQUEST text (requirement expansion §6.3: the
+   * Task's 「原始请求」 is the user's words, never the Router's summary).
+   * `title` is accepted as its alias (both are refused when absent).
+   */
+  request?: string
   title?: string
   type?: string
   targetTaskId?: string
@@ -70,6 +76,12 @@ export function routeDecision(item: RouteItem, store: TaskStore): RouteResult {
     return { sourceRef: '', kind: 'ignore', reason: 'invalid item', refused: true }
   }
   const base = { sourceRef: item.sourceRef, kind: item.kind }
+  // The `sourceRef` is the idempotency key (IMPORTANT #10): two items that
+  // omit it would collapse into ONE Task while both look accepted, so an
+  // item without a non-empty ref is refused outright.
+  if (typeof item.sourceRef !== 'string' || item.sourceRef.trim().length === 0) {
+    return { ...base, reason: 'sourceRef is required for routing', refused: true }
+  }
   // routingNote is routing background only, never implementation instructions;
   // keep it short so it cannot smuggle an expanded request.
   if (item.routingNote && item.routingNote.trim().split(/\s+/).length > 30) {
@@ -77,8 +89,15 @@ export function routeDecision(item: RouteItem, store: TaskStore): RouteResult {
   }
   switch (item.kind) {
     case 'accept': {
+      // IMPORTANT #9: the Task's 「原始请求」 is the USER's words — a Router
+      // that omits them gets a refusal, never a fallback to its own `reason`.
+      const request = (typeof item.request === 'string' ? item.request : '')
+        || (typeof item.title === 'string' ? item.title : '')
+      if (!request.trim()) {
+        return { ...base, reason: 'accept requires the original request (request/title)', refused: true }
+      }
       const task = store.createTask(
-        { text: item.title ?? item.reason ?? '', ref: item.sourceRef },
+        { text: request.trim(), ref: item.sourceRef },
         item.type ?? 'general',
         item.routingNote,
       )

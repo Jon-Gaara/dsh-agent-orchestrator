@@ -161,6 +161,31 @@ describe('two-level routing', () => {
     expect(s.listTasks()).toHaveLength(0)
   })
 
+  // IMPORTANT #9: an accept that carries no original request text is refused —
+  // the Task's "original request" must never be the Router's own summary.
+  it('refuses an accept without original request text', () => {
+    const s = new TaskStore()
+    const r = routeDecision({ sourceRef: 'r1', kind: 'accept', reason: 'router summary', type: 'general' }, s)
+    expect(r.refused).toBe(true)
+    expect(r.reason).toMatch(/original request/i)
+    // `request` is the canonical field; `title` is its alias.
+    const ok = routeDecision({ sourceRef: 'r2', kind: 'accept', request: '用户原话', type: 'general' }, s)
+    expect(ok.refused).toBeUndefined()
+    expect(ok.decision).toBe('accepted')
+    expect(s.getTask(ok.taskId!)!.source.text).toBe('用户原话')
+  })
+
+  // IMPORTANT #10: sourceRef is the idempotency key — without it two accept
+  // items collapse into ONE Task while both look accepted.
+  it('refuses items that omit the sourceRef idempotency key', () => {
+    const s = new TaskStore()
+    const a = routeDecision({ kind: 'accept', title: '任务一' } as RouteItem, s)
+    const b = routeDecision({ kind: 'accept', title: '任务二' } as RouteItem, s)
+    expect(a.refused).toBe(true)
+    expect(b.refused).toBe(true)
+    expect(s.listTasks()).toHaveLength(0)
+  })
+
   // Fix round 1 / IMPORTANT #3: `disposition: fan-out` needs an implementation
   // site; decideFastPath stays pure, so delivery goes through recordFanOut.
   it('records both the fan-out input and the fan-out disposition', () => {
