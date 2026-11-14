@@ -28,6 +28,10 @@ describe('cordis.patch.yml', () => {
     expect(routerBlock).toContain('edit: false')
     expect(routerBlock).toContain('timeoutMs: 5000')
     expect(routerBlock).toContain('waitTimeoutMs: 5000')
+    expect(routerBlock).toContain('maxBytes: 65536')
+    expect(routerBlock).toContain('thresholdChars: 8192')
+    expect(routerBlock).toContain('headChars: 4096')
+    expect(routerBlock).toContain('tailChars: 1024')
   })
 
   it('keeps forbidden tools out of the router preset block', () => {
@@ -50,11 +54,25 @@ describe('cordis.patch.yml', () => {
   })
 
   it('gives the worker execution tools but no cross-session messaging', () => {
-    expect(workerBlock).toContain('tool-fs')
-    expect(workerBlock).toContain('tool-fs-search')
-    expect(workerBlock).toContain('tool-subagent')
-    expect(workerBlock).toContain('tool-todo')
+    // Full-name assertions with the trailing quote: `tool-fs` is a substring of
+    // `tool-fs-search`, and `tool-subagent` of `tool-subagent-control`, so a bare
+    // substring check could pass with the shorter row deleted.
+    expect(workerBlock).toContain("name: '@deepseek-ai/dsh-tool-fs'")
+    expect(workerBlock).toContain("name: '@deepseek-ai/dsh-tool-fs-search'")
+    expect(workerBlock).toContain("name: '@deepseek-ai/dsh-tool-subagent'")
+    expect(workerBlock).toContain("name: '@deepseek-ai/dsh-tool-subagent-control'")
+    expect(workerBlock).toContain("name: '@deepseek-ai/dsh-tool-todo'")
     expect(workerBlock).toContain('agentPreset: standard')
+  })
+
+  it('gives the worker the exact configured values', () => {
+    expect(workerBlock).toContain('fetch: false')
+    expect(workerBlock).toContain('allowParallelInProgress: true')
+    expect(workerBlock).toContain('thresholdChars: 8192')
+    expect(workerBlock).toContain('headChars: 4096')
+    expect(workerBlock).toContain('tailChars: 1024')
+    expect(workerBlock).toContain('maxBytes: 65536')
+    expect(workerBlock).toContain('waitTimeoutMs: 5000')
   })
 
   it('keeps forbidden tools out of the worker preset block', () => {
