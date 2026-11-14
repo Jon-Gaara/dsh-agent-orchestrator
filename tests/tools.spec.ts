@@ -453,6 +453,26 @@ describe('Fast Path delivery', () => {
     // And still recorded durably, so a later accept is idempotent.
     expect(store.listDispositions().find(d => d.kind === 'fan-out')?.taskId).toBe(t.id)
   })
+
+  // IMPORTANT #6: one message → exactly ONE Input row. Before the fix the
+  // live-session branch called `deliver` (which record an Input) AND
+  // `recordFanOut` (a second Input), so `worker_handback` could hand back one
+  // row while its twin stayed behind. `deliver` now injects ONLY — the mock
+  // mirrors that contract — and `recordFanOut` is the single Input writer.
+  it('records exactly one input row per Fast Path message', async () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    store.transition(t.id, 'running', 'router')
+    const deps = makeTestDeps(store)
+    // deliver injects only (the real contract); it must not record an Input.
+    vi.mocked(deps.workerManager.deliver).mockImplementation(async () => {})
+    await handleFastPath(`@${t.id} once`, undefined, deps)
+    const inputs = store.getTask(t.id)!.inputs
+    expect(inputs).toHaveLength(1)
+    expect(inputs[0].content).toBe(`@${t.id} once`)
+    // The Disposition row is still written (accept idempotency).
+    expect(store.listDispositions().find(d => d.kind === 'fan-out')?.taskId).toBe(t.id)
+  })
 })
 
 describe('makeSnapshot', () => {

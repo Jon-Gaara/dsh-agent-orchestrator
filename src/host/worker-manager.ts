@@ -163,21 +163,6 @@ const sessionOf = (task: Task): SessionId | undefined => {
   return undefined
 }
 
-/**
- * A Task that already produced a non-progress report has finished at least one
- * phase, so a new message to it is a `resume` rather than a `fan-out`
- * (spec §6.5: attach/revive reuses the same Worker, it is not a new dispatch).
- *
- * HEURISTIC, not the caller's intent: this is derived from `latestReport` alone.
- * A message fanned out to a Worker that happened to report `ready` earlier is
- * therefore recorded as `resume`, and a resumed Worker that never reported is
- * recorded as `fan-out`. Only the recorded `Input.kind` label is affected —
- * delivery itself is identical either way — so a caller that needs exact
- * provenance must pass its own classification once this signature grows one.
- */
-const isResumeOfFinishedPhase = (task: Task): boolean =>
-  task.latestReport !== undefined && task.latestReport.kind !== 'progress'
-
 export class WorkerManager {
   private readonly listeners = new Set<SlotFreeListener>()
   /**
@@ -335,7 +320,14 @@ export class WorkerManager {
     return { kind: 'failed', sessionId, error: lastError }
   }
 
-  /** Deliver a follow-up message into the Task's existing Worker Session. */
+  /**
+   * Deliver a follow-up message into the Task's existing Worker Session.
+   *
+   * IMPORTANT #6: this injects ONLY. The durable Input row is written by the
+   * caller (`recordFanOut` in the Fast Path, `routeDecision` on attach), so
+   * exactly one Input exists per message — a second `deliver`-recorded row
+   * made `worker_handback` able to hand one twin back while the other stayed.
+   */
   async deliver(taskId: string, content: string): Promise<void> {
     const task = this.requireTask(taskId)
     if (this.store.isTerminal(taskId)) throw new TaskTerminalError(taskId, task.state)
@@ -348,9 +340,7 @@ export class WorkerManager {
         `WorkerManager.deliver: task ${taskId} has no worker session yet; launch it first`,
       )
     }
-    // Inject first: a refused injection must not be recorded as delivered input.
     await this.bridge.inject(sessionId, content)
-    this.store.addInput(taskId, isResumeOfFinishedPhase(task) ? 'resume' : 'fan-out', content)
   }
 
   /**

@@ -426,7 +426,10 @@ describe('WorkerManager.onSlotFree', () => {
 })
 
 describe('WorkerManager.deliver', () => {
-  it('injects a follow-up into the running worker session and records it as an input', async () => {
+  // IMPORTANT #6: `deliver` injects ONLY — the durable Input row is written by
+  // the caller (`recordFanOut` / `routeDecision`), so exactly one Input exists
+  // per message. A deliver-recorded row duplicated the Fan-Out message.
+  it('injects a follow-up into the running worker session without recording an input', async () => {
     const h = makeHarness()
     const t = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
     await h.manager.launch(t.id)
@@ -434,10 +437,7 @@ describe('WorkerManager.deliver', () => {
     await h.manager.deliver(t.id, '再补一条：按钮要圆角')
 
     expect(h.bridge.inject).toHaveBeenLastCalledWith(`sess-${t.id}`, '再补一条：按钮要圆角')
-    const inputs = h.store.getTask(t.id)!.inputs
-    expect(inputs).toHaveLength(1)
-    expect(inputs[0].kind).toBe('fan-out')
-    expect(inputs[0].content).toBe('再补一条：按钮要圆角')
+    expect(h.store.getTask(t.id)!.inputs).toHaveLength(0)
   })
 
   it('delivers to a revived task without attempting an illegal transition', async () => {
@@ -451,7 +451,7 @@ describe('WorkerManager.deliver', () => {
     await h.manager.deliver(t.id, '继续：再加一个开关')
 
     expect(h.store.getTask(t.id)!.state).toBe('running')
-    expect(h.store.getTask(t.id)!.inputs[0].kind).toBe('resume')
+    expect(h.bridge.inject).toHaveBeenLastCalledWith(`sess-${t.id}`, '继续：再加一个开关')
   })
 
   it('refuses to deliver to a stopped task and records no input', async () => {
@@ -496,7 +496,6 @@ describe('WorkerManager.deliver', () => {
     await h.manager.deliver(t.id, '再补一条')
 
     expect(h.bridge.inject).toHaveBeenCalledWith(sessionId, '再补一条')
-    expect(h.store.getTask(t.id)!.inputs.map(i => i.content)).toContain('再补一条')
   })
 })
 

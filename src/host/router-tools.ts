@@ -17,7 +17,13 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import { TaskStore } from '../core/store.ts'
-import { routeDecision, recordFanOut, decideFastPath, handbackOrigin } from '../core/routing.ts'
+import {
+  routeDecision,
+  recordFanOut,
+  decideFastPath,
+  handbackOrigin,
+  parseReference,
+} from '../core/routing.ts'
 import type { RouteItem } from '../core/routing.ts'
 import type { WorkerSlots } from '../core/slots.ts'
 import type { PluginConfig } from '../config.ts'
@@ -291,6 +297,7 @@ export async function handleFastPath(
     await deps.workerManager.launch(taskId).catch((error: unknown) => deps.onError?.(error))
   }
   if (hasLiveSession()) {
+    // `deliver` injects ONLY — it must not record a second Input (IMPORTANT #6).
     await deps.workerManager.deliver(taskId, text)
   } else {
     // Still no session (slot-full queue): the message must not be lost. Queue a
@@ -298,9 +305,9 @@ export async function handleFastPath(
     deps.slots.enqueueWake(taskId)
   }
   // The source message's ref is the explicit reference when present, else the
-  // panel selection is the routing source. recordFanOut writes BOTH the Input
+  // panel selection is the routing source. recordFanOut writes the ONE Input
   // and the fan-out Disposition, keeping the accept-idempotency invariant.
-  const sourceRef = text.match(/@(task-[a-z0-9]+)/)?.[1] ?? taskId
+  const sourceRef = parseReference(text) ?? taskId
   recordFanOut(sourceRef, taskId, text, deps.store)
   return 'fan-out'
 }
