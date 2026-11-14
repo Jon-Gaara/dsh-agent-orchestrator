@@ -29,6 +29,12 @@ export interface PanelTask {
   id: string; type: string; state: TaskState; elapsedMs: number
   workerSessionId?: string; summary?: string; truncated?: boolean
   needsHuman: boolean; stoppedByHuman: boolean
+  /**
+   * The original request behind the task (its source ref + text). Present so
+   * the panel can point at the original request instead of aliasing a
+   * read-only action to a mutating one.
+   */
+  source?: { ref: string; text: string }
 }
 export interface PanelSnapshot {
   running: number; maxWorkers: number; queued: number; needsHuman: number

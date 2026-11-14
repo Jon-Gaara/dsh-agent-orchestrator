@@ -1,47 +1,183 @@
-// Thin wrapper over the Host `@Remote` surface (Task 8: `snapshot`,
-// `selectTarget`, `stopTask`, `openWorker` on `routerWorkerPanel`).
-//
-// The Client reaches Host Remote methods through the generated remote
-// namespace (`ctx.remote.<service>.<method>`, same pattern the shipped
-// ui-settings uses with `ctx.remote.settings.mutate(...)`). Every call degrades
-// to `null`/empty on failure — a broken remote never throws into the panel.
+/**
+ * The Client's bridge to the Host's `@Remote` panel surface.
+ *
+ * The Host half registers one service — `routerWorkerPanel` — exposing four
+ * Remote methods: `snapshot()`, `selectTarget(taskId)`, `stopTask(taskId)` and
+ * `openWorker(taskId)` (see `src/host/remote.ts`). From the browser those
+ * methods are reached through the Typert Gateway: the namespace service
+ * `ctx.remote.<namespace>` (the namespace defaults to the Host service key) or,
+ * when the deployment serves the generic `/api` channel, through the
+ * Connection RPC channel.
+ *
+ * This module deliberately resolves the surface at CALL time and tolerates its
+ * absence: a panel that cannot reach the Host shows an empty, honest state
+ * instead of throwing into the render path. Every function returns `null` (or
+ * `false`) on failure — the brief's rule "失败时返回 null，控制路径不受影响".
+ *
+ * NOTE (Task 11 report): the exact runtime shape of a `dsh-router-worker`
+ * Remote on the Client could not be confirmed against a live Harness (the
+ * Client inspect provider was unreachable for the whole task). Both plausible
+ * shapes are attempted, in order, and the first that answers wins.
+ */
 import type { PanelSnapshot } from '../types.ts'
 
-/** Minimal face of the Client root context the api layer needs. */
-export interface ClientApiCtx {
-  remote?: Record<string, Record<string, (...args: never[]) => unknown>> | undefined
+/** The subset of the Cordis Client context this module uses. */
+export interface RemoteContext {
+  /** The Typert Gateway client face (`ctx.remote`). */
+  remote?: {
+    [namespace: string]: unknown
+  } & {
+    $host?: unknown
+  }
+  /** The Connection service (`ctx.connection`), when the deployment exposes one. */
+  connection?: {
+    rpc?: {
+      call: (channel: string, endpoint: string, payload: unknown, signal?: AbortSignal) => Promise<unknown>
+    }
+  }
 }
 
-const PANEL_SERVICE = 'routerWorkerPanel'
+/** The Remote namespace this package's Host service answers on. */
+export const REMOTE_NAMESPACE = 'routerWorkerPanel'
 
-async function call<T>(ctx: ClientApiCtx, method: string, ...args: unknown[]): Promise<T | null> {
-  const namespace = ctx.remote?.[PANEL_SERVICE] as
-    | Record<string, (...args: unknown[]) => unknown>
-    | undefined
-  if (namespace === undefined || typeof namespace[method] !== 'function') return null
+/** The endpoint suffix of each Remote method. */
+export type RemoteMethod = 'snapshot' | 'selectTarget' | 'stopTask' | 'openWorker'
+
+/**
+ * The result of a Remote call: the Gateway's `{ ok, value }` envelope, or a
+ * plain value from a deployment that answers without the envelope.
+ */
+type RemoteOutcome = { ok: boolean; value?: unknown } | unknown
+
+/**
+ * Unwrap one Remote outcome into its value, or `null` when it failed.
+ * @param outcome - what the call returned.
+ * @returns the business value, or null.
+ */
+function unwrap(outcome: RemoteOutcome): unknown {
+  if (outcome === null || outcome === undefined) return null
+  if (typeof outcome === 'object' && 'ok' in (outcome as Record<string, unknown>)) {
+    const record = outcome as { ok: boolean; value?: unknown }
+    return record.ok ? (record.value ?? null) : null
+  }
+  return outcome
+}
+
+/**
+ * Invoke one Remote method through the namespace service, if the deployment
+ * mounted it.
+ * @param ctx - the Client context.
+ * @param method - the Remote method name.
+ * @param args - the named wire arguments.
+ * @returns the unwrapped value, or null when the namespace is absent.
+ */
+async function callNamespace(
+  ctx: RemoteContext,
+  method: RemoteMethod,
+  args: Record<string, unknown>,
+): Promise<unknown> {
+  const remote = ctx.remote
+  if (remote === undefined) return null
+  const namespace = (remote as Record<string, unknown>)[REMOTE_NAMESPACE]
+  if (namespace === undefined || namespace === null) return null
+  const fn = (namespace as Record<string, unknown>)[method]
+  if (typeof fn !== 'function') return null
   try {
-    return (await namespace[method](...args)) as T
+    return unwrap(await (fn as (input: unknown) => Promise<RemoteOutcome>)(args))
   } catch {
     return null
   }
 }
 
-/** Fetch the panel snapshot; `null` when the remote is missing or fails. */
-export function snapshot(ctx: ClientApiCtx): Promise<PanelSnapshot | null> {
-  return call<PanelSnapshot>(ctx, 'snapshot')
+/**
+ * Invoke one Remote method through the generic `/api` Connection channel.
+ * @param ctx - the Client context.
+ * @param method - the Remote method name.
+ * @param args - the named wire arguments.
+ * @returns the unwrapped value, or null when the channel is absent.
+ */
+async function callChannel(
+  ctx: RemoteContext,
+  method: RemoteMethod,
+  args: Record<string, unknown>,
+): Promise<unknown> {
+  const rpc = ctx.connection?.rpc
+  if (rpc === undefined) return null
+  try {
+    const result = await rpc.call('/api', `${REMOTE_NAMESPACE}/${method}`, { args })
+    if (result !== null && typeof result === 'object' && 'ok' in (result as Record<string, unknown>)) {
+      const record = result as { ok: boolean; value?: unknown }
+      return record.ok ? (record.value ?? null) : null
+    }
+    return result ?? null
+  } catch {
+    return null
+  }
 }
 
-/** Select a task as the follow-up target; `null` on failure. */
-export function selectTarget(ctx: ClientApiCtx, taskId: string): Promise<{ selected: string } | null> {
-  return call<{ selected: string }>(ctx, 'selectTarget', taskId)
+/**
+ * Invoke one Remote method, trying the namespace service first and the
+ * generic channel second.
+ * @param ctx - the Client context.
+ * @param method - the Remote method name.
+ * @param args - the named wire arguments.
+ * @returns the unwrapped value, or null.
+ */
+export async function callRemote(
+  ctx: RemoteContext,
+  method: RemoteMethod,
+  args: Record<string, unknown> = {},
+): Promise<unknown> {
+  const direct = await callNamespace(ctx, method, args)
+  if (direct !== null) return direct
+  return callChannel(ctx, method, args)
 }
 
-/** Stop a task from the panel; `null` on failure. */
-export function stopTask(ctx: ClientApiCtx, taskId: string): Promise<{ stopped: string } | null> {
-  return call<{ stopped: string }>(ctx, 'stopTask', taskId)
+/**
+ * Read the current panel snapshot from the Host.
+ * @param ctx - the Client context.
+ * @returns the snapshot, or null when the Host cannot be reached.
+ */
+export async function snapshot(ctx: RemoteContext): Promise<PanelSnapshot | null> {
+  const value = await callRemote(ctx, 'snapshot')
+  if (value === null || typeof value !== 'object') return null
+  const candidate = value as Partial<PanelSnapshot>
+  if (!Array.isArray(candidate.tasks)) return null
+  return {
+    running: candidate.running ?? 0,
+    maxWorkers: candidate.maxWorkers ?? 0,
+    queued: candidate.queued ?? 0,
+    needsHuman: candidate.needsHuman ?? 0,
+    tasks: candidate.tasks,
+  }
 }
 
-/** Open a task's Worker session; `null` on failure. */
-export function openWorker(ctx: ClientApiCtx, taskId: string): Promise<{ opened: string } | null> {
-  return call<{ opened: string }>(ctx, 'openWorker', taskId)
+/**
+ * Make the task the target of the next human message.
+ * @param ctx - the Client context.
+ * @param taskId - the task id.
+ * @returns true when the Host accepted the call.
+ */
+export async function selectTarget(ctx: RemoteContext, taskId: string): Promise<boolean> {
+  return (await callRemote(ctx, 'selectTarget', { taskId })) !== null
+}
+
+/**
+ * Stop the task.
+ * @param ctx - the Client context.
+ * @param taskId - the task id.
+ * @returns true when the Host accepted the call.
+ */
+export async function stopTask(ctx: RemoteContext, taskId: string): Promise<boolean> {
+  return (await callRemote(ctx, 'stopTask', { taskId })) !== null
+}
+
+/**
+ * Open the Worker session that runs the task.
+ * @param ctx - the Client context.
+ * @param taskId - the task id.
+ * @returns true when the Host accepted the call.
+ */
+export async function openWorker(ctx: RemoteContext, taskId: string): Promise<boolean> {
+  return (await callRemote(ctx, 'openWorker', { taskId })) !== null
 }

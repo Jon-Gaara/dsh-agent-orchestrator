@@ -5,7 +5,10 @@ import { describe, it, expect, vi } from 'vitest'
 import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { deriveNeedsHuman, formatElapsed, setReact, Panel } from '../src/client/panel.tsx'
+import { deriveNeedsHuman, formatElapsed, orderTasks, Panel } from '../src/client/panel.tsx'
+import { setReact } from '../src/client/react.ts'
+import { en, zh } from '../src/client/locale.ts'
+import { callRemote, snapshot as fetchSnapshot, REMOTE_NAMESPACE } from '../src/client/api.ts'
 import type { PanelSnapshot, PanelTask } from '../src/types.ts'
 
 setReact(React as unknown as Parameters<typeof setReact>[0])
@@ -47,6 +50,12 @@ describe('panel helpers', () => {
     expect(formatElapsed(3661000)).toBe('1h')
     expect(formatElapsed(-3)).toBe('0s')
   })
+
+  it('orders needs-human tasks first', () => {
+    const running = task({ id: 'b', state: 'running', elapsedMs: 10 })
+    const waiting = task({ id: 'a', state: 'waiting', needsHuman: true })
+    expect(orderTasks([running, waiting]).map((t) => t.id)).toEqual(['a', 'b'])
+  })
 })
 
 describe('Panel render', () => {
@@ -61,16 +70,13 @@ describe('Panel render', () => {
       viewSource: vi.fn(async () => undefined),
     }
     await act(async () => {
-      root.render(React.createElement(Panel, { snapshot, actions }))
+      root.render(React.createElement(Panel, { snapshot, actions, t: (key: string) => zh[key as never] ?? key }))
     })
     return { container, root, actions }
   }
 
-  const clickButton = (container: HTMLElement, label: string, within?: HTMLElement) => {
-    const scope = within ?? container
-    const button = Array.from(scope.querySelectorAll('button')).find(
-      (b) => b.textContent?.includes(label),
-    )
+  const clickButton = (container: HTMLElement, label: string) => {
+    const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes(label))
     expect(button, `button "${label}"`).toBeTruthy()
     button!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   }
@@ -81,7 +87,17 @@ describe('Panel render', () => {
     const { container, root } = await mount(baseSnapshot([running, waiting]))
     const text = container.textContent ?? ''
     expect(text.indexOf('t1')).toBeLessThan(text.indexOf('t2'))
-    expect(text).toContain('2') // maxWorkers appears in the header
+    expect(text).toContain('待人工决定')
+    await act(async () => root.unmount())
+  })
+
+  it('shows the honest unavailable slot counts', async () => {
+    const { container, root } = await mount(baseSnapshot([]))
+    const text = container.textContent ?? ''
+    // The Host projection hardcodes running/queued to 0; the panel must not
+    // pretend they are real counts.
+    expect(text).toContain('运行中: — / 2')
+    expect(text).toContain('排队中: —')
     await act(async () => root.unmount())
   })
 
@@ -108,7 +124,52 @@ describe('Panel render', () => {
 
   it('renders the honest empty state when there are no tasks', async () => {
     const { container, root } = await mount(baseSnapshot([]))
-    expect(container.textContent).not.toBe('')
+    expect(container.textContent).toContain('还没有任务。')
     await act(async () => root.unmount())
+  })
+})
+
+describe('locale', () => {
+  it('keeps the shipped JSON dictionaries identical to the bundled ones', async () => {
+    const enJson = await import('../locale/en.json', { with: { type: 'json' } })
+    const zhJson = await import('../locale/zh.json', { with: { type: 'json' } })
+    expect(enJson.default).toEqual(en)
+    expect(zhJson.default).toEqual(zh)
+  })
+
+  it('ships the same keys in both locales', () => {
+    expect(Object.keys(zh).sort()).toEqual(Object.keys(en).sort())
+  })
+})
+
+describe('api', () => {
+  it('reads the snapshot through the namespace service', async () => {
+    const ctx = {
+      remote: {
+        [REMOTE_NAMESPACE]: {
+          snapshot: vi.fn(async () => ({ ok: true, value: { maxWorkers: 3, tasks: [] } })),
+        },
+      },
+    }
+    const result = await fetchSnapshot(ctx)
+    expect(result?.maxWorkers).toBe(3)
+  })
+
+  it('returns null instead of throwing when the Host surface is absent', async () => {
+    expect(await fetchSnapshot({})).toBeNull()
+    expect(await callRemote({}, 'snapshot')).toBeNull()
+  })
+
+  it('returns null when the Host call fails', async () => {
+    const ctx = {
+      remote: {
+        [REMOTE_NAMESPACE]: {
+          snapshot: vi.fn(async () => {
+            throw new Error('offline')
+          }),
+        },
+      },
+    }
+    expect(await fetchSnapshot(ctx)).toBeNull()
   })
 })

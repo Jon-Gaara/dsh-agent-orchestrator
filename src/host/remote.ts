@@ -77,6 +77,7 @@ const panelTask = (task: Task, now: number): PanelTask => {
       : {}),
     ...(raw !== undefined ? { summary: truncated ? raw.slice(0, SUMMARY_LIMIT) : raw } : {}),
     ...(truncated ? { truncated: true } : {}),
+    ...(task.source !== undefined ? { source: { ref: task.source.ref, text: task.source.text } } : {}),
     needsHuman: needsHuman(task),
     stoppedByHuman: task.stoppedByHuman,
   }
@@ -132,6 +133,18 @@ class RouterWorkerPanel extends Service {
     this.deps.onOpenWorker?.(taskId)
     return { opened: taskId }
   }
+
+  /**
+   * The original request behind a task — a READ-ONLY method.
+   *
+   * It exists so the panel's "view original request" action is a genuine
+   * read, never an alias of a mutating action (the review's IMPORTANT #2).
+   */
+  async viewSource(taskId: string): Promise<{ taskId: string; ref: string; text: string } | null> {
+    const task = this.deps.store.getTask(taskId)
+    if (task === undefined) return null
+    return { taskId, ref: task.source.ref, text: task.source.text }
+  }
 }
 
 // Marker attachment in declaration order (the order the Gateway's
@@ -140,6 +153,7 @@ markRemoteMethod(RouterWorkerPanel.prototype, 'snapshot')
 markRemoteMethod(RouterWorkerPanel.prototype, 'selectTarget')
 markRemoteMethod(RouterWorkerPanel.prototype, 'stopTask')
 markRemoteMethod(RouterWorkerPanel.prototype, 'openWorker')
+markRemoteMethod(RouterWorkerPanel.prototype, 'viewSource')
 
 /**
  * Register the panel Remote service; returns the disposer that lifts it.

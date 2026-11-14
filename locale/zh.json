@@ -1,19 +1,19 @@
 {
-  "panel": {
-    "title": "Super Agent",
-    "running": "运行中",
-    "queued": "排队",
-    "needsHuman": "待人工决定",
-    "empty": "暂无任务",
-    "runningUnavailable": "—"
-  },
-  "task": {
-    "openWorker": "打开 Worker 会话",
-    "selectTarget": "设为追问目标",
-    "stop": "停止",
-    "viewSource": "查看原始请求",
-    "truncated": "已截断，查看原始请求",
-    "workerSession": "Worker 会话",
-    "noWorker": "无 Worker 会话"
-  }
+  "panel.title": "Super Agent",
+  "panel.running": "运行中",
+  "panel.queued": "排队中",
+  "panel.needsHuman": "待人工决定",
+  "panel.slotsUnavailable": "实时槽位数不可用",
+  "panel.empty": "还没有任务。",
+  "panel.maxWorkers": "最大并发",
+  "task.openWorker": "打开 Worker 会话",
+  "task.selectTarget": "设为追问目标",
+  "task.stop": "停止",
+  "task.viewSource": "查看原始请求",
+  "task.truncated": "已截断",
+  "task.sourceUnavailable": "Host 未暴露原始请求",
+  "task.workerSession": "Worker 会话",
+  "task.elapsed": "耗时",
+  "task.state": "状态",
+  "task.type": "类型"
 }

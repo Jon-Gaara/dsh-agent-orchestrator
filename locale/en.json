@@ -1,19 +1,19 @@
 {
-  "panel": {
-    "title": "Super Agent",
-    "running": "Running",
-    "queued": "Queued",
-    "needsHuman": "Needs human",
-    "empty": "No tasks yet",
-    "runningUnavailable": "—"
-  },
-  "task": {
-    "openWorker": "Open Worker session",
-    "selectTarget": "Set as follow-up target",
-    "stop": "Stop",
-    "viewSource": "View original request",
-    "truncated": "Truncated — view original request",
-    "workerSession": "Worker session",
-    "noWorker": "No Worker session"
-  }
+  "panel.title": "Super Agent",
+  "panel.running": "Running",
+  "panel.queued": "Queued",
+  "panel.needsHuman": "Needs you",
+  "panel.slotsUnavailable": "live slot count unavailable",
+  "panel.empty": "No tasks yet.",
+  "panel.maxWorkers": "Max workers",
+  "task.openWorker": "Open Worker session",
+  "task.selectTarget": "Set as follow-up target",
+  "task.stop": "Stop",
+  "task.viewSource": "View original request",
+  "task.truncated": "truncated",
+  "task.sourceUnavailable": "the original request is not exposed by the Host surface",
+  "task.workerSession": "Worker session",
+  "task.elapsed": "Elapsed",
+  "task.state": "State",
+  "task.type": "Type"
 }

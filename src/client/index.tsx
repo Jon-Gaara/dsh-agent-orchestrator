@@ -1,132 +1,247 @@
-// Client half of the router/worker plugin (Task 11).
-//
-// Export shape per templates/decoration/client.js and research/api-contract.md
-// lines 261-269: `window.__ModuleLoader__.load({ id: '<package name>',
-// factory(require) { ... return { inject, apply } } })` — the loader id MUST
-// equal the package name (`dsh-router-worker`).
-//
-// Registration shape per practices.md line 36 and dsh-client-ui-slots:
-// `ctx.slots.inject(ownerKey, () => ctx.slots.register(...))` — the callback's
-// registration is destroyed when the owner collapses and reinstalled when
-// restored. `main` (keyed) and `sidebar.panellist` (list) are ALREADY declared
-// by the shipped ui-layout / ui-sidebar packages; we register INTO them and
-// never declare our own slots.
-//
-// ONE id (`super-agent`) addresses both places: the `sidebar.panellist` list
-// entry (renders the nav row, per dsh-client-ui-sidebar/README.md:38) and the
-// `main` keyed slot entry (the panel itself, keyed by the same id).
-//
-// NOTE: `dsh.client.inject` entries in package.json are Client packages /
-// activation order, never runtime `require()`s.
-import { snapshot, selectTarget, stopTask, openWorker, type ClientApiCtx } from './api.ts'
-import { Panel, setReact, type PanelActions } from './panel.tsx'
+/**
+ * The Client half of the dsh-router-worker bundle — module `dsh-router-worker/client`.
+ *
+ * Shape (evidence: `research/api-contract.md` §文档确认 ③, and the shipped
+ * `node_modules/@deepseek-ai/dsh-client-ui-sidebar/lib/client.js`):
+ *
+ * ```js
+ * window.__ModuleLoader__.load({
+ *   id: '<package name>',
+ *   factory(require) {
+ *     const React = require('react')
+ *     return { inject: ['slots'], apply(ctx) { ... } }
+ *   },
+ * })
+ * ```
+ *
+ * The `id` MUST equal the package name the loader resolves it by. The bundle
+ * row in `cordis.patch.yml` declares `name: dsh-router-worker/client`, and the
+ * bundle's `package.json` exports `./client`, so the module id is
+ * `dsh-router-worker/client`.
+ *
+ * React comes from the browser module table through the factory's `require`;
+ * it is NEVER installed twice, and no Harness Client package is `require()`d
+ * at runtime (`practices.md`: "dsh.client.inject entries only order activation
+ * and stay allowed"). The only runtime `require` is `react`.
+ *
+ * Registered surfaces:
+ * - `sidebar.panellist` — the navigation seat (a LIST registration whose id
+ *   addresses the matching `main` key);
+ * - `main` — the panel (a KEYED registration under key `super-agent`).
+ *
+ * `main` and `sidebar.panellist` are declared by the shipped layout/sidebar
+ * packages; this module registers INTO them and never declares them itself
+ * (declaring a slot is claiming it).
+ *
+ * This module deliberately exports nothing at the top level: the browser
+ * loader consumes the `window.__ModuleLoader__.load(...)` registration, and a
+ * stray ESM export would make the built file differ in shape from the shipped
+ * Client modules.
+ */
+import { Panel, type PanelActions } from './panel.tsx'
+import { setReact } from './react.ts'
+import { LOCALE_NS, en, zh, type PanelKey } from './locale.ts'
+import { openWorker, selectTarget, snapshot, stopTask } from './api.ts'
 import type { PanelSnapshot } from '../types.ts'
 
-export const name = 'dsh-router-worker'
-
-/** Panel id — used for BOTH the `sidebar.panellist` list entry and the `main` keyed slot. */
+/** The panel id / main-slot key of this package. */
 const PANEL_ID = 'super-agent'
-const LOCALE_NS = 'dsh-router-worker'
 
-/** Import-style loader entry; id equals the package name. */
-declare const window: { __ModuleLoader__: { load: (spec: { id: string; factory: (require: (id: string) => unknown) => unknown }) => void } }
-
-// Registration module body, shared by the loader factory below (and the shape
-// Task 12's real-GUI check will exercise).
-export interface ClientModule {
-  inject: string[]
-  apply: (ctx: ClientApplyCtx) => void
+/** The React surface this module uses (the browser module table's React). */
+interface ReactSurface {
+  createElement: (type: unknown, props?: unknown, ...children: unknown[]) => unknown
+  useState?: <S>(initial: S) => [S, (next: S | ((prev: S) => S)) => void]
+  useEffect?: (effect: () => void | (() => void), deps?: unknown[]) => void
 }
 
-/** Minimal face of the Client root context this module consumes. */
-export interface ClientApplyCtx {
+/** The subset of the Client context this module uses. */
+interface ClientContext {
+  effect?: (effect: () => void | (() => void), label?: string) => void
   slots: {
-    inject: (ownerKey: string, register: () => () => void) => void
+    inject: (key: string, callback: () => (() => void) | void) => () => void
     register: (options: Record<string, unknown>, component: unknown) => () => void
   }
+  layout?: { selectPanel: (panelId: string) => void }
   locale: {
-    register: (ns: string, dicts: Record<string, Record<string, unknown>>) => void
-    bind: (ns: string) => (key: string, fallback?: string) => string
+    register: (ns: string, dicts: Record<string, Record<string, string>>) => () => void
+    bind?: (ns: string) => (key: string) => string
   }
-  remote: ClientApiCtx['remote']
-  effect: (disposer: () => () => void, label?: string) => void
+  uiWorkspace?: { openSession: (target: unknown) => void }
+  remote?: Record<string, unknown>
+  connection?: { rpc?: { call: (channel: string, endpoint: string, payload: unknown) => Promise<unknown> } }
 }
 
-export function createClientModule(react: unknown, dictionaries: Record<string, Record<string, unknown>>): ClientModule {
-  setReact(react)
-  return {
-    inject: ['slots', 'locale'],
-    apply(ctx: ClientApplyCtx) {
-      // Locale strings (en + zh), per the locale service contract.
-      ctx.effect(() => {
-        ctx.locale.register(LOCALE_NS, dictionaries)
-        return () => { /* locale dictionaries live for the module's lifetime */ }
-      }, 'router-worker: locale')
+/** An empty snapshot — what the panel shows before the Host answers. */
+const EMPTY_SNAPSHOT: PanelSnapshot = {
+  running: 0,
+  maxWorkers: 0,
+  queued: 0,
+  needsHuman: 0,
+  tasks: [],
+}
 
-      // Panel actions wired to the Host @Remote surface; failures degrade to
-      // null inside the api layer and never throw into the UI.
-      const actionsFor = (): PanelActions => ({
-        openWorker: (taskId) => openWorker(ctx, taskId),
-        selectTarget: (taskId) => selectTarget(ctx, taskId),
-        stopTask: (taskId) => stopTask(ctx, taskId),
-        viewSource: (taskId) => selectTarget(ctx, taskId),
-      })
+/**
+ * The snapshot store the panel renders from: a plain value plus subscribers.
+ * `apply` polls the Host and publishes here; the component re-renders on every
+ * publish.
+ */
+class SnapshotStore {
+  private value: PanelSnapshot = EMPTY_SNAPSHOT
+  private readonly listeners = new Set<() => void>()
 
-      let latestSnapshot: PanelSnapshot | null = null
-      let refresh: (() => void) | undefined
+  /** The current snapshot. */
+  getSnapshot = (): PanelSnapshot => this.value
 
-      // The `main` keyed panel component. Same id as the sidebar entry.
-      const MainPanel = (props: { t?: (k: string, fallback?: string) => string }) => {
-        // Data flow: on mount, pull one snapshot from the Host remote; refresh
-        // is exposed so a later milestone can wire polling or push updates.
-        if (refresh === undefined) {
-          refresh = () => {
+  /** Subscribe to snapshot changes. */
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+
+  /** Publish a new snapshot to the subscribers. */
+  publish(next: PanelSnapshot): void {
+    this.value = next
+    for (const listener of [...this.listeners]) listener()
+  }
+}
+
+/** The one store the module's panel renders from. */
+const store = new SnapshotStore()
+
+/** The React instance the module renders with (installed by the factory). */
+let React: ReactSurface | null = null
+
+/** Where the component finds the Client context at render time. */
+const contextRef: { ctx: ClientContext | undefined } = { ctx: undefined }
+
+/** The row actions, bound to the Client context once `apply` runs. */
+const actionsRef: { actions: PanelActions } = {
+  actions: {
+    openWorker: () => undefined,
+    selectTarget: () => undefined,
+    stopTask: () => undefined,
+    viewSource: () => undefined,
+  },
+}
+
+/**
+ * The panel component the slot framework renders.
+ *
+ * It owns no data fetching: `apply` polls the Host and publishes into
+ * {@link store}; this component subscribes and renders.
+ */
+function PanelHost(): unknown {
+  const R = React
+  if (R === null) throw new Error('dsh-router-worker: React was not installed before the panel rendered')
+  const h = R.createElement
+
+  // `useState`/`useEffect` are optional on the surface type (the pure `Panel`
+  // is rendered by the tests without them), so the component degrades to a
+  // static render when the host React lacks them.
+  const useState = R.useState
+  const useEffect = R.useEffect
+  const [, force] = useState === undefined ? ([0, () => {}] as const) : useState(0)
+
+  useEffect?.(() => store.subscribe(() => force((n) => n + 1)), [])
+
+  const ctx = contextRef.ctx
+  const t = (ctx?.locale.bind?.(LOCALE_NS) ?? ((key: string) => key)) as (key: PanelKey) => string
+  return h(Panel, { snapshot: store.getSnapshot(), actions: actionsRef.actions, t })
+}
+
+/**
+ * Register the browser module.
+ *
+ * The registration is a no-op outside the browser (the tests import the pure
+ * panel, not this module's side effect).
+ */
+function registerModule(): void {
+  const loader = (globalThis as unknown as {
+    __ModuleLoader__?: {
+      load: (spec: { id: string; factory: (require: (id: string) => unknown) => unknown }) => void
+    }
+  }).__ModuleLoader__
+  if (loader === undefined) return
+  loader.load({
+    id: 'dsh-router-worker/client',
+    factory: (require) => {
+      const react = require('react') as ReactSurface
+      React = react
+      setReact(react as unknown as Parameters<typeof setReact>[0])
+      return {
+        /** Client services this module needs. */
+        inject: ['slots', 'layout', 'locale', 'uiWorkspace'],
+        /**
+         * Install the panel: dictionaries, the sidebar entry and the panel.
+         * @param ctx - the Client root context.
+         */
+        apply(ctx: ClientContext): void {
+          contextRef.ctx = ctx
+
+          // 1. Dictionaries (one namespace, both shipped locales).
+          ctx.effect?.(() => ctx.locale.register(LOCALE_NS, { en, zh }), 'dsh-router-worker: dictionaries')
+
+          // 2. The row actions, bound to this context.
+          actionsRef.actions = {
+            openWorker: (taskId) => { void openWorker(ctx, taskId) },
+            selectTarget: (taskId) => { void selectTarget(ctx, taskId) },
+            stopTask: (taskId) => { void stopTask(ctx, taskId) },
+            // The Host surface exposes no original-request reader yet; the
+            // panel points at the Worker's transcript instead of pretending.
+            viewSource: (taskId) => { void openWorker(ctx, taskId) },
+          }
+
+          // 3. The sidebar entry — a `sidebar.panellist` LIST registration whose
+          //    id addresses the matching `main` keyed entry. The label is a
+          //    thunk so it follows the active locale without re-registration.
+          ctx.slots.inject('sidebar.panellist', () =>
+            ctx.slots.register(
+              {
+                name: 'sidebar.panellist',
+                id: PANEL_ID,
+                order: 50,
+                label: () => ctx.locale.bind?.(LOCALE_NS)?.('panel.title') ?? 'Super Agent',
+              },
+              // The panel row renders an icon; the text label is the sidebar's.
+              (props: { size?: number }) => {
+                const R = React
+                if (R === null) return null
+                return R.createElement(
+                  'span',
+                  { 'aria-hidden': 'true', style: { fontSize: props.size ?? 16 } },
+                  'SA',
+                )
+              },
+            ),
+          )
+
+          // 4. The panel itself — a `main` KEYED registration under our key.
+          ctx.slots.inject('main', () =>
+            ctx.slots.register(
+              {
+                name: 'main',
+                key: PANEL_ID,
+                locale: LOCALE_NS,
+              },
+              PanelHost,
+            ),
+          )
+
+          // 5. Poll the Host for a fresh snapshot. The panel is the one
+          //    surface a human needs; a 2 s cadence keeps it honest without a
+          //    live log stream.
+          const refresh = (): void => {
             void snapshot(ctx).then((next) => {
-              latestSnapshot = next
+              if (next !== null) store.publish(next)
             })
           }
           refresh()
-        }
-        const t = props.t
-        return Panel({
-          snapshot: latestSnapshot ?? { running: 0, maxWorkers: 0, queued: 0, needsHuman: 0, tasks: [] },
-          actions: actionsFor(),
-          ...(t !== undefined ? { t } : {}),
-        })
+          const timer = setInterval(refresh, 2000)
+          ctx.effect?.(() => () => clearInterval(timer), 'dsh-router-worker: snapshot polling')
+        },
       }
-
-      ctx.effect(() => {
-        // ONE id in BOTH places (sidebar README line 38).
-        const disposeList = ctx.slots.register({
-          name: 'sidebar.panellist',
-          id: PANEL_ID,
-          order: 10,
-          label: LOCALE_NS + ':panel.title',
-        }, () => null)
-        const disposeMain = ctx.slots.register({
-          name: 'main',
-          key: PANEL_ID,
-        }, MainPanel)
-        return () => {
-          disposeMain()
-          disposeList()
-          refresh = undefined
-        }
-      }, 'router-worker: panel registration')
-    },
-  }
-}
-
-// Loader entry: the browser module table provides `require`; React comes from
-// the shipped client packages, never re-installed (api-contract.md line 264).
-if (typeof window !== 'undefined' && typeof window.__ModuleLoader__ === 'object') {
-  window.__ModuleLoader__.load({
-    id: 'dsh-router-worker',
-    factory(require: (id: string) => unknown) {
-      const react = require('react')
-      const en = require('../locale/en.json') as Record<string, Record<string, string>>
-      const zh = require('../locale/zh.json') as Record<string, Record<string, string>>
-      return createClientModule(react, { en, zh })
     },
   })
 }
+
+registerModule()

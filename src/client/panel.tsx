@@ -1,156 +1,221 @@
-// Client panel: pure render, testable without a running DSH.
-//
-// The Panel is a pure function of its props (a PanelSnapshot snapshot plus the
-// four action callbacks). React is injected with `setReact` so the module can
-// be loaded both by the Client module factory (`require('react')` inside the
-// `window.__ModuleLoader__.load` factory) and by Node-side vitest/jsdom tests.
+/**
+ * The Super Agent panel: the one surface that needs a human.
+ *
+ * Scope (spec §6.6, "take as little human attention as possible"): the header
+ * counters, the task list with the needs-human tasks first, and the four row
+ * actions. NOT in scope: a live log stream, a settings wizard, charts.
+ *
+ * The component is written with `React.createElement` instead of JSX on
+ * purpose: the built `lib/client.js` must obtain React from the browser
+ * module table (the loader's `require`), and a JSX runtime import would be a
+ * second, differently-shaped dependency. `src/client/react.ts` holds the
+ * instance the panel renders with.
+ */
+import type { ReactElement } from 'react'
+import { react } from './react.ts'
+import { en, zh, type PanelKey } from './locale.ts'
 import type { PanelSnapshot, PanelTask } from '../types.ts'
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
-type ReactModule = any
+/**
+ * Install the React instance the panel renders with.
+ *
+ * Re-exported here so the Client half (`index.tsx`) and the tests can install
+ * React through the panel module — the single entry point every caller uses.
+ */
+export { setReact } from './react.ts'
 
-let React: ReactModule | undefined
-
-/** Provide the React module used to build elements (called by tests and by the Client factory). */
-export function setReact(react: ReactModule): void {
-  React = react
+/** One task row's shape as the panel consumes it (a superset of PanelTask). */
+export type PanelTaskLike = PanelTask & {
+  /** Set when the latest report asked a question. */
+  attention?: { question: string } | undefined
 }
 
-function h(tag: any, props: Record<string, unknown> | null, ...children: unknown[]): any {
-  return React!.createElement(tag, props, ...children)
+/** The four actions a row offers. Every one of them is optional-safe. */
+export interface PanelActions {
+  /** Open the Worker session that runs the task. */
+  openWorker: (taskId: string) => void | Promise<void>
+  /** Make the task the target of the next human message. */
+  selectTarget: (taskId: string) => void | Promise<void>
+  /** Stop the task. */
+  stopTask: (taskId: string) => void | Promise<void>
+  /** Show the original request behind the task. */
+  viewSource: (taskId: string) => void | Promise<void>
 }
 
 /**
+ * Whether a task needs a human decision.
+ *
  * A task needs a human when it is `waiting`, `blocked`, `failed`, or its
- * latest report carries an `attention` question (spec §13). A precomputed
- * `needsHuman` on the projected PanelTask wins when present so the Host
- * projection stays the single source of truth.
+ * latest report carries an `attention` question (spec §13). The Host
+ * projection already computes `needsHuman`; when that flag is present it wins,
+ * so the panel and the Host can never disagree about a task that is already
+ * known to need attention.
+ *
+ * @param task - the task row (a `PanelTask`, possibly a raw Task shape).
+ * @returns true when the task needs a human.
  */
-export function deriveNeedsHuman(task: Partial<PanelTask> & {
-  state?: string
-  latestReport?: { attention?: unknown }
-  attention?: unknown
-}): boolean {
+export function deriveNeedsHuman(task: PanelTaskLike): boolean {
   if (typeof task.needsHuman === 'boolean') return task.needsHuman
+  const attention = task.attention
   return (
     task.state === 'waiting' ||
     task.state === 'blocked' ||
     task.state === 'failed' ||
-    task.latestReport?.attention !== undefined ||
-    task.attention !== undefined
-  )
-}
-
-/** Human elapsed time: 5s / 1m / 1h. Negative or undefined degrades to 0s. */
-export function formatElapsed(ms: number | undefined): string {
-  const total = Math.max(0, Math.floor((ms ?? 0) / 1000))
-  if (total < 60) return `${total}s`
-  const minutes = Math.floor(total / 60)
-  if (minutes < 60) return `${minutes}m`
-  return `${Math.floor(minutes / 60)}h`
-}
-
-/** Action callbacks the Client half wires to the Host @Remote surface. */
-export interface PanelActions {
-  openWorker: (taskId: string) => Promise<unknown> | unknown
-  selectTarget: (taskId: string) => Promise<unknown> | unknown
-  stopTask: (taskId: string) => Promise<unknown> | unknown
-  viewSource: (taskId: string) => Promise<unknown> | unknown
-}
-
-const rowStyle: Record<string, string> = {
-  borderBottom: '1px solid var(--dsw-alias-border-l3)',
-  padding: '8px 0',
-}
-
-const actionsStyle: Record<string, string> = {
-  display: 'flex',
-  gap: '8px',
-  flexWrap: 'wrap',
-  marginTop: '4px',
-}
-
-const btnStyle: Record<string, string> = {
-  background: 'var(--dsw-alias-interactive-bg-hover)',
-  color: 'var(--dsw-alias-label-primary)',
-  border: 'none',
-  borderRadius: 'var(--dsw-radius-sm)',
-  cursor: 'pointer',
-  padding: '2px 8px',
-  font: 'inherit',
-}
-
-const stateStyle: Record<string, string> = {
-  color: 'var(--dsw-alias-label-secondary)',
-}
-
-/** One task row; needs-human rows render a marker badge. */
-function TaskRow(props: { task: PanelTask; actions: PanelActions; t: (k: string, fallback: string) => string }): any {
-  const { task, actions, t } = props
-  const summary = task.summary
-  const workerLabel = task.workerSessionId !== undefined
-    ? `${t('task.workerSession', 'Worker 会话')}: ${task.workerSessionId}`
-    : t('task.noWorker', '无 Worker 会话')
-  return h('div', { className: 'dsh-rw-task-row', style: rowStyle },
-    h('div', { className: 'dsh-rw-task-head' },
-      h('strong', null, task.id),
-      ' ',
-      h('span', { style: stateStyle }, `(${task.type} · ${task.state}${task.needsHuman ? ' · ⚠' : ''})`),
-      ' ',
-      h('span', { style: stateStyle }, formatElapsed(task.elapsedMs)),
-      ' — ',
-      h('span', { style: stateStyle }, workerLabel),
-    ),
-    summary !== undefined
-      ? h('div', { className: 'dsh-rw-task-summary' },
-          summary,
-          task.truncated === true ? ' …' : null,
-          task.truncated === true
-            ? h('button', { style: { ...btnStyle, marginLeft: '6px' }, onClick: () => void actions.viewSource(task.id) },
-                t('task.truncated', '已截断，查看原始请求'))
-            : null,
-        )
-      : null,
-    h('div', { style: actionsStyle },
-      h('button', { style: btnStyle, onClick: () => void actions.openWorker(task.id) },
-        t('task.openWorker', '打开 Worker 会话')),
-      h('button', { style: btnStyle, onClick: () => void actions.selectTarget(task.id) },
-        t('task.selectTarget', '设为追问目标')),
-      h('button', { style: btnStyle, onClick: () => void actions.stopTask(task.id) },
-        t('task.stop', '停止')),
-      h('button', { style: btnStyle, onClick: () => void actions.viewSource(task.id) },
-        t('task.viewSource', '查看原始请求')),
-    ),
+    (attention !== undefined && attention !== null)
   )
 }
 
 /**
- * The Super Agent task panel: only what needs a human (spec §6.6).
- * `snapshot.running`/`snapshot.queued` may be unavailable (the pure Host
- * projection cannot see live slots) — the panel renders "—" rather than a
- * fake count.
+ * Format a duration in the compact form the panel shows.
+ * @param ms - elapsed milliseconds.
+ * @returns e.g. `45s`, `1m`, `2h`, `3d`.
  */
-export function Panel({ snapshot, actions, t: tRaw }: {
+export function formatElapsed(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '0s'
+  const seconds = Math.floor(ms / 1000)
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h`
+  return `${Math.floor(hours / 24)}d`
+}
+
+/**
+ * Order the task rows: needs-human first, then by elapsed time descending
+ * (the longest-running task is the one most worth seeing), then by id so the
+ * order is stable.
+ *
+ * @param tasks - the snapshot's tasks.
+ * @returns a new, ordered array.
+ */
+export function orderTasks(tasks: readonly PanelTaskLike[]): PanelTaskLike[] {
+  return [...tasks].sort((a, b) => {
+    const aNeeds = deriveNeedsHuman(a) ? 0 : 1
+    const bNeeds = deriveNeedsHuman(b) ? 0 : 1
+    if (aNeeds !== bNeeds) return aNeeds - bNeeds
+    if (b.elapsedMs !== a.elapsedMs) return b.elapsedMs - a.elapsedMs
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+  })
+}
+
+/** The dictionary used when the caller supplies no translate function. */
+const fallback: Record<PanelKey, string> = { ...en, ...zh } as unknown as Record<PanelKey, string>
+
+/** The panel's props. */
+export interface PanelProps {
+  /** The Host's panel snapshot. */
   snapshot: PanelSnapshot
+  /** The four row actions. */
   actions: PanelActions
-  t?: (k: string, fallback?: string) => string
-}): any {
-  const t = (k: string, fallback: string) => (tRaw !== undefined ? tRaw(k, fallback) : fallback)
-  const needsHumanCount = snapshot.tasks.filter((task) => task.needsHuman).length
-  const sorted = [...snapshot.tasks].sort((a, b) => Number(b.needsHuman) - Number(a.needsHuman))
-  const runningShown = Number.isFinite(snapshot.running) && snapshot.running > 0 ? String(snapshot.running) : '—'
-  const queuedShown = Number.isFinite(snapshot.queued) && snapshot.queued > 0 ? String(snapshot.queued) : '—'
-  return h('div', { className: 'dsh-rw-panel' },
-    h('h2', null, t('panel.title', 'Super Agent')),
-    h('div', { className: 'dsh-rw-header' },
-      `${t('panel.running', '运行中')} ${runningShown} / ${snapshot.maxWorkers} · `,
-      `${t('panel.queued', '排队')} ${queuedShown} · `,
-      `${t('panel.needsHuman', '待人工决定')} ${needsHumanCount}`,
+  /** The translate function; falls back to the bundled Chinese dictionary. */
+  t?: (key: PanelKey) => string
+}
+
+/**
+ * Render the Super Agent panel.
+ * @param props - snapshot, actions and the optional translate function.
+ * @returns the React element tree.
+ */
+export function Panel(props: PanelProps): ReactElement {
+  const h = react().createElement
+  const t = props.t ?? ((key: PanelKey) => fallback[key] ?? key)
+  const { snapshot, actions } = props
+  const tasks = orderTasks(snapshot.tasks as PanelTaskLike[])
+
+  const button = (label: PanelKey, onClick: () => void) =>
+    h('button', { type: 'button', className: 'dsrw-action', onClick }, t(label))
+
+  const rows = tasks.map((task) => {
+    const needsHuman = deriveNeedsHuman(task)
+    const children: unknown[] = [
+      h(
+        'div',
+        { key: 'head', className: 'dsrw-task-head' },
+        h('span', { key: 'id', className: 'dsrw-task-id' }, task.id),
+        h('span', { key: 'type', className: 'dsrw-task-type' }, task.type),
+        h('span', { key: 'state', className: 'dsrw-task-state' }, task.state),
+        h('span', { key: 'elapsed', className: 'dsrw-task-elapsed' }, formatElapsed(task.elapsedMs)),
+      ),
+      task.workerSessionId === undefined
+        ? null
+        : h(
+            'div',
+            { key: 'worker', className: 'dsrw-task-worker' },
+            `${t('task.workerSession')}: ${task.workerSessionId}`,
+          ),
+      task.summary === undefined
+        ? null
+        : h(
+            'div',
+            { key: 'summary', className: 'dsrw-task-summary' },
+            task.summary,
+            task.truncated === true
+              ? h(
+                  'button',
+                  {
+                    key: 'more',
+                    type: 'button',
+                    className: 'dsrw-action',
+                    onClick: () => { void actions.viewSource(task.id) },
+                  },
+                  `${t('task.viewSource')} (${t('task.truncated')})`,
+                )
+              : null,
+          ),
+      h(
+        'div',
+        { key: 'actions', className: 'dsrw-task-actions' },
+        button('task.openWorker', () => { void actions.openWorker(task.id) }),
+        button('task.selectTarget', () => { void actions.selectTarget(task.id) }),
+        button('task.stop', () => { void actions.stopTask(task.id) }),
+        button('task.viewSource', () => { void actions.viewSource(task.id) }),
+      ),
+    ]
+    return h(
+      'li',
+      {
+        key: task.id,
+        className: needsHuman ? 'dsrw-task dsrw-task-needs-human' : 'dsrw-task',
+        'data-task-id': task.id,
+        'data-needs-human': needsHuman ? 'true' : 'false',
+      },
+      ...children,
+    )
+  })
+
+  const header = h(
+    'header',
+    { className: 'dsrw-header' },
+    h('h1', { key: 'title', className: 'dsrw-title' }, t('panel.title')),
+    h(
+      'div',
+      { key: 'stats', className: 'dsrw-stats' },
+      // `running` and `queued` are hardcoded to 0 by the Host's pure
+      // projection (it cannot see the live Worker slots), so the panel shows
+      // them as unavailable rather than pretending they are real.
+      h(
+        'span',
+        { key: 'running', className: 'dsrw-stat', title: t('panel.slotsUnavailable') },
+        `${t('panel.running')}: — / ${snapshot.maxWorkers}`,
+      ),
+      h(
+        'span',
+        { key: 'queued', className: 'dsrw-stat', title: t('panel.slotsUnavailable') },
+        `${t('panel.queued')}: —`,
+      ),
+      h(
+        'span',
+        { key: 'needs', className: 'dsrw-stat dsrw-stat-needs-human' },
+        `${t('panel.needsHuman')}: ${snapshot.needsHuman}`,
+      ),
     ),
-    sorted.length === 0
-      ? h('div', { className: 'dsh-rw-empty' }, t('panel.empty', '暂无任务'))
-      : h('div', { className: 'dsh-rw-tasks' },
-          sorted.map((task: PanelTask) => h(TaskRow, { key: task.id, task, actions, t })),
-        ),
   )
+
+  const list =
+    rows.length === 0
+      ? h('p', { className: 'dsrw-empty' }, t('panel.empty'))
+      : h('ul', { className: 'dsrw-tasks' }, ...rows)
+
+  return h('section', { className: 'dsrw-panel' }, header, list) as ReactElement
 }
