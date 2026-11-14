@@ -78,6 +78,26 @@ const recordError = (error: unknown): void => {
   console.error('[dsh-router-worker]', error)
 }
 
+/**
+ * The plain text of one inbox message.
+ *
+ * `agent/inbox/inserted` carries a `UserMessage`, whose `content` is a list of
+ * content blocks; only the `text` blocks carry the human's words. Non-text
+ * blocks (an image, a file) are ignored: the Fast Path routes on the message
+ * text only.
+ */
+export const messageText = (message: unknown): string => {
+  const content = (message as { content?: unknown } | undefined)?.content
+  if (!Array.isArray(content)) return typeof message === 'string' ? message : ''
+  const parts = content
+    .filter((block): block is { type: 'text'; text: string } =>
+      typeof block === 'object' && block !== null &&
+      (block as { type?: unknown }).type === 'text' &&
+      typeof (block as { text?: unknown }).text === 'string')
+    .map(block => block.text)
+  return parts.join('\n').trim()
+}
+
 /** Build the runtime graph. Injectable for tests; `ctx` is the Host context. */
 export async function buildRuntime(
   ctx: Context,
@@ -186,6 +206,36 @@ export async function apply(
     // `keyof Events` name.
     void snapshot
   }))
+
+  /**
+   * Fast Path wiring (spec §8). The inbound user message arrives in the
+   * Router Session's inbox, so `agent/inbox/inserted` is the hook that carries
+   * the message text. A message that names a target explicitly (`@task-…`) or
+   * matches the panel selection goes STRAIGHT to the Worker — no Router tool
+   * call at all — and the panel selection is cleared once consumed.
+   *
+   * Messages that resolve to no target stay on the Slow Path: the Router model
+   * sees them in its own inbox and routes them with `router_route`.
+   */
+  ctx.on('agent/inbox/inserted', (payload: {
+    agent: { session?: { id?: unknown } }
+    message?: { content?: unknown }
+  }) => {
+    const sessionId = String(payload?.agent?.session?.id ?? '')
+    // Only the Router Session's own inbox carries human requests; a Worker
+    // session's inbox must never trigger a Fan-Out.
+    if (!runtime.routerSessionId || sessionId !== runtime.routerSessionId) return
+    const text = messageText(payload?.message)
+    if (!text) return
+    const selected = runtime.selectedTaskId
+    void handleFastPath(text, selected, routerDeps)
+      .then((result) => {
+        // The selection is CONSUMED by a successful Fast Path: it names the
+        // target of the NEXT message only.
+        if (result === 'fan-out') runtime.selectedTaskId = undefined
+      })
+      .catch(recordError)
+  })
 
   /**
    * Router session identification + tool scoping, in ONE `agent/created`

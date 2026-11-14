@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import * as plugin from '../src/index.ts'
 import { TaskStore } from '../src/core/store.ts'
 import { makeTestCtx, mapKv, persisted, seedStore } from './fake-ctx.ts'
@@ -119,5 +119,85 @@ describe('plugin entry', () => {
     const runtime = fake.runtime
     await ctx.remote.routerWorkerPanel.selectTarget('task-abc')
     expect(runtime()!.selectedTaskId).toBe('task-abc')
+  })
+
+  // CRITICAL #2: the Fast Path is wired from `agent/inbox/inserted`. A message
+  // arriving in the identified Router session that carries an explicit
+  // `@task-…` reference goes straight to the Worker (no router tool runs) and
+  // CLEARS the panel selection; a message without one stays on the Slow Path.
+  it('wires the Fast Path from an inbox message in the Router session', async () => {
+    const fake = await boot()
+    const ctx = fake.ctx
+    const runtime = fake.runtime()!
+    fireAgentCreated(fake, 'router-1')
+    // A task that exists and is running, referenced explicitly.
+    const t = runtime.store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    runtime.store.transition(t.id, 'running', 'router')
+    const registered = ctx.tools.register.mock.calls.map(([d]: any[]) => d)
+    const launch = registered.find((d: any) => d.name === 'router_route')
+    expect(launch).toBeDefined()
+    const launchSpy = vi.spyOn(launch, 'execute')
+
+    const fire = (message: unknown): void => {
+      ctx.__listeners.get('agent/inbox/inserted').forEach((fn: any) =>
+        fn({
+          agent: { session: { id: 'router-1' } },
+          message: {
+            role: 'user',
+            source: { kind: 'user' },
+            id: 'm1',
+            content: [(message as any).content?.[0] ?? message],
+          },
+        }))
+    }
+
+    // A user message with an explicit reference takes the Fast Path: the
+    // Worker's session receives it and NO router tool executes.
+    fire({ content: [{ type: 'text', text: `@${t.id} 请继续` }] })
+    await vi.waitFor(() => {
+      const calls = (ctx.sessionController.prompt as any).mock.calls as any[]
+      expect(calls.some(([r]: any[]) => r.sessionId?.startsWith?.('sess-'))).toBe(true)
+    })
+    expect(launchSpy).not.toHaveBeenCalled()
+    // The selection was consumed/cleared after a successful Fast Path.
+    expect(runtime.selectedTaskId).toBeUndefined()
+
+    // A plain message stays on the Slow Path: no Worker prompt, no tool run.
+    const promptCallsBefore = (ctx.sessionController.prompt as any).mock.calls.length
+    fire({ content: [{ type: 'text', text: '普通消息' }] })
+    await new Promise(r => setTimeout(r, 10))
+    expect((ctx.sessionController.prompt as any).mock.calls.length).toBe(promptCallsBefore)
+    expect(launchSpy).not.toHaveBeenCalled()
+
+    // The PANEL selection is the other Fast Path trigger, and it is consumed:
+    // the next message goes to the selected task and the selection is cleared.
+    await ctx.remote.routerWorkerPanel.selectTarget(t.id)
+    expect(runtime.selectedTaskId).toBe(t.id)
+    const callsBeforeSelection = (ctx.sessionController.prompt as any).mock.calls.length
+    fire({ content: [{ type: 'text', text: '接着做' }] })
+    await vi.waitFor(() => {
+      expect((ctx.sessionController.prompt as any).mock.calls.length).toBeGreaterThan(callsBeforeSelection)
+    })
+    await vi.waitFor(() => { expect(runtime.selectedTaskId).toBeUndefined() })
+    expect(launchSpy).not.toHaveBeenCalled()
+  })
+
+  it('a message in a non-Router session never takes the Fast Path', async () => {
+    const fake = await boot()
+    const ctx = fake.ctx
+    const runtime = fake.runtime()!
+    fireAgentCreated(fake, 'router-1')
+    const t = runtime.store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    runtime.store.transition(t.id, 'running', 'router')
+    ctx.__listeners.get('agent/inbox/inserted').forEach((fn: any) =>
+      fn({
+        agent: { session: { id: 'worker-9' } },
+        message: {
+          role: 'user', source: { kind: 'user' }, id: 'm2',
+          content: [{ type: 'text', text: `@${t.id} from a worker session` }],
+        },
+      }))
+    await new Promise(r => setTimeout(r, 10))
+    expect((ctx.sessionController.prompt as any).mock.calls).toHaveLength(0)
   })
 })

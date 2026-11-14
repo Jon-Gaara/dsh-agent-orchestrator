@@ -96,11 +96,23 @@ export const makeTestCtx = (opts: {
         : cfg.workerPreset,
       agentCtxFor,
     },
+    // Minimal `sessionController` stand-in: the Fast Path wiring delivers into
+    // a Worker session through the real SessionBridge, so the fake must answer
+    // `prompt` (and `create`, for a launch) like the Host does.
+    sessionController: {
+      create: vi.fn(async (request: any) => ({ sessionId: `sess-${request.agentPreset ?? 'x'}` })),
+      prompt: vi.fn(async (_request: any, _signal: AbortSignal) => ({ accepted: true })),
+      cancel: vi.fn(() => ({ accepted: true })),
+    },
     // Test-only seams: read by the spec, never by the plugin.
     __kv: kv,
     __listeners: listeners,
     /** The live runtime, filled in by the spec after `apply`. */
-    __runtime: undefined as undefined | { routerSessionId: string; selectedTaskId: string | undefined },
+    __runtime: undefined as undefined | {
+      routerSessionId: string
+      selectedTaskId: string | undefined
+      store: TaskStore
+    },
     __disposers: disposers,
     __services: services,
   }
