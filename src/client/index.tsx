@@ -38,75 +38,17 @@
  * stray ESM export would make the built file differ in shape from the shipped
  * Client modules.
  */
-import { Panel, type PanelActions } from './panel.tsx'
-import { setReact } from './react.ts'
+import { PanelContainer, type HostActions } from './host.tsx'
+import { setReact } from './panel.tsx'
 import { LOCALE_NS, en, zh, type PanelKey } from './locale.ts'
-import { openWorker, selectTarget, snapshot, stopTask } from './api.ts'
-import type { PanelSnapshot } from '../types.ts'
+import { openWorker, selectTarget, snapshot, stopTask, viewSource } from './api.ts'
+import type { ClientContext } from './types-client.ts'
 
 /** The panel id / main-slot key of this package. */
 const PANEL_ID = 'super-agent'
 
 /** The React surface this module uses (the browser module table's React). */
-interface ReactSurface {
-  createElement: (type: unknown, props?: unknown, ...children: unknown[]) => unknown
-  useState?: <S>(initial: S) => [S, (next: S | ((prev: S) => S)) => void]
-  useEffect?: (effect: () => void | (() => void), deps?: unknown[]) => void
-}
-
-/** The subset of the Client context this module uses. */
-interface ClientContext {
-  effect?: (effect: () => void | (() => void), label?: string) => void
-  slots: {
-    inject: (key: string, callback: () => (() => void) | void) => () => void
-    register: (options: Record<string, unknown>, component: unknown) => () => void
-  }
-  layout?: { selectPanel: (panelId: string) => void }
-  locale: {
-    register: (ns: string, dicts: Record<string, Record<string, string>>) => () => void
-    bind?: (ns: string) => (key: string) => string
-  }
-  uiWorkspace?: { openSession: (target: unknown) => void }
-  remote?: Record<string, unknown>
-  connection?: { rpc?: { call: (channel: string, endpoint: string, payload: unknown) => Promise<unknown> } }
-}
-
-/** An empty snapshot — what the panel shows before the Host answers. */
-const EMPTY_SNAPSHOT: PanelSnapshot = {
-  running: 0,
-  maxWorkers: 0,
-  queued: 0,
-  needsHuman: 0,
-  tasks: [],
-}
-
-/**
- * The snapshot store the panel renders from: a plain value plus subscribers.
- * `apply` polls the Host and publishes here; the component re-renders on every
- * publish.
- */
-class SnapshotStore {
-  private value: PanelSnapshot = EMPTY_SNAPSHOT
-  private readonly listeners = new Set<() => void>()
-
-  /** The current snapshot. */
-  getSnapshot = (): PanelSnapshot => this.value
-
-  /** Subscribe to snapshot changes. */
-  subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener)
-    return () => { this.listeners.delete(listener) }
-  }
-
-  /** Publish a new snapshot to the subscribers. */
-  publish(next: PanelSnapshot): void {
-    this.value = next
-    for (const listener of [...this.listeners]) listener()
-  }
-}
-
-/** The one store the module's panel renders from. */
-const store = new SnapshotStore()
+type ReactSurface = Parameters<typeof setReact>[0]
 
 /** The React instance the module renders with (installed by the factory). */
 let React: ReactSurface | null = null
@@ -114,39 +56,34 @@ let React: ReactSurface | null = null
 /** Where the component finds the Client context at render time. */
 const contextRef: { ctx: ClientContext | undefined } = { ctx: undefined }
 
-/** The row actions, bound to the Client context once `apply` runs. */
-const actionsRef: { actions: PanelActions } = {
-  actions: {
-    openWorker: () => undefined,
-    selectTarget: () => undefined,
-    stopTask: () => undefined,
-    viewSource: () => undefined,
-  },
-}
-
 /**
  * The panel component the slot framework renders.
  *
- * It owns no data fetching: `apply` polls the Host and publishes into
- * {@link store}; this component subscribes and renders.
+ * It owns no data fetching of its own: `PanelContainer` (host.tsx) holds the
+ * snapshot in React STATE and pulls it from the Host, so a resolved snapshot
+ * ALWAYS re-renders the panel. (The earlier closure-variable version never
+ * re-rendered and the panel showed "no tasks" forever.)
  */
 function PanelHost(): unknown {
   const R = React
   if (R === null) throw new Error('dsh-router-worker: React was not installed before the panel rendered')
   const h = R.createElement
-
-  // `useState`/`useEffect` are optional on the surface type (the pure `Panel`
-  // is rendered by the tests without them), so the component degrades to a
-  // static render when the host React lacks them.
-  const useState = R.useState
-  const useEffect = R.useEffect
-  const [, force] = useState === undefined ? ([0, () => {}] as const) : useState(0)
-
-  useEffect?.(() => store.subscribe(() => force((n) => n + 1)), [])
-
   const ctx = contextRef.ctx
-  const t = (ctx?.locale.bind?.(LOCALE_NS) ?? ((key: string) => key)) as (key: PanelKey) => string
-  return h(Panel, { snapshot: store.getSnapshot(), actions: actionsRef.actions, t })
+  if (ctx === undefined) throw new Error('dsh-router-worker: the panel was rendered before the client context was installed')
+  const t = (ctx.locale.bind?.(LOCALE_NS) ?? ((key: string) => key)) as (key: PanelKey) => string
+  const actions: HostActions = {
+    openWorker: (taskId: string) => { void openWorker(ctx, taskId) },
+    selectTarget: (taskId: string) => { void selectTarget(ctx, taskId) },
+    stopTask: (taskId: string) => { void stopTask(ctx, taskId) },
+  }
+  return h(PanelContainer, {
+    load: () => snapshot(ctx),
+    // The original request is READ-ONLY — a genuine Host read, never an
+    // alias of a mutating action.
+    loadSource: (taskId: string) => viewSource(ctx, taskId),
+    actions,
+    t,
+  })
 }
 
 /**
@@ -167,7 +104,7 @@ function registerModule(): void {
     factory: (require) => {
       const react = require('react') as ReactSurface
       React = react
-      setReact(react as unknown as Parameters<typeof setReact>[0])
+      setReact(react)
       return {
         /** Client services this module needs. */
         inject: ['slots', 'layout', 'locale', 'uiWorkspace'],
@@ -181,17 +118,7 @@ function registerModule(): void {
           // 1. Dictionaries (one namespace, both shipped locales).
           ctx.effect?.(() => ctx.locale.register(LOCALE_NS, { en, zh }), 'dsh-router-worker: dictionaries')
 
-          // 2. The row actions, bound to this context.
-          actionsRef.actions = {
-            openWorker: (taskId) => { void openWorker(ctx, taskId) },
-            selectTarget: (taskId) => { void selectTarget(ctx, taskId) },
-            stopTask: (taskId) => { void stopTask(ctx, taskId) },
-            // The Host surface exposes no original-request reader yet; the
-            // panel points at the Worker's transcript instead of pretending.
-            viewSource: (taskId) => { void openWorker(ctx, taskId) },
-          }
-
-          // 3. The sidebar entry — a `sidebar.panellist` LIST registration whose
+          // 2. The sidebar entry — a `sidebar.panellist` LIST registration whose
           //    id addresses the matching `main` keyed entry. The label is a
           //    thunk so it follows the active locale without re-registration.
           ctx.slots.inject('sidebar.panellist', () =>
@@ -215,7 +142,7 @@ function registerModule(): void {
             ),
           )
 
-          // 4. The panel itself — a `main` KEYED registration under our key.
+          // 3. The panel itself — a `main` KEYED registration under our key.
           ctx.slots.inject('main', () =>
             ctx.slots.register(
               {
@@ -226,18 +153,6 @@ function registerModule(): void {
               PanelHost,
             ),
           )
-
-          // 5. Poll the Host for a fresh snapshot. The panel is the one
-          //    surface a human needs; a 2 s cadence keeps it honest without a
-          //    live log stream.
-          const refresh = (): void => {
-            void snapshot(ctx).then((next) => {
-              if (next !== null) store.publish(next)
-            })
-          }
-          refresh()
-          const timer = setInterval(refresh, 2000)
-          ctx.effect?.(() => () => clearInterval(timer), 'dsh-router-worker: snapshot polling')
         },
       }
     },

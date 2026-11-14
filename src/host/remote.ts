@@ -25,7 +25,8 @@
  * it is not what makes these methods work. Recorded as an approved deviation
  * (Task 8 review, fix round 1).
  */
-import { Context, Service } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
+import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { TaskStore } from '../core/store.ts'
 import type { PluginConfig } from '../config.ts'
 import type { PanelSnapshot, PanelTask, Task } from '../types.ts'
@@ -107,11 +108,26 @@ export interface RemoteDeps {
   onOpenWorker?: (taskId: string) => void
 }
 
-class RouterWorkerPanel extends Service {
+/**
+ * The panel's Remote service.
+ *
+ * It extends `TypertRemoteService` — NOT a plain Cordis `Service` — because
+ * the Typert Gateway's source-mode discovery only finds services that expose
+ * a `typertRemote` binding. A plain Service registers fine, but the Gateway
+ * refuses the endpoint, so EVERY Client call returns null and the panel
+ * silently shows an empty task list forever. `TypertRemoteService`'s
+ * constructor takes `(ctx, serviceKey, options?)` and binds
+ * `{ service, serviceKey, namespace }`; the wire namespace defaults to the
+ * service key, so it is given explicitly here.
+ *
+ * The namespace MUST equal the string the Client uses:
+ * `ctx.remote.routerWorkerPanel` (src/client/api.ts, `REMOTE_NAMESPACE`).
+ */
+class RouterWorkerPanel extends TypertRemoteService {
   private readonly deps: RemoteDeps
 
   constructor(ctx: Context, deps: RemoteDeps) {
-    super(ctx, 'routerWorkerPanel')
+    super(ctx, 'routerWorkerPanel', { namespace: 'routerWorkerPanel' })
     this.deps = deps
   }
 

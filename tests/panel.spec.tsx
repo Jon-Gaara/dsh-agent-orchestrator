@@ -7,8 +7,9 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { deriveNeedsHuman, formatElapsed, orderTasks, Panel } from '../src/client/panel.tsx'
 import { setReact } from '../src/client/react.ts'
+import { PanelContainer } from '../src/client/host.tsx'
 import { en, zh } from '../src/client/locale.ts'
-import { callRemote, snapshot as fetchSnapshot, REMOTE_NAMESPACE } from '../src/client/api.ts'
+import { callRemote, snapshot as fetchSnapshot, viewSource as fetchViewSource, REMOTE_NAMESPACE } from '../src/client/api.ts'
 import type { PanelSnapshot, PanelTask } from '../src/types.ts'
 
 setReact(React as unknown as Parameters<typeof setReact>[0])
@@ -129,12 +130,83 @@ describe('Panel render', () => {
   })
 })
 
+describe('PanelContainer (the reactive state holder)', () => {
+  it('re-renders with the snapshot when the Host answers asynchronously', async () => {
+    // This is the test the review asked for: the old implementation kept the
+    // snapshot in a closure variable, so the resolved snapshot NEVER reached
+    // the screen and the panel showed "no tasks" forever.
+    let resolveSnapshot: ((value: PanelSnapshot | null) => void) | undefined
+    const load = vi.fn(() => new Promise<PanelSnapshot | null>((resolve) => { resolveSnapshot = resolve }))
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    await act(async () => {
+      root.render(React.createElement(PanelContainer, {
+        load,
+        loadSource: async () => null,
+        actions: {
+          openWorker: vi.fn(async () => undefined),
+          selectTarget: vi.fn(async () => undefined),
+          stopTask: vi.fn(async () => undefined),
+        },
+        t: (key: string) => zh[key as never] ?? key,
+        pollMs: 0,
+      }))
+    })
+    // Before the Host answers: the honest empty state.
+    expect(container.textContent).toContain('还没有任务。')
+
+    await act(async () => {
+      resolveSnapshot?.(baseSnapshot([task({ id: 'late', state: 'waiting', needsHuman: true })]))
+      await Promise.resolve()
+    })
+
+    // After the Host answers: the task list MUST show the task.
+    expect(container.textContent).toContain('late')
+    expect(container.textContent).not.toContain('还没有任务。')
+    await act(async () => root.unmount())
+  })
+
+  it('fetches the original request as a READ-ONLY read, never a mutating action', async () => {
+    const loadSource = vi.fn(async (taskId: string) => `original text of ${taskId}`)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    await act(async () => {
+      root.render(React.createElement(PanelContainer, {
+        load: async () => baseSnapshot([task({ id: 't7', state: 'waiting', needsHuman: true })]),
+        loadSource,
+        actions: {
+          openWorker: vi.fn(async () => undefined),
+          selectTarget: vi.fn(async () => undefined),
+          stopTask: vi.fn(async () => undefined),
+        },
+        t: (key: string) => zh[key as never] ?? key,
+        pollMs: 0,
+      }))
+    })
+    await act(async () => { await Promise.resolve() })
+    const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('查看原始请求'))
+    expect(button).toBeTruthy()
+    await act(async () => {
+      button!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(loadSource).toHaveBeenCalledWith('t7')
+    // The original request shows up as READ-ONLY text.
+    expect(container.textContent).toContain('original text of t7')
+    await act(async () => root.unmount())
+  })
+})
+
 describe('locale', () => {
   it('keeps the shipped JSON dictionaries identical to the bundled ones', async () => {
     const enJson = await import('../locale/en.json', { with: { type: 'json' } })
     const zhJson = await import('../locale/zh.json', { with: { type: 'json' } })
-    expect(enJson.default).toEqual(en)
-    expect(zhJson.default).toEqual(zh)
+    // The bundled dictionaries ARE the shipped JSON (one single source of
+    // truth), so they can never drift.
+    expect(en).toEqual(enJson.default)
+    expect(zh).toEqual(zhJson.default)
   })
 
   it('ships the same keys in both locales', () => {
@@ -171,5 +243,27 @@ describe('api', () => {
       },
     }
     expect(await fetchSnapshot(ctx)).toBeNull()
+  })
+
+  it('reads the original request through its own READ-ONLY remote method', async () => {
+    const viewSource = vi.fn(async () => ({ ok: true, value: { taskId: 't1', ref: 'r1', text: 'the original ask' } }))
+    const selectTarget = vi.fn(async () => ({ ok: true, value: { selected: 't1' } }))
+    const ctx = { remote: { [REMOTE_NAMESPACE]: { viewSource, selectTarget } } }
+    expect(await fetchViewSource(ctx, 't1')).toBe('the original ask')
+    expect(viewSource).toHaveBeenCalledWith({ taskId: 't1' })
+    // Reading the source must NOT select the task as the follow-up target.
+    expect(selectTarget).not.toHaveBeenCalled()
+  })
+
+  it('returns null for the original request when the Host cannot be reached', async () => {
+    expect(await fetchViewSource({}, 't1')).toBeNull()
+    const ctx = {
+      remote: {
+        [REMOTE_NAMESPACE]: {
+          viewSource: vi.fn(async () => { throw new Error('offline') }),
+        },
+      },
+    }
+    expect(await fetchViewSource(ctx, 't1')).toBeNull()
   })
 })

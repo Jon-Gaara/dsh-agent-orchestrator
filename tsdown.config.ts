@@ -25,6 +25,7 @@ export default defineConfig({
     '@deepseek-ai/dsh-session-persistence',
     '@deepseek-ai/dsh-system-prompt',
     '@deepseek-ai/dsh-tools',
+    '@deepseek-ai/dsh-typert-protocol',
     '@deepseek-ai/dsh-workspace',
     '@deepseek-ai/schemastery',
     '@deepseek-ai/dsh-skill',

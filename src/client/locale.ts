@@ -1,69 +1,37 @@
 /**
  * Client-side dictionaries for the Super Agent panel.
  *
- * The dictionaries live in TypeScript (not JSON) because `tsconfig.json` does
- * not enable `resolveJsonModule`, and the built `lib/client.js` must stay a
- * self-contained browser module (a JSON import would survive as a separate
- * runtime import the browser module table cannot serve).
+ * SINGLE SOURCE OF TRUTH: `locale/en.json` and `locale/zh.json`.
  *
- * `locale/en.json` and `locale/zh.json` ship the SAME strings for the bundle's
- * `files` list and for human readers; `tests/panel.spec.tsx` asserts that the
- * two copies stay identical to this module, so they can never drift.
+ * This module only re-exports them, so the strings can never drift between
+ * the shipped JSON files and the code. The review's IMPORTANT #3 found the
+ * two copies (a TS module and the JSON files) already divergent, with a
+ * comment claiming a parity test that did not exist — the parity is now
+ * STRUCTURAL: there is only ONE copy of every string.
  *
- * Namespace: one namespace per package, matching the `locale.register(ns, dicts)`
- * call in `index.tsx`.
+ * The JSON form is the conventional one for `ctx.locale.register(ns, dicts)`
+ * (the shipped ui-sidebar registers flat `{ key: string }` dictionaries), and
+ * the JSON is INLINED into `lib/client/index.mjs` at build time, so the built
+ * browser module stays self-contained (no runtime JSON import that the
+ * browser module table could not serve).
  */
+import enJson from '../../locale/en.json'
+import zhJson from '../../locale/zh.json'
 
 /** Locale namespace of this package's dictionary. */
 export const LOCALE_NS = 'dsh-router-worker'
 
-/** Every dictionary key this package owns — the two locales must match exactly. */
-export const en = {
-  'panel.title': 'Super Agent',
-  'panel.running': 'Running',
-  'panel.queued': 'Queued',
-  'panel.needsHuman': 'Needs you',
-  'panel.slotsUnavailable': 'live slot count unavailable',
-  'panel.empty': 'No tasks yet.',
-  'panel.maxWorkers': 'Max workers',
-  'task.openWorker': 'Open Worker session',
-  'task.selectTarget': 'Set as follow-up target',
-  'task.stop': 'Stop',
-  'task.viewSource': 'View original request',
-  'task.truncated': 'truncated',
-  'task.sourceUnavailable': 'the original request is not exposed by the Host surface',
-  'task.workerSession': 'Worker session',
-  'task.elapsed': 'Elapsed',
-  'task.state': 'State',
-  'task.type': 'Type',
-} as const
+/** The English dictionary — the key-set source of truth. */
+export const en = enJson as Record<string, string>
 
-/** Chinese dictionary — key-for-key identical to {@link en}. */
-export const zh: Record<keyof typeof en, string> = {
-  'panel.title': 'Super Agent',
-  'panel.running': '运行中',
-  'panel.queued': '排队中',
-  'panel.needsHuman': '待人工决定',
-  'panel.slotsUnavailable': '实时槽位数不可用',
-  'panel.empty': '还没有任务。',
-  'panel.maxWorkers': '最大并发',
-  'task.openWorker': '打开 Worker 会话',
-  'task.selectTarget': '设为追问目标',
-  'task.stop': '停止',
-  'task.viewSource': '查看原始请求',
-  'task.truncated': '已截断',
-  'task.sourceUnavailable': 'Host 未暴露原始请求',
-  'task.workerSession': 'Worker 会话',
-  'task.elapsed': '耗时',
-  'task.state': '状态',
-  'task.type': '类型',
-}
-
-/** The dictionary type one locale must satisfy. */
-export type PanelDict = Record<keyof typeof en, string>
+/** The Chinese dictionary — key-for-key identical to {@link en}. */
+export const zh = zhJson as Record<string, string>
 
 /** The dictionary key union. */
-export type PanelKey = keyof typeof en
+export type PanelKey = keyof typeof enJson
+
+/** The dictionary type one locale must satisfy. */
+export type PanelDict = Record<PanelKey, string>
 
 /** Translate function shape used by the Panel (the framework injects `t`). */
 export type Translate = (key: PanelKey) => string

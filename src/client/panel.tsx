@@ -19,8 +19,10 @@ import type { PanelSnapshot, PanelTask } from '../types.ts'
 /**
  * Install the React instance the panel renders with.
  *
- * Re-exported here so the Client half (`index.tsx`) and the tests can install
- * React through the panel module — the single entry point every caller uses.
+ * Re-exported from THIS module so the Client half (`index.tsx`), the tests
+ * and any other consumer have ONE entry point for it — the built
+ * `lib/client/index.mjs` imports `setReact` from `./panel.tsx`, so it must be
+ * exported here (a missing export is a hard build error, not a runtime one).
  */
 export { setReact } from './react.ts'
 
@@ -110,6 +112,12 @@ export interface PanelProps {
   actions: PanelActions
   /** The translate function; falls back to the bundled Chinese dictionary. */
   t?: (key: PanelKey) => string
+  /**
+   * The original requests fetched so far, keyed by task id. A row that has
+   * one renders it as READ-ONLY text — the original request is never reached
+   * through a mutating action.
+   */
+  sources?: Record<string, string>
 }
 
 /**
@@ -121,6 +129,7 @@ export function Panel(props: PanelProps): ReactElement {
   const h = react().createElement
   const t = props.t ?? ((key: PanelKey) => fallback[key] ?? key)
   const { snapshot, actions } = props
+  const sources = props.sources ?? {}
   const tasks = orderTasks(snapshot.tasks as PanelTaskLike[])
 
   const button = (label: PanelKey, onClick: () => void) =>
@@ -162,6 +171,15 @@ export function Panel(props: PanelProps): ReactElement {
                   `${t('task.viewSource')} (${t('task.truncated')})`,
                 )
               : null,
+          ),
+      // The original request, once fetched: READ-ONLY text. It is never a
+      // button that would trigger a mutating action.
+      sources[task.id] === undefined
+        ? null
+        : h(
+            'div',
+            { key: 'source', className: 'dsrw-task-source' },
+            `${t('task.viewSource')}: ${sources[task.id]}`,
           ),
       h(
         'div',

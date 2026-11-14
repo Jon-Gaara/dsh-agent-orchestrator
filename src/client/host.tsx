@@ -1,0 +1,102 @@
+/**
+ * The reactive panel CONTAINER.
+ *
+ * `Panel` (panel.tsx) is deliberately PURE — a function of its props — so it
+ * is testable without a running DSH. This module is the STATE HOLDER around
+ * it: it owns the snapshot in React state, pulls it from the Host, and
+ * re-renders when it arrives.
+ *
+ * The review's CRITICAL finding was that the earlier version kept the
+ * snapshot in a plain closure variable: the first render showed the empty
+ * fallback and NOTHING re-rendered when the promise resolved, so the panel
+ * showed "no tasks" forever. The snapshot now lives in `useState`, and the
+ * async pull calls the state setter — so a resolved snapshot always lands on
+ * screen.
+ */
+import { react } from './react.ts'
+import { Panel, type PanelActions, type PanelTaskLike } from './panel.tsx'
+import type { PanelKey } from './locale.ts'
+import type { PanelSnapshot } from '../types.ts'
+import type { ReactElement } from 'react'
+
+/** The honest empty snapshot — what the panel shows before the Host answers. */
+export const EMPTY_SNAPSHOT: PanelSnapshot = {
+  running: 0,
+  maxWorkers: 0,
+  queued: 0,
+  needsHuman: 0,
+  tasks: [],
+}
+
+/** The three actions the Host exposes directly. */
+export type HostActions = Pick<PanelActions, 'openWorker' | 'selectTarget' | 'stopTask'>
+
+/** The original requests fetched so far, keyed by task id. */
+export type SourceMap = Record<string, string>
+
+export interface PanelContainerProps {
+  /** Pull the current snapshot from the Host; `null` when unreachable. */
+  load: () => Promise<PanelSnapshot | null>
+  /** Read the original request behind a task; `null` when unreachable. */
+  loadSource: (taskId: string) => Promise<string | null>
+  /** The Host-backed actions. */
+  actions: HostActions
+  /** The translate function. */
+  t?: (key: PanelKey) => string
+  /** Refresh cadence in ms; 0 disables polling (tests use 0). */
+  pollMs?: number
+}
+
+/**
+ * The panel container: holds the snapshot in React state and renders `Panel`.
+ * @param props - the loaders, the actions and the translate function.
+ * @returns the React element tree.
+ */
+export function PanelContainer(props: PanelContainerProps): ReactElement {
+  const R = react()
+  const h = R.createElement
+  const [snapshot, setSnapshot] = R.useState<PanelSnapshot>(EMPTY_SNAPSHOT)
+  const [sources, setSources] = R.useState<SourceMap>({})
+
+  R.useEffect(() => {
+    let alive = true
+    const pull = (): void => {
+      void props.load().then((next) => {
+        // The setter is what makes the panel REACTIVE: the resolved snapshot
+        // re-renders the panel instead of dying in a closure.
+        if (alive && next !== null) setSnapshot(next)
+      })
+    }
+    pull()
+    const pollMs = props.pollMs ?? 2000
+    if (pollMs <= 0) return () => { alive = false }
+    const timer = setInterval(pull, pollMs)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [])
+
+  const actions: PanelActions = {
+    ...props.actions,
+    // The original request is READ-ONLY: it is fetched, never aliased to a
+    // mutating action (the review's IMPORTANT #2).
+    viewSource: (taskId: string) => {
+      void props.loadSource(taskId).then((text) => {
+        if (text !== null) {
+          setSources((previous: SourceMap) => ({ ...previous, [taskId]: text }))
+        }
+      })
+    },
+  }
+
+  return h(Panel, {
+    snapshot,
+    actions,
+    sources,
+    ...(props.t !== undefined ? { t: props.t } : {}),
+  })
+}
+
+/** Re-export for the container's consumers. */
+export type { PanelTaskLike }

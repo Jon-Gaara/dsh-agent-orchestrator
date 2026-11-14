@@ -16,9 +16,9 @@
 export interface ReactLike {
   createElement: (type: unknown, props?: unknown, ...children: unknown[]) => unknown
   /** `useState` — used by the panel CONTAINER (the state holder), not by the pure Panel. */
-  useState?: <S>(initial: S) => [S, (next: S | ((prev: S) => S)) => void]
+  useState: <S>(initial: S) => [S, (next: S | ((prev: S) => S)) => void]
   /** `useEffect` — used by the panel CONTAINER to pull the snapshot. */
-  useEffect?: (effect: () => void | (() => void), deps?: readonly unknown[]) => void
+  useEffect: (effect: () => void | (() => void), deps?: readonly unknown[]) => void
 }
 
 /** The React instance in use (set once, at module load, before any render). */

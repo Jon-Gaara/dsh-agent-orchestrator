@@ -41,7 +41,7 @@ export interface RemoteContext {
 export const REMOTE_NAMESPACE = 'routerWorkerPanel'
 
 /** The endpoint suffix of each Remote method. */
-export type RemoteMethod = 'snapshot' | 'selectTarget' | 'stopTask' | 'openWorker'
+export type RemoteMethod = 'snapshot' | 'selectTarget' | 'stopTask' | 'openWorker' | 'viewSource'
 
 /**
  * The result of a Remote call: the Gateway's `{ ok, value }` envelope, or a
@@ -180,4 +180,22 @@ export async function stopTask(ctx: RemoteContext, taskId: string): Promise<bool
  */
 export async function openWorker(ctx: RemoteContext, taskId: string): Promise<boolean> {
   return (await callRemote(ctx, 'openWorker', { taskId })) !== null
+}
+
+/**
+ * Read the ORIGINAL REQUEST behind a task.
+ *
+ * This is a READ-ONLY method on the Host (`routerWorkerPanel.viewSource`); it
+ * is deliberately NOT aliased to `selectTarget` — aliasing a read to a
+ * mutating action silently changed the follow-up target.
+ * @param ctx - the Client context.
+ * @param taskId - the task id.
+ * @returns the original request text, or null when the Host cannot be reached.
+ */
+export async function viewSource(ctx: RemoteContext, taskId: string): Promise<string | null> {
+  const value = await callRemote(ctx, 'viewSource', { taskId })
+  if (value === null || typeof value !== 'object') return null
+  const record = value as { ref?: unknown; text?: unknown }
+  if (typeof record.text !== 'string') return null
+  return record.text
 }
