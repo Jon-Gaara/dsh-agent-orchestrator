@@ -26,15 +26,29 @@ describe('plugin entry', () => {
     }
   })
 
-  it('registers 6 tools, the prompt section, the panel Remote and the slot listener', async () => {
-    const { ctx } = await boot()
+  it('registers 6 tools, the panel Remote and scoped prompt sections', async () => {
+    const fake = await boot()
+    const { ctx } = fake
     expect(ctx.tools.register).toHaveBeenCalledTimes(6)
-    // 6 tools + prompt registration (2 sections via 1 effect) + panel Remote + slot-free listener.
-    expect(ctx.effect).toHaveBeenCalledTimes(9)
-    expect(ctx.systemPrompt.section).toHaveBeenCalledTimes(2)
+    // Prompt sections are registered PER AGENT on the agent's own scoped ctx,
+    // never on the plugin-global ctx (a global registration would put both
+    // the Router and the Worker instructions in front of every Agent).
+    expect(ctx.systemPrompt.section).not.toHaveBeenCalled()
+    // 6 tools + panel Remote + slot-free listener = 8 effects (prompt no longer global).
+    expect(ctx.effect).toHaveBeenCalledTimes(8)
     expect(ctx.remote.routerWorkerPanel).toBeDefined()
+    // Router-preset agent gets the router section ONLY; worker gets worker ONLY.
+    fireAgentCreated(fake, 'router-1')
+    const routerScope = fake.agentCtxFor('router-1')
+    const routerSections = routerScope.systemPrompt!.section.mock.calls.map((c: any[]) => c[0])
+    expect(routerSections.map((s: any) => s.name)).toEqual(['dsh-router'])
+    expect(routerSections[0].text).toContain('只评估与路由')
+    fireAgentCreated(fake, 'worker-1')
+    const workerScope = fake.agentCtxFor('worker-1')
+    const workerSections = workerScope.systemPrompt!.section.mock.calls.map((c: any[]) => c[0])
+    expect(workerSections.map((s: any) => s.name)).toEqual(['dsh-worker'])
+    expect(workerSections[0].text).toContain('worker_report')
   })
-
   it('exposes the four panel Remote methods over a real snapshot', async () => {
     const { ctx } = await boot()
     const panel = ctx.remote.routerWorkerPanel

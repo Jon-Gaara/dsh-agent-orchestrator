@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, copyFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import * as prompts from '../src/host/prompts.ts'
-import { registerPrompts, buildAssignment } from '../src/host/prompts.ts'
+import { registerPrompts, registerRouterPrompt, registerWorkerPrompt, buildAssignment } from '../src/host/prompts.ts'
 
 describe('prompts', () => {
   const makeCtx = () => {
@@ -106,3 +106,29 @@ describe('prompts', () => {
     }
   })
 })
+
+  it('registers ONLY the router section for a router preset and ONLY worker for worker (no cross-bleed)', () => {
+    const makeScope = () => {
+      const calls: any[] = []
+      return {
+        scope: { systemPrompt: { section: (s: any) => { calls.push(s); return () => {} } } } as any,
+        calls,
+      }
+    }
+    const cfg = { roleMap: { general: { promptFragment: '通用', toolAllowList: [], modelTier: 'strong' } } } as any
+    // Router scope: exactly one section named dsh-router, no worker keywords.
+    const r = makeScope()
+    const rDispose = registerRouterPrompt(r.scope)
+    expect(r.calls.map((c) => c.name)).toEqual(['dsh-router'])
+    expect(r.calls[0].text).toContain('只评估与路由')
+    expect(r.calls[0].text).not.toContain('worker_report')
+    expect(typeof rDispose).toBe('function')
+    // Worker scope: exactly one section named dsh-worker, carries role fragment, no router keywords.
+    const w = makeScope()
+    const wDispose = registerWorkerPrompt(w.scope, cfg)
+    expect(w.calls.map((c) => c.name)).toEqual(['dsh-worker'])
+    expect(w.calls[0].text).toContain('worker_report')
+    expect(w.calls[0].text).toContain('通用')
+    expect(w.calls[0].text).not.toContain('只评估与路由')
+    expect(typeof wDispose).toBe('function')
+  })

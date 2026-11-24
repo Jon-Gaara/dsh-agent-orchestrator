@@ -32,7 +32,7 @@ import { ReportRelay } from './host/report-relay.ts'
 import { makeRouterTools, handleFastPath } from './host/router-tools.ts'
 import type { ToolDeps } from './host/router-tools.ts'
 import { makeWorkerTools } from './host/worker-tools.ts'
-import { registerPrompts } from './host/prompts.ts'
+import { registerRouterPrompt, registerWorkerPrompt } from './host/prompts.ts'
 import { registerRemote } from './host/remote.ts'
 import { TaskStore } from './core/store.ts'
 
@@ -222,7 +222,6 @@ export async function apply(
   ]
   for (const def of toolDefs) ctx.effect(() => ctx.tools.register(def))
 
-  ctx.effect(() => registerPrompts(ctx, cfg))
   ctx.effect(() => registerRemote(ctx, {
     store,
     cfg,
@@ -325,6 +324,25 @@ export async function apply(
       } catch (error) {
         // A preset whose agent context exposes no scope (or an already-torn-down
         // agent) must not fail the creation announcement.
+        recordError(error)
+      }
+    }
+    // Per-preset system prompt sections. Registered on the AGENT's own
+    // scoped ctx (dsh-doc practices.md: per-agent behaviour on agent.ctx),
+    // NEVER on the plugin-global ctx: a global registration would put BOTH
+    // the Router and the Worker instructions in front of every Agent, and a
+    // Router that reads "你是 Worker" stops routing and starts producing code
+    // — the exact behaviour seen in the first real-session run.
+    const agentPrompt = (agentCtx as unknown as { systemPrompt?: { section?: (s: unknown) => unknown } }).systemPrompt
+    const promptScope = agentPrompt ? { systemPrompt: agentPrompt } : undefined
+    if (promptScope) {
+      try {
+        if (preset === cfg.routerPreset) {
+          registerRouterPrompt(promptScope)
+        } else if (preset === cfg.workerPreset) {
+          registerWorkerPrompt(promptScope, cfg)
+        }
+      } catch (error) {
         recordError(error)
       }
     }

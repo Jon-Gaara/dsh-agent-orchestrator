@@ -59,6 +59,37 @@ const ROUTER_TEXT = loadPromptFile(PROMPT_FILES.router)
 const WORKER_TEXT = loadPromptFile(PROMPT_FILES.worker)
 
 /** Register the router/worker prompt sections; returns the disposer. */
+/** A minimal system-prompt registrar; works on the plugin ctx AND an agent ctx. */
+type SectionCtx = { systemPrompt?: { section?: (s: unknown) => unknown } }
+
+/** Register ONLY the Router prompt section; returns the disposer. */
+export function registerRouterPrompt(scope: SectionCtx): () => void {
+  const section = scope.systemPrompt?.section
+  if (typeof section !== 'function') return () => {}
+  const dispose = section({ name: 'dsh-router', order: 10, text: ROUTER_TEXT })
+  return typeof dispose === 'function' ? dispose as () => void : () => {}
+}
+
+/** Register ONLY the Worker prompt section (with role fragments); returns the disposer. */
+export function registerWorkerPrompt(scope: SectionCtx, cfg: PluginConfig): () => void {
+  const section = scope.systemPrompt?.section
+  if (typeof section !== 'function') return () => {}
+  const roleText = Object.entries(cfg.roleMap)
+    .filter(([, role]) => role.promptFragment.trim().length > 0)
+    .map(([type, role]) => `- **${type}**: ${role.promptFragment}`)
+    .join('\n')
+  const workerText = roleText.length > 0 ? `${WORKER_TEXT}\n\n## 各类型任务的角色片段\n\n${roleText}\n` : WORKER_TEXT
+  const dispose = section({ name: 'dsh-worker', order: 11, text: workerText })
+  return typeof dispose === 'function' ? dispose as () => void : () => {}
+}
+
+/**
+ * Legacy combined registration (plugin-global). Deprecated: registers BOTH
+ * sections on the plugin ctx, so every Agent sees both the Router and the
+ * Worker instructions — the semantic conflict that makes a Router produce code
+ * instead of routing. Kept for API compatibility; new code must use the
+ * per-preset functions on the agent's own ctx.
+ */
 export function registerPrompts(ctx: Context, cfg: PluginConfig): () => void {
   const roleText = Object.entries(cfg.roleMap)
     .filter(([, role]) => role.promptFragment.trim().length > 0)

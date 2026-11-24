@@ -43,10 +43,10 @@ export const makeTestCtx = (opts: {
    * plugin scopes its tools (the runtime resolves the scope from the context
    * the service is read through, so it must be the agent's, not the plugin's).
    */
-  const agentCtxs = new Map<string, { tools: { restrict: ReturnType<typeof vi.fn> } }>()
+  const agentCtxs = new Map<string, { tools: { restrict: ReturnType<typeof vi.fn> } } & { systemPrompt?: { section: ReturnType<typeof vi.fn> } }>()
   const agentCtxFor = (sessionId: string | undefined) => {
     const id = sessionId ?? 'anonymous'
-    if (!agentCtxs.has(id)) agentCtxs.set(id, { tools: { restrict: vi.fn(() => () => {}) } })
+    if (!agentCtxs.has(id)) agentCtxs.set(id, { tools: { restrict: vi.fn(() => () => {}) }, systemPrompt: { section: vi.fn(() => () => {}) } })
     return agentCtxs.get(id)!
   }
   const ctx = {

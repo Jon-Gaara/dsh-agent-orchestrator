@@ -46,6 +46,6 @@ const configSchema = Schema.object({
 // an explicit `Schema<...>` type keeps the emitted declaration portable while
 // preserving the full schema object the DSH Cordis loader expects (callable,
 // with `meta`/`dict`/etc. — the loader reads `Config.validate(...)` internally).
-export const Config: Schema<PluginConfig, PluginConfig> = configSchema
+export const Config: Schemastery<Partial<PluginConfig>, PluginConfig> = configSchema
 
 export type { PluginConfig as RuntimeConfig }
