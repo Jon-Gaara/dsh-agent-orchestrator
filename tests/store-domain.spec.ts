@@ -11,7 +11,7 @@ function makeFakeDomain(): StorageDomainLike {
   const storage = new Map<string, Map<string, unknown>>()
 
   return {
-    open(_spec) {
+    async open(_spec) {
       const handle: StorageDomainHandleLike = {
         table(name: string) {
           if (!storage.has(name)) storage.set(name, new Map())
@@ -43,7 +43,7 @@ describe('store persistence with storageDomain', () => {
     expect(store1.getTask(task.id)?.state).toBe('running')
 
     // Phase 2: dispose the domain (simulates plugin teardown)
-    const { dispose } = domainKv(ctx1, fakeDomain)
+    const { dispose } = await domainKv(ctx1, fakeDomain)
     await dispose()
 
     // Phase 3: reopen the domain and restore the store

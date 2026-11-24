@@ -50,10 +50,22 @@ export interface InjectableKv {
  * closes the underlying domain handle (no-op for the memory fallback);
  * `isReal` indicates whether a real domain was opened (false for the fallback).
  */
-export function domainKv(
+/**
+ * Open a domain-backed KV through `ctx.storageDomain`.
+ *
+ * `domain` is the injectable seam for tests: when supplied it is used directly
+ * instead of reading `ctx.storageDomain`. When neither is available the
+ * function degrades to an in-memory Map and emits a console.warn (never throws
+ * — the plugin must boot even without the storage service).
+ *
+ * Returns `{ kv, dispose, isReal }`. `kv` speaks `InjectableKv`; `dispose`
+ * closes the underlying domain handle (no-op for the memory fallback);
+ * `isReal` indicates whether a real domain was opened.
+ */
+export async function domainKv(
   ctx: Context,
   domain?: StorageDomainLike,
-): { kv: InjectableKv; dispose: () => void | Promise<void>; isReal: boolean } {
+): Promise<{ kv: InjectableKv; dispose: () => void | Promise<void>; isReal: boolean }> {
   const svc = domain ?? (ctx as unknown as { storageDomain?: StorageDomainLike }).storageDomain
 
   if (!svc) {
@@ -72,11 +84,13 @@ export function domainKv(
     }
   }
 
-  const handle = svc.open({
+  // open() is async in the real API (catalog: "async open<S>(spec): Promise<Domain<S>>"),
+  // so await it; a synchronous fake is also fine under await.
+  const handle = await svc.open({
     name: 'dsh-router-worker',
     version: 1,
     tables: { kv: { valueSchema: {} } },
-  }) as StorageDomainHandleLike // open() is sync in the documented API
+  })
 
   const table = handle.table('kv')
   return {
@@ -100,7 +114,7 @@ function attach(store: TaskStore, kv: InjectableKv): TaskStore {
  * directly; otherwise the production path goes through `domainKv(ctx)`.
  */
 export async function openStore(ctx: Context, kv?: InjectableKv): Promise<TaskStore> {
-  const medium = kv ?? domainKv(ctx).kv
+  const medium = kv ?? (await domainKv(ctx)).kv
   return attach(new TaskStore(), medium)
 }
 
@@ -115,7 +129,7 @@ export async function restoreStore(ctx: Context, kv?: InjectableKv): Promise<Tas
   if (kv) {
     medium = kv
   } else {
-    const { kv: domainKvInstance, dispose, isReal } = domainKv(ctx)
+    const { kv: domainKvInstance, dispose, isReal } = await domainKv(ctx)
     medium = domainKvInstance
     // Only register the dispose effect if we actually opened a real domain.
     // The in-memory fallback's dispose is a no-op and doesn't need cleanup.
