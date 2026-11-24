@@ -87,7 +87,7 @@ export async function domainKv(
   // open() is async in the real API (catalog: "async open<S>(spec): Promise<Domain<S>>"),
   // so await it; a synchronous fake is also fine under await.
   const handle = await svc.open({
-    name: 'dsh-router-worker',
+    name: 'dsh_router_worker',
     version: 1,
     tables: { kv: { valueSchema: {} } },
   })
