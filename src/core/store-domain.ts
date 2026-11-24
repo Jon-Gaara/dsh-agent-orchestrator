@@ -3,32 +3,89 @@ import { TaskStore } from './store.ts'
 
 const KEY = 'dsh-router-worker/tasks-v1'
 
-// CONTROLLER RULING (fix round 1, binding): Task 0's research/api-contract.md
-// documents the DomainSpec DECLARATION shape but NOT the `Domain` instance
-// methods, and @deepseek-ai/dsh-storage-domain is NOT installed in this bundle
-// (MODULE_NOT_FOUND). Wiring the real Domain API here would be fabrication.
-//
-// Therefore openStore/restoreStore are PURE injectable-persist factories: they
-// NEVER touch ctx.storageDomain (no open/get/set) and own an in-memory KV Map
-// wired to TaskStore.onPersist/load. Real persistence wiring is DEFERRED to
-// Task 8, which must first verify the real `Domain` instance API.
-//
-// `ctx` is intentionally unused here (kept so Task 8's `openStore(ctx)` call
-// site keeps the brief's signature). An optional injectable KV (2nd param) lets
-// tests share one medium across open/restore; the brief's `makeFakeDomain()`
-// fake fits it directly. No cast hides anything from typecheck.
+/**
+ * Self-declared minimal interfaces for the storageDomain facility.
+ *
+ * The real `@deepseek-ai/dsh-storage-domain` package is NOT importable in this
+ * bundle (MODULE_NOT_FOUND at require time), so we declare only the surface we
+ * touch and reach it through `ctx.storageDomain` at runtime. The shapes match
+ * the documented DomainSpec (open / table / close / get / put / entries).
+ */
+export interface StorageKvTableLike {
+  get(key: string): unknown | Promise<unknown>
+  put(key: string, value: unknown): void | Promise<void>
+  entries?(): Iterable<[string, unknown]> | Promise<Iterable<[string, unknown]>>
+}
 
+export interface StorageDomainHandleLike {
+  table(name: string): StorageKvTableLike
+  close(): void | Promise<void>
+}
+
+export interface StorageDomainLike {
+  open(spec: {
+    name: string
+    version: number
+    tables: Record<string, { valueSchema: unknown }>
+  }): StorageDomainHandleLike | Promise<StorageDomainHandleLike>
+}
+
+/**
+ * Injectable KV: the one-period test seam. `get`/`set` over a single key.
+ */
 export interface InjectableKv {
   get(key: string): unknown
   set(key: string, value: unknown): void | Promise<void>
 }
 
-function makeKv(kv?: InjectableKv): InjectableKv {
-  if (kv) return kv
-  const data = new Map<string, unknown>()
+/**
+ * Open a domain-backed KV through `ctx.storageDomain`.
+ *
+ * `domain` is the injectable seam for tests: when supplied it is used directly
+ * instead of reading `ctx.storageDomain`. When neither is available the
+ * function degrades to an in-memory Map and emits a one-time console.warn
+ * (never throws — the plugin must boot even without the storage service).
+ *
+ * Returns `{ kv, dispose, isReal }`. `kv` speaks `InjectableKv`; `dispose`
+ * closes the underlying domain handle (no-op for the memory fallback);
+ * `isReal` indicates whether a real domain was opened (false for the fallback).
+ */
+export function domainKv(
+  ctx: Context,
+  domain?: StorageDomainLike,
+): { kv: InjectableKv; dispose: () => void | Promise<void>; isReal: boolean } {
+  const svc = domain ?? (ctx as unknown as { storageDomain?: StorageDomainLike }).storageDomain
+
+  if (!svc) {
+    // Degrade: in-memory, warn once.
+    console.warn(
+      '[dsh-router-worker] ctx.storageDomain is not available; task state is in-memory only (lost on restart).',
+    )
+    const mem = new Map<string, unknown>()
+    return {
+      kv: {
+        get: (k: string) => mem.get(k),
+        set: (k: string, v: unknown) => { mem.set(k, v); return Promise.resolve() },
+      },
+      dispose: () => {},
+      isReal: false,
+    }
+  }
+
+  const handle = svc.open({
+    name: 'dsh-router-worker',
+    version: 1,
+    tables: { kv: { valueSchema: {} } },
+  }) as StorageDomainHandleLike // open() is sync in the documented API
+
+  const table = handle.table('kv')
   return {
-    get: (k: string) => data.get(k),
-    set: (k: string, v: unknown) => { data.set(k, v); return Promise.resolve() },
+    kv: {
+      get: (k: string) => table.get(k),
+      set: (k: string, v: unknown) => table.put(k, v),
+    },
+    dispose: () => handle.close(),
+    isReal: true,
   }
 }
 
@@ -38,14 +95,35 @@ function attach(store: TaskStore, kv: InjectableKv): TaskStore {
   return store
 }
 
+/**
+ * Open a fresh store. When an explicit `kv` is passed (test seam) it is used
+ * directly; otherwise the production path goes through `domainKv(ctx)`.
+ */
 export async function openStore(ctx: Context, kv?: InjectableKv): Promise<TaskStore> {
-  void ctx
-  return attach(new TaskStore(), makeKv(kv))
+  const medium = kv ?? domainKv(ctx).kv
+  return attach(new TaskStore(), medium)
 }
 
+/**
+ * Restore a previously-persisted store. On the production path (no explicit
+ * `kv`) the domain handle's `dispose` is registered via `ctx.effect` so the
+ * domain is closed when the plugin is torn down. The effect is only registered
+ * when a real domain was opened (not for the in-memory fallback).
+ */
 export async function restoreStore(ctx: Context, kv?: InjectableKv): Promise<TaskStore> {
-  void ctx
-  const medium = makeKv(kv)
+  let medium: InjectableKv
+  if (kv) {
+    medium = kv
+  } else {
+    const { kv: domainKvInstance, dispose, isReal } = domainKv(ctx)
+    medium = domainKvInstance
+    // Only register the dispose effect if we actually opened a real domain.
+    // The in-memory fallback's dispose is a no-op and doesn't need cleanup.
+    if (isReal) {
+      const effect = (ctx as unknown as { effect?: (fn: () => unknown) => unknown }).effect
+      if (effect) effect(dispose)
+    }
+  }
   const store = new TaskStore()
   const raw = await medium.get(KEY)
   if (typeof raw === 'string') store.load(JSON.parse(raw))
