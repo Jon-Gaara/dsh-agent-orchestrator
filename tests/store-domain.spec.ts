@@ -5,12 +5,16 @@ import type { StorageDomainLike, StorageDomainHandleLike, StorageKvTableLike } f
 
 /**
  * Fake storageDomain: in-memory Map implementing table/get/put/entries.
- * Matches the self-declared StorageDomainLike interface.
+ * Matches the self-declared StorageDomainLike interface. Tracks whether any
+ * opened handle was closed, so a test can assert the domain survives writes
+ * (i.e. restoreStore does NOT close it immediately after open).
  */
-function makeFakeDomain(): StorageDomainLike {
+function makeFakeDomain(): StorageDomainLike & { closedCount: () => number } {
   const storage = new Map<string, Map<string, unknown>>()
+  let closedCount = 0
 
   return {
+    closedCount: () => closedCount,
     async open(_spec) {
       const handle: StorageDomainHandleLike = {
         table(name: string) {
@@ -23,7 +27,7 @@ function makeFakeDomain(): StorageDomainLike {
           }
           return table
         },
-        close: () => {},
+        close: () => { closedCount++ },
       }
       return handle
     },
@@ -75,5 +79,39 @@ describe('store persistence with storageDomain', () => {
     const t = s1.createTask({ text: 'x', ref: 'r1' }, 'general')
     const s2 = await restoreStore(ctx, kv)
     expect(s2.getTask(t.id)?.source.text).toBe('x')
+  })
+
+  it('registers dispose as a deferred effect, NOT closing the domain at open time', async () => {
+    // Regression: `restoreStore` used to call `ctx.effect(dispose)` directly.
+    // On the real Host and the fake, `effect(fn)` RUNS fn NOW and keeps its
+    // RETURN VALUE as the disposer — passing `dispose` closed the domain
+    // immediately after open, so every later table.put rejected with
+    // "domain is closed" and nothing ever reached disk. Wrapping it as
+    // `() => dispose` must leave the domain open across writes.
+    const fakeDomain = makeFakeDomain()
+    let savedDisposer: (() => unknown) | undefined
+    const ctx = {
+      storageDomain: fakeDomain,
+      effect: (fn: any) => {
+        const ret = typeof fn === 'function' ? fn() : fn
+        if (typeof ret === 'function') savedDisposer = ret
+        return ret
+      },
+    } as any
+
+    const store = await restoreStore(ctx)
+    expect(savedDisposer).toBeTypeOf('function')
+    // The domain must NOT have been closed during open/restore.
+    expect(fakeDomain.closedCount()).toBe(0)
+
+    // A write must land (it would reject if the domain were closed).
+    const task = store.createTask({ text: 'survives', ref: 'r-probe' }, 'general')
+    store.transition(task.id, 'running', 'host')
+    expect(fakeDomain.closedCount()).toBe(0)
+    expect(store.getTask(task.id)?.state).toBe('running')
+
+    // Teardown: invoking the saved disposer finally closes it.
+    await savedDisposer!()
+    expect(fakeDomain.closedCount()).toBe(1)
   })
 })

@@ -133,9 +133,16 @@ export async function restoreStore(ctx: Context, kv?: InjectableKv): Promise<Tas
     medium = domainKvInstance
     // Only register the dispose effect if we actually opened a real domain.
     // The in-memory fallback's dispose is a no-op and doesn't need cleanup.
+    //
+    // NOTE: `ctx.effect(fn)` RUNS fn NOW and keeps fn's RETURN VALUE as the
+    // disposer. Passing `dispose` directly would CLOSE the domain immediately
+    // after open (every later table.put rejects with "domain is closed" —
+    // the exact persistence failure seen in the real run). Wrapping it in
+    // `() => dispose` returns the function as the disposer, so close happens
+    // only on plugin teardown.
     if (isReal) {
       const effect = (ctx as unknown as { effect?: (fn: () => unknown) => unknown }).effect
-      if (effect) effect(dispose)
+      if (effect) effect(() => dispose)
     }
   }
   const store = new TaskStore()
