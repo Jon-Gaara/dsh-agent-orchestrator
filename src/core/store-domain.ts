@@ -1,7 +1,38 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { TaskStore } from './store.ts'
 
-const KEY = 'dsh-router-worker/tasks-v1'
+/**
+ * Storage key under the domain's `kv` table.
+ *
+ * The unit uses the `single` layout (we pass no `layout`, and
+ * `@deepseek-ai/dsh-storage-json` defaults to `single`, i.e. one whole-unit
+ * document at `<root>/<name>.json`), so keys are never validated against
+ * `SAFE_KEY_RE` — the per-record path-safety contract does not apply here.
+ * `'tasks-v1'` is kept because it is short, readable, and versioned.
+ */
+export const KEY = 'tasks-v1'
+
+/**
+ * Minimal zod-like schema for the domain's `kv` table.
+ *
+ * The real `@deepseek-ai/dsh-storage-domain` facility calls
+ * `tableSpec.valueSchema.parse(raw)` for EVERY stored record when the domain
+ * is opened (`DomainFacility.open`; the raw JSON-decoded value from the
+ * backend file). A bare `{}` has no `.parse` method, so the first successful
+ * persist makes the NEXT restart fail with `invalid-record` — the domain
+ * refuses to open. This schema validates that the record is the string we
+ * always write (the JSON-serialized TaskStore snapshot) and passes it through
+ * unchanged, so in-memory values stay byte-identical to disk. No zod import:
+ * the bundle must not gain a runtime dependency for one validation call.
+ */
+const stringRecordSchema = {
+  parse(value: unknown): string {
+    if (typeof value !== 'string') {
+      throw new TypeError(`dsh_router_worker kv record must be a string, got ${typeof value}`)
+    }
+    return value
+  },
+}
 
 /**
  * Self-declared minimal interfaces for the storageDomain facility.
@@ -50,18 +81,6 @@ export interface InjectableKv {
  * closes the underlying domain handle (no-op for the memory fallback);
  * `isReal` indicates whether a real domain was opened (false for the fallback).
  */
-/**
- * Open a domain-backed KV through `ctx.storageDomain`.
- *
- * `domain` is the injectable seam for tests: when supplied it is used directly
- * instead of reading `ctx.storageDomain`. When neither is available the
- * function degrades to an in-memory Map and emits a console.warn (never throws
- * — the plugin must boot even without the storage service).
- *
- * Returns `{ kv, dispose, isReal }`. `kv` speaks `InjectableKv`; `dispose`
- * closes the underlying domain handle (no-op for the memory fallback);
- * `isReal` indicates whether a real domain was opened.
- */
 export async function domainKv(
   ctx: Context,
   domain?: StorageDomainLike,
@@ -89,7 +108,7 @@ export async function domainKv(
   const handle = await svc.open({
     name: 'dsh_router_worker',
     version: 1,
-    tables: { kv: { valueSchema: {} } },
+    tables: { kv: { valueSchema: stringRecordSchema } },
   })
 
   const table = handle.table('kv')

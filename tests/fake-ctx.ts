@@ -133,7 +133,7 @@ export const makeTestCtx = (opts: {
 /** Build a store over a Map-backed KV, preloaded from an existing store. */
 export const seedStore = async (source: TaskStore): Promise<Map<string, unknown>> => {
   const kv = new Map<string, unknown>()
-  kv.set('dsh-router-worker/tasks-v1', JSON.stringify({
+  kv.set('tasks-v1', JSON.stringify({
     tasks: source.listTasks(),
     dispositions: source.listDispositions(),
   }))
@@ -144,7 +144,7 @@ export const seedStore = async (source: TaskStore): Promise<Map<string, unknown>
 
 /** The persisted state of a Map-backed KV, parsed. */
 export const persisted = (kv: Map<string, unknown>): { tasks: any[]; dispositions: any[] } =>
-  JSON.parse(String(kv.get('dsh-router-worker/tasks-v1')))
+  JSON.parse(String(kv.get('tasks-v1')))
 
 const expectLoaded = (store: TaskStore, count: number): void => {
   if (store.listTasks().length !== count) {
