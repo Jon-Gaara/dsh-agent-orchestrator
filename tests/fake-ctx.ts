@@ -30,6 +30,7 @@ export const mapKv = (data = new Map<string, unknown>()): InjectableKv => ({
 export const makeTestCtx = (opts: {
   kv?: Map<string, unknown>
   cfg?: Partial<PluginConfig>
+  presets?: Map<string, string>
 } = {}) => {
   const cfg = testCfg(opts.cfg)
   const disposers: Array<() => unknown> = []
@@ -42,6 +43,12 @@ export const makeTestCtx = (opts: {
    * from the session id, and each agent's own `ctx.tools.restrict` is where the
    * plugin scopes its tools (the runtime resolves the scope from the context
    * the service is read through, so it must be the agent's, not the plugin's).
+   *
+   * The preset answer for `presetForSession` comes from `opts.presets` (a
+   * Map of session id → preset) when supplied — that is the REAL projection
+   * behaviour a preset selection commits to. The legacy prefix rule
+   * (`router-*` → router preset, everything else → worker preset) only applies
+   * when `presets` is omitted, which the older tests rely on.
    */
   const agentCtxs = new Map<string, { tools: { restrict: ReturnType<typeof vi.fn> } } & { systemPrompt?: { section: ReturnType<typeof vi.fn> } }>()
   const agentCtxFor = (sessionId: string | undefined) => {
@@ -49,10 +56,22 @@ export const makeTestCtx = (opts: {
     if (!agentCtxs.has(id)) agentCtxs.set(id, { tools: { restrict: vi.fn(() => () => {}) }, systemPrompt: { section: vi.fn(() => () => {}) } })
     return agentCtxs.get(id)!
   }
+  const presetForSession = (session: { id?: string } | undefined): string | undefined => {
+    if (session?.id === undefined) return undefined
+    if (opts.presets) return opts.presets.get(session.id)
+    return session.id.startsWith('router-') ? cfg.routerPreset : cfg.workerPreset
+  }
   const ctx = {
     tools: {
       register: vi.fn(() => () => {}),
       restrict,
+    },
+    // Live-agent registry seam: `ctx.agents.get(sessionId)` lets the plugin
+    // resolve the Agent object (and its scoped ctx) for a session id. The fake
+    // builds a stand-in agent on demand, mirroring `agentCtxFor`.
+    agents: {
+      get: (sessionId: string) =>
+        sessionId ? { session: { id: sessionId }, ctx: agentCtxFor(sessionId) } : undefined,
     },
     systemPrompt: { section: vi.fn(() => () => {}) },
     remote: {} as Record<string, Record<string, (...args: any[]) => any>>,
@@ -90,10 +109,7 @@ export const makeTestCtx = (opts: {
       return undefined
     }),
     agentPresets: {
-      presetForSession: (session: { id?: string } | undefined) =>
-        session?.id === undefined ? undefined
-        : session.id.startsWith('router-') ? cfg.routerPreset
-        : cfg.workerPreset,
+      presetForSession,
       agentCtxFor,
     },
     // Minimal `sessionController` stand-in: the Fast Path wiring delivers into

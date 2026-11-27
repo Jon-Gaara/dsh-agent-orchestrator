@@ -292,29 +292,69 @@ export async function apply(
    * effect body ran would otherwise never be classified, and its tools would
    * stay unscoped for its whole life.
    */
-  ctx.on('agent/created', ({ agent }) => {
-    // IMPORTANT #5: identification reads `agentPresets` (declared in `inject`,
-    // so it is guaranteed present here), and a Router-preset agent that never
-    // appears is surfaced ONCE instead of staying silent.
+  /**
+   * Router/Worker session identification + tool scoping + prompt registration,
+   * applied to one session id.
+   *
+   * Runs from TWO triggers (dsh-doc practices.md: register per-agent behaviour
+   * on `agent.ctx`):
+   * - `agent/created` (serial): the Agent is ready for per-agent init. The
+   *   preset is read through `agentPresets.presetForSession` (the session's
+   *   COMMITTED projection).
+   * - `agent-preset/selected` (emit): the authoritative signal that a preset
+   *   selection just committed to the session's durable log.
+   *
+   * Why both: for a GUI-created session the preset selection is committed to
+   * the projection AFTER the agent announces (the `agentPreset` row lands at
+   * the end of the first turn), so `agent/created` alone reads a `null`
+   * preset and classifies nothing — the Router session is never identified,
+   * no prompt is registered, no tool is scoped. The `agent-preset/selected`
+   * listener picks up every commit that the creation hook missed (and is a
+   * no-op when the creation hook already classified, since it is idempotent
+   * on the session id).
+   *
+   * 1. Read the session's preset with `agentPresets.presetForSession` (the
+   *    event name is only used when the session id alone cannot answer).
+   * 2. Scope tools STRUCTURALLY with `tools.restrict({ deny })` on the
+   *    agent's OWN context: the mask removes the other preset's tools from
+   *    this agent's inherited surface, so presentation, lookup and execution
+   *    all agree. `restrict` only accepts names known to the global layer,
+   *    and the tools this plugin registers are global, so both masks always
+   *    name real tools.
+   *
+   * Registered EAGERLY (not inside ctx.effect): an agent created before the
+   * effect body ran would otherwise never be classified, and its tools would
+   * stay unscoped for its whole life.
+   */
+  const agents = (ctx as unknown as { agents?: { get?: (id: string) => unknown } }).agents
+  const classifySession = (sessionId: string, presetHint?: string): void => {
+    if (!sessionId) return
+    const agent = (agents?.get?.(sessionId) ?? null) as
+      | { session?: { id?: unknown }; ctx?: Context }
+      | null
+    if (!agent?.ctx) return
     const presets = (ctx as unknown as {
       agentPresets?: { presetForSession?: (session: unknown) => string | undefined }
     }).agentPresets
-    const preset = presets?.presetForSession?.(agent.session) ?? ''
-    if (!runtime.routerSessionId && !routerWarned && preset !== '' && preset !== cfg.routerPreset) {
-      // It can no longer be "too early": a different-preset agent was
-      // announced, so if the Router preset existed it would have matched.
+    // The `agent-preset/selected` hint is the COMMITTED name; prefer it over a
+    // projection read that may still lag behind the commit.
+    const preset = presetHint ?? presets?.presetForSession?.(agent.session) ?? ''
+    if (preset !== cfg.routerPreset && preset !== cfg.workerPreset) return
+    if (!runtime.routerSessionId && !routerWarned && preset !== cfg.routerPreset) {
+      // A non-router preset was committed before any router session appeared:
+      // surface the unidentified-Router condition ONCE instead of staying
+      // silent (a later `agent-preset/selected` may still name the router).
       routerWarned = true
       console.error(
-        `[dsh-router-worker] no agent with the router preset "${cfg.routerPreset}" was ever created; ` +
-          'the Router session is unidentified, so replies and report relays are not being delivered.',
+        `[dsh-router-worker] no session with the router preset "${cfg.routerPreset}" was committed ` +
+          'yet; the Router session is unidentified, so replies and report relays are not being delivered.',
       )
     }
-    const agentCtx = (agent as unknown as { ctx: Context }).ctx
     // `restrict` resolves its scope from the CONTEXT the tools service is read
     // through (`scopeOf(this.ctx)`), so it must be read from the agent's own
     // scoped context — never the plugin's global one, which the runtime rejects
     // with "requires a scoped context (agent.ctx)".
-    const agentTools = (agentCtx as unknown as { tools?: { restrict?: (f: unknown) => unknown } }).tools
+    const agentTools = (agent.ctx as unknown as { tools?: { restrict?: (f: unknown) => unknown } }).tools
     const deny = preset === cfg.routerPreset
       ? [...WORKER_TOOLS]
       : preset === cfg.workerPreset ? [...ROUTER_TOOLS] : undefined
@@ -333,7 +373,7 @@ export async function apply(
     // the Router and the Worker instructions in front of every Agent, and a
     // Router that reads "你是 Worker" stops routing and starts producing code
     // — the exact behaviour seen in the first real-session run.
-    const agentPrompt = (agentCtx as unknown as { systemPrompt?: { section?: (s: unknown) => unknown } }).systemPrompt
+    const agentPrompt = (agent.ctx as unknown as { systemPrompt?: { section?: (s: unknown) => unknown } }).systemPrompt
     const promptScope = agentPrompt ? { systemPrompt: agentPrompt } : undefined
     if (promptScope) {
       try {
@@ -347,12 +387,29 @@ export async function apply(
       }
     }
     if (preset === cfg.routerPreset && !runtime.routerSessionId) {
-      runtime.routerSessionId = String((agent.session as { id?: unknown }).id ?? '')
+      runtime.routerSessionId = sessionId
       // IMPORTANT #7: flush handed-back messages that were queued while the
       // Router session was unidentified.
       flushSlowPath()
     }
+  }
+
+  ctx.on('agent/created', ({ agent }) => {
+    classifySession(String((agent.session as { id?: unknown }).id ?? ''))
   })
+
+  // The preset-commit listener: fires when a session's preset selection lands
+  // in its durable log. Covers the GUI race (creation hook read a not-yet
+  // committed projection) and re-selection of a live session. The Host event
+  // catalogue type-checks against the base `Events` interface; the emit-mode
+  // `(sessionId, preset)` signature is the host's, so widen through a minimal
+  // structural cast (the runtime `ctx.on` accepts any registered name).
+  ;(ctx as unknown as {
+    on: (event: string, listener: (...args: unknown[]) => void) => () => void
+  }).on('agent-preset/selected', (sessionId: unknown, agentPreset: unknown) => {
+    classifySession(String(sessionId ?? ''), typeof agentPreset === 'string' ? agentPreset : undefined)
+  })
+
 
   /**
    * Restart recovery: a Task that was `running` whose Worker session cannot be

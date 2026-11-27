@@ -9,6 +9,12 @@ const fireAgentCreated = (fake: ReturnType<typeof makeTestCtx>, sessionId: strin
     fn({ agent: { session: { id: sessionId }, ctx: fake.agentCtxFor(sessionId) } }))
 }
 
+/** Fire the `agent-preset/selected` commit listener for a session id. */
+const firePresetSelected = (fake: ReturnType<typeof makeTestCtx>, sessionId: string, preset: string): void => {
+  const ctx = fake.ctx
+  ctx.__listeners.get('agent-preset/selected').forEach((fn: any) => fn(sessionId, preset))
+}
+
 describe('plugin entry', () => {
   /** Boot the plugin over the fake context and keep the runtime it built. */
   const boot = async (opts: { kv?: ReturnType<typeof mapKv> } = {}) => {
@@ -125,6 +131,63 @@ describe('plugin entry', () => {
       .toHaveBeenCalledWith({ deny: ['worker_ack', 'worker_report', 'worker_handback'] })
     // The plugin never restricts through its own (global) context.
     expect(fake.restrict).not.toHaveBeenCalled()
+  })
+
+  // Regression: the GUI race. For a GUI-created session the preset selection is
+  // committed to the projection AFTER the agent announces (the `agentPreset`
+  // row lands at the end of the first turn), so `agent/created` alone reads a
+  // not-yet-committed projection and classifies nothing. The
+  // `agent-preset/selected` commit must pick up every session the creation
+  // hook missed — identify, restrict, and register the prompt section.
+  it('classifies a session from agent-preset/selected when agent/created read an uncommitted preset', async () => {
+    // `presets` (a session-id → preset Map) drives `presetForSession` with
+    // REAL projection semantics: no entry = no committed preset yet.
+    const fake = makeTestCtx({
+      presets: new Map<string, string>(),
+    })
+    await plugin.apply(fake.ctx, {}, { onRuntime: (r) => { fake.ctx.__runtime = r } })
+    const ctx = fake.ctx
+    const runtime = fake.runtime
+
+    // The session exists (agent announced) but its preset is NOT committed yet:
+    // `agent/created` reads an empty projection → no identification.
+    fireAgentCreated(fake, 'gui-1')
+    expect(runtime()!.routerSessionId).toBe('')
+    const scope = fake.agentCtxFor('gui-1')
+    expect(scope.tools.restrict).not.toHaveBeenCalled()
+    expect(scope.systemPrompt!.section).not.toHaveBeenCalled()
+
+    // The preset selection commits (turn end). The commit listener classifies.
+    firePresetSelected(fake, 'gui-1', 'dsh-router-worker-router')
+    expect(runtime()!.routerSessionId).toBe('gui-1')
+    expect(scope.tools.restrict)
+      .toHaveBeenCalledWith({ deny: ['worker_ack', 'worker_report', 'worker_handback'] })
+    const sections = scope.systemPrompt!.section.mock.calls.map((c: any[]) => c[0])
+    expect(sections.map((s: any) => s.name)).toEqual(['dsh-router'])
+
+    // A worker-preset commit through the same path scopes the other way.
+    fireAgentCreated(fake, 'gui-2')
+    firePresetSelected(fake, 'gui-2', 'dsh-router-worker-worker')
+    const wScope = fake.agentCtxFor('gui-2')
+    expect(wScope.tools.restrict)
+      .toHaveBeenCalledWith({ deny: ['router_route', 'router_read', 'router_reply'] })
+    const wSections = wScope.systemPrompt!.section.mock.calls.map((c: any[]) => c[0])
+    expect(wSections.map((s: any) => s.name)).toEqual(['dsh-worker'])
+    // The first Router session keeps the role; the worker never steals it.
+    expect(runtime()!.routerSessionId).toBe('gui-1')
+  })
+
+  it('classifies a resumed session on agent-preset/selected without a live agent', async () => {
+    const fake = makeTestCtx({ presets: new Map<string, string>([
+      ['res-1', 'dsh-router-worker-router'],
+    ]) })
+    await plugin.apply(fake.ctx, {}, { onRuntime: (r) => { fake.ctx.__runtime = r } })
+    // No agent registered: the commit still identifies the Router session.
+    firePresetSelected(fake, 'res-1', 'dsh-router-worker-router')
+    expect(fake.runtime()!.routerSessionId).toBe('res-1')
+    // A session with no live agent and an empty projection does nothing.
+    firePresetSelected(fake, 'ghost-1', 'dsh-router-worker-router')
+    expect(fake.runtime()!.routerSessionId).toBe('res-1')
   })
 
   it('the panel selection becomes the Fast Path target', async () => {
