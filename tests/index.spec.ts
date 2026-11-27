@@ -9,7 +9,15 @@ const fireAgentCreated = (fake: ReturnType<typeof makeTestCtx>, sessionId: strin
     fn({ agent: { session: { id: sessionId }, ctx: fake.agentCtxFor(sessionId) } }))
 }
 
-/** Fire the `agent-preset/selected` commit listener for a session id. */
+/**
+ * Fire the `agent-preset/selected` commit listener for a session id.
+ *
+ * The real emit path is the `agentPresets` service (the preset-registry plugin,
+ * a base row active in every preset composition) re-emitting on the global
+ * ctx when a session commits the selection to its durable log. A plain
+ * `ctx.on` in the plugin therefore reaches it through the context filter —
+ * the test drives the SAME event name the plugin listens on.
+ */
 const firePresetSelected = (fake: ReturnType<typeof makeTestCtx>, sessionId: string, preset: string): void => {
   const ctx = fake.ctx
   ctx.__listeners.get('agent-preset/selected').forEach((fn: any) => fn(sessionId, preset))

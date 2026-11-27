@@ -399,11 +399,16 @@ export async function apply(
   })
 
   // The preset-commit listener: fires when a session's preset selection lands
-  // in its durable log. Covers the GUI race (creation hook read a not-yet
-  // committed projection) and re-selection of a live session. The Host event
-  // catalogue type-checks against the base `Events` interface; the emit-mode
-  // `(sessionId, preset)` signature is the host's, so widen through a minimal
-  // structural cast (the runtime `ctx.on` accepts any registered name).
+  // in its durable log. The `agentPresets` service (the dsh-agent-preset-
+  // registry plugin, a base-bundle row ACTIVE IN EVERY preset composition)
+  // re-emits it on the global ctx, so a plain `ctx.on` reaches the plugin
+  // fiber through the context filter. Covers the GUI race (the creation hook
+  // read a not-yet-committed projection) and re-selection of a live session.
+  //
+  // The Host event catalogue type-checks `ctx.on` against the base `Events`
+  // interface, which does not name this emit-mode host event, so widen
+  // through a minimal structural cast (the runtime `ctx.on` accepts any
+  // registered name; registration is effect-scoped like every listener here).
   ;(ctx as unknown as {
     on: (event: string, listener: (...args: unknown[]) => void) => () => void
   }).on('agent-preset/selected', (sessionId: unknown, agentPreset: unknown) => {
