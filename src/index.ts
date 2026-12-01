@@ -35,8 +35,8 @@ import { makeWorkerTools } from './host/worker-tools.ts'
 import { registerRouterPrompt, registerWorkerPrompt } from './host/prompts.ts'
 import { registerRemote } from './host/remote.ts'
 import { TaskStore } from './core/store.ts'
-import { appendFileSync, mkdirSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { appendFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 export const name = 'dsh-router-worker'
 
@@ -85,20 +85,32 @@ const recordError = (error: unknown): void => {
 }
 
 /**
- * Optional file diagnostics for the per-session classification path.
+ * File diagnostics for the per-session classification path.
  *
  * Classification depends on runtime facts that cannot be observed from the
- * session projection alone (whether the agent's scoped `tools`/`systemPrompt`
- * services were reachable at the instant a trigger fired). When
- * `DSH_ROUTER_WORKER_DEBUG` names a file path, every decision is appended
- * there so a real-session failure is diagnosable instead of guessed at.
- * Never throws: diagnostics must not break the plugin.
+ * session projection alone: whether a trigger fired at all, whether the agent's
+ * scoped `tools`/`systemPrompt` services were reachable at that instant, and
+ * what the committed preset was. Writing every decision to a small capped log
+ * makes a real-session failure diagnosable instead of guessed at.
+ *
+ * On by default (a plugin that silently does nothing is undebuggable); set
+ * `DSH_ROUTER_WORKER_DEBUG=0` to disable, or to a path to relocate the file.
+ * The log is capped so a long-lived profile cannot grow it without bound.
  */
+const DEBUG_LOG_CAP_BYTES = 1 << 20
+
 const debugLog = (message: string, data?: Record<string, unknown>): void => {
-  const target = process.env.DSH_ROUTER_WORKER_DEBUG
-  if (!target) return
+  const setting = process.env.DSH_ROUTER_WORKER_DEBUG ?? ''
+  if (setting === '0' || setting === 'false') return
+  const target = setting.length > 0 ? setting : join(process.cwd(), 'router-worker-debug.log')
   try {
     mkdirSync(dirname(target), { recursive: true })
+    // Cap by rewriting once the file grows past the limit: a diagnostic log
+    // must never become a disk problem, and the newest lines are the useful
+    // ones.
+    let size = 0
+    try { size = statSync(target).size } catch { size = 0 }
+    if (size > DEBUG_LOG_CAP_BYTES) writeFileSync(target, '')
     const detail = data === undefined ? '' : ` ${JSON.stringify(data)}`
     appendFileSync(target, `${new Date().toISOString()} ${message}${detail}\n`)
   } catch {
@@ -297,7 +309,7 @@ export async function apply(
         if (result === 'fan-out') runtime.selectedTaskId = undefined
       })
       .catch(recordError)
-  })
+  }, { global: true })
 
   /**
    * Router session identification + tool scoping, in ONE `agent/created`
@@ -455,12 +467,31 @@ export async function apply(
   }
 
   /** Classify from an Agent object (the shape every host event carries). */
-  const classifyFromAgent = (agent: unknown, presetHint?: string): void =>
-    classifyAgent(agent as { session?: { id?: unknown }; ctx?: Context } | undefined, presetHint)
+  const classifyFromAgent = (agent: unknown, presetHint?: string): void => {
+    // A listener must never throw into the host's dispatch: a failing `pre-step`
+    // waterfall would abort the step, and `agent/created` is serial, so a throw
+    // there fails agent registration outright.
+    try {
+      classifyAgent(agent as { session?: { id?: unknown }; ctx?: Context } | undefined, presetHint)
+    } catch (error) {
+      debugLog('classify: threw', { message: String(error) })
+      recordError(error)
+    }
+  }
+
+  // GLOBAL listener options are load-bearing. `agent/created`, `agent/pre-step`
+  // and `agent/inbox/inserted` are all dispatched with an agent scope carrier
+  // as `this`; Cordis asks that carrier's filter whether a listener belongs to
+  // that agent's scope, and a plugin-global listener is only admitted when it
+  // is marked global (or carries no scope tag). Registering without this
+  // option left every one of these hooks silent in a real session — the
+  // failure that made the Router session look like a plain coding agent.
+  const GLOBAL = { global: true as const }
 
   ctx.on('agent/created', ({ agent }) => {
+    debugLog('event: agent/created', { id: String((agent?.session as { id?: unknown })?.id ?? '') })
     classifyFromAgent(agent)
-  })
+  }, GLOBAL)
 
   // The preset-commit signal: the `agentPresets` service (the preset-registry
   // plugin, a base row active in every preset composition) re-emits it on the
@@ -486,7 +517,7 @@ export async function apply(
   ctx.on('agent/pre-step', (payload, next) => {
     classifyFromAgent((payload as { agent?: unknown } | undefined)?.agent)
     return next()
-  })
+  }, GLOBAL)
 
 
   /**

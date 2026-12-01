@@ -262,6 +262,20 @@ describe('plugin entry', () => {
     expect(fake.runtime()!.routerSessionId).toBe('once-1')
   })
 
+  // Regression: `agent/created`, `agent/pre-step` and `agent/inbox/inserted` are
+  // dispatched with an agent scope carrier as `this`. Cordis asks that carrier's
+  // filter whether a listener belongs to the agent's scope, so a
+  // plugin-global listener is dropped unless it is registered GLOBAL. A fake
+  // ctx never applies that filter, which is exactly why the missing option went
+  // unnoticed while every hook stayed silent in a real session.
+  it('registers the agent-scoped host listeners as global', async () => {
+    const fake = await boot()
+    for (const event of ['agent/created', 'agent/pre-step', 'agent/inbox/inserted']) {
+      expect(fake.listenerOptions.get(event), `${event} must be global`)
+        .toEqual({ global: true })
+    }
+  })
+
   it('the panel selection becomes the Fast Path target', async () => {
     const fake = await boot()
     const ctx = fake.ctx

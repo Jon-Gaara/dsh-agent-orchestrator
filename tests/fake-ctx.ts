@@ -35,6 +35,8 @@ export const makeTestCtx = (opts: {
   const cfg = testCfg(opts.cfg)
   const disposers: Array<() => unknown> = []
   const listeners = new Map<string, Array<(...args: any[]) => any>>()
+  /** Options each event was registered with (see the `on` fake). */
+  const listenerOptions = new Map<string, any>()
   const kv = opts.kv ?? new Map<string, unknown>()
   const restrict = vi.fn(() => () => {})
   const services = new Map<string, unknown>()
@@ -99,9 +101,14 @@ export const makeTestCtx = (opts: {
       if (typeof ret === 'function') disposers.push(ret)
       return ret
     }),
-    on: vi.fn((event: string, fn: any) => {
+    // The third argument is recorded so the spec can assert the GLOBAL option on
+    // agent-scoped events: Cordis admits a plugin-global listener to an
+    // agent-scoped dispatch only when it is marked global, and that omission is
+    // invisible in a fake that never applies a scope filter.
+    on: vi.fn((event: string, fn: any, options?: any) => {
       if (!listeners.has(event)) listeners.set(event, [])
       listeners.get(event)!.push(fn)
+      listenerOptions.set(event, options)
       return () => {}
     }),
     emit: vi.fn((event: string, ...args: any[]) => {
@@ -141,6 +148,7 @@ export const makeTestCtx = (opts: {
     tools: ctx.tools,
     restrict,
     listeners,
+    listenerOptions,
     kv,
     services,
     agentCtxFor,
