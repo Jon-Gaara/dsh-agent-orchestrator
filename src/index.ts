@@ -35,6 +35,8 @@ import { makeWorkerTools } from './host/worker-tools.ts'
 import { registerRouterPrompt, registerWorkerPrompt } from './host/prompts.ts'
 import { registerRemote } from './host/remote.ts'
 import { TaskStore } from './core/store.ts'
+import { appendFileSync, mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
 
 export const name = 'dsh-router-worker'
 
@@ -80,6 +82,28 @@ const recordError = (error: unknown): void => {
   // Surfaced, never swallowed: an unobserved launch failure would leave a Task
   // `failed` with no visible cause.
   console.error('[dsh-router-worker]', error)
+}
+
+/**
+ * Optional file diagnostics for the per-session classification path.
+ *
+ * Classification depends on runtime facts that cannot be observed from the
+ * session projection alone (whether the agent's scoped `tools`/`systemPrompt`
+ * services were reachable at the instant a trigger fired). When
+ * `DSH_ROUTER_WORKER_DEBUG` names a file path, every decision is appended
+ * there so a real-session failure is diagnosable instead of guessed at.
+ * Never throws: diagnostics must not break the plugin.
+ */
+const debugLog = (message: string, data?: Record<string, unknown>): void => {
+  const target = process.env.DSH_ROUTER_WORKER_DEBUG
+  if (!target) return
+  try {
+    mkdirSync(dirname(target), { recursive: true })
+    const detail = data === undefined ? '' : ` ${JSON.stringify(data)}`
+    appendFileSync(target, `${new Date().toISOString()} ${message}${detail}\n`)
+  } catch {
+    // Diagnostics are best-effort; a failed write must stay invisible.
+  }
 }
 
 /**
@@ -326,93 +350,142 @@ export async function apply(
    * effect body ran would otherwise never be classified, and its tools would
    * stay unscoped for its whole life.
    */
-  const agents = (ctx as unknown as { agents?: { get?: (id: string) => unknown } }).agents
-  const classifySession = (sessionId: string, presetHint?: string): void => {
-    if (!sessionId) return
-    const agent = (agents?.get?.(sessionId) ?? null) as
-      | { session?: { id?: unknown }; ctx?: Context }
-      | null
-    if (!agent?.ctx) return
-    const presets = (ctx as unknown as {
-      agentPresets?: { presetForSession?: (session: unknown) => string | undefined }
-    }).agentPresets
-    // The `agent-preset/selected` hint is the COMMITTED name; prefer it over a
-    // projection read that may still lag behind the commit.
-    const preset = presetHint ?? presets?.presetForSession?.(agent.session) ?? ''
-    if (preset !== cfg.routerPreset && preset !== cfg.workerPreset) return
+  /**
+   * Per-session classification progress. Each of the three effects (tool
+   * scoping, prompt section, Router identification) is applied ONCE per
+   * session and only after it actually succeeded, so every later trigger can
+   * retry just the missing piece instead of re-registering a duplicate
+   * section. A session that could not be classified at creation time (no
+   * agent context yet) is therefore repaired by the next trigger, not
+   * abandoned.
+   */
+  const classified = new Map<string, { scoped?: boolean; prompted?: boolean }>()
+  const presetsOf = (ctx as unknown as {
+    agentPresets?: { presetForSession?: (session: unknown) => string | null }
+  }).agentPresets
+
+  const classifyAgent = (
+    agent: { session?: { id?: unknown }; ctx?: Context } | null | undefined,
+    presetHint?: string,
+  ): void => {
+    const sessionId = String(agent?.session?.id ?? '')
+    if (!sessionId) {
+      debugLog('classify: no session id')
+      return
+    }
+    if (!agent?.ctx) {
+      // The trigger fired without a live agent context (e.g. a commit for a
+      // session whose agent was already disposed). Nothing to register on;
+      // a later trigger with the agent in hand will finish the job.
+      debugLog('classify: no agent ctx', { sessionId, presetHint })
+      return
+    }
+    const preset = presetHint ?? presetsOf?.presetForSession?.(agent.session) ?? ''
+    if (preset !== cfg.routerPreset && preset !== cfg.workerPreset) {
+      debugLog('classify: preset not ours', { sessionId, preset })
+      return
+    }
+    const done = classified.get(sessionId) ?? {}
+
+    // 1. Router identification is idempotent and cheap: the FIRST router-preset
+    //    session becomes the Router, and later candidates never steal the role.
+    if (preset === cfg.routerPreset && !runtime.routerSessionId) {
+      runtime.routerSessionId = sessionId
+      debugLog('classify: router identified', { sessionId })
+      // IMPORTANT #7: flush handed-back messages queued while unidentified.
+      flushSlowPath()
+    }
     if (!runtime.routerSessionId && !routerWarned && preset !== cfg.routerPreset) {
-      // A non-router preset was committed before any router session appeared:
-      // surface the unidentified-Router condition ONCE instead of staying
-      // silent (a later `agent-preset/selected` may still name the router).
+      // A Worker-preset session was classified before any Router appeared. This
+      // is the diagnosis for an unidentified Router (a later commit can still
+      // name it), surfaced ONCE instead of staying silent.
       routerWarned = true
       console.error(
-        `[dsh-router-worker] no session with the router preset "${cfg.routerPreset}" was committed ` +
+        `[dsh-router-worker] no session with the router preset "${cfg.routerPreset}" was classified ` +
           'yet; the Router session is unidentified, so replies and report relays are not being delivered.',
       )
     }
-    // `restrict` resolves its scope from the CONTEXT the tools service is read
-    // through (`scopeOf(this.ctx)`), so it must be read from the agent's own
-    // scoped context — never the plugin's global one, which the runtime rejects
-    // with "requires a scoped context (agent.ctx)".
-    const agentTools = (agent.ctx as unknown as { tools?: { restrict?: (f: unknown) => unknown } }).tools
-    const deny = preset === cfg.routerPreset
-      ? [...WORKER_TOOLS]
-      : preset === cfg.workerPreset ? [...ROUTER_TOOLS] : undefined
-    if (deny && agentTools?.restrict) {
-      try {
-        agentTools.restrict({ deny })
-      } catch (error) {
-        // A preset whose agent context exposes no scope (or an already-torn-down
-        // agent) must not fail the creation announcement.
-        recordError(error)
-      }
-    }
-    // Per-preset system prompt sections. Registered on the AGENT's own
-    // scoped ctx (dsh-doc practices.md: per-agent behaviour on agent.ctx),
-    // NEVER on the plugin-global ctx: a global registration would put BOTH
-    // the Router and the Worker instructions in front of every Agent, and a
-    // Router that reads "你是 Worker" stops routing and starts producing code
-    // — the exact behaviour seen in the first real-session run.
-    const agentPrompt = (agent.ctx as unknown as { systemPrompt?: { section?: (s: unknown) => unknown } }).systemPrompt
-    const promptScope = agentPrompt ? { systemPrompt: agentPrompt } : undefined
-    if (promptScope) {
-      try {
-        if (preset === cfg.routerPreset) {
-          registerRouterPrompt(promptScope)
-        } else if (preset === cfg.workerPreset) {
-          registerWorkerPrompt(promptScope, cfg)
+
+    // 2. Tool scoping. `restrict` resolves its scope from the CONTEXT the tools
+    //    service is read through, so it must be the AGENT's own scoped context
+    //    — a plugin-global read is rejected ("requires a scoped context").
+    if (!done.scoped) {
+      const agentTools = (agent.ctx as unknown as { tools?: { restrict?: (f: unknown) => unknown } }).tools
+      const deny = preset === cfg.routerPreset
+        ? [...WORKER_TOOLS]
+        : preset === cfg.workerPreset ? [...ROUTER_TOOLS] : undefined
+      if (deny && agentTools?.restrict) {
+        try {
+          agentTools.restrict({ deny })
+          done.scoped = true
+          debugLog('classify: scoped', { sessionId, preset, deny })
+        } catch (error) {
+          // A preset whose agent context exposes no scope (or an already-torn-down
+          // agent) must not fail the announcement; the next trigger retries.
+          debugLog('classify: restrict threw', { sessionId, message: String(error) })
+          recordError(error)
         }
-      } catch (error) {
-        recordError(error)
+      } else {
+        debugLog('classify: no restrict service', { sessionId, hasTools: !!agentTools })
       }
     }
-    if (preset === cfg.routerPreset && !runtime.routerSessionId) {
-      runtime.routerSessionId = sessionId
-      // IMPORTANT #7: flush handed-back messages that were queued while the
-      // Router session was unidentified.
-      flushSlowPath()
+
+    // 3. Per-preset system prompt section, registered on the AGENT's own
+    //    scoped ctx (dsh-doc practices.md) — NEVER on the plugin-global ctx: a
+    //    global registration would put BOTH instruction sets in front of every
+    //    Agent, and a Router that reads "你是 Worker" stops routing and starts
+    //    writing code.
+    if (!done.prompted) {
+      const agentPrompt = (agent.ctx as unknown as { systemPrompt?: { section?: (s: unknown) => unknown } }).systemPrompt
+      if (typeof agentPrompt?.section === 'function') {
+        try {
+          if (preset === cfg.routerPreset) registerRouterPrompt({ systemPrompt: agentPrompt })
+          else registerWorkerPrompt({ systemPrompt: agentPrompt }, cfg)
+          done.prompted = true
+          debugLog('classify: prompt registered', { sessionId, preset })
+        } catch (error) {
+          debugLog('classify: prompt registration threw', { sessionId, message: String(error) })
+          recordError(error)
+        }
+      } else {
+        debugLog('classify: no systemPrompt service', { sessionId, hasPrompt: !!agentPrompt })
+      }
     }
+    classified.set(sessionId, done)
   }
 
+  /** Classify from an Agent object (the shape every host event carries). */
+  const classifyFromAgent = (agent: unknown, presetHint?: string): void =>
+    classifyAgent(agent as { session?: { id?: unknown }; ctx?: Context } | undefined, presetHint)
+
   ctx.on('agent/created', ({ agent }) => {
-    classifySession(String((agent.session as { id?: unknown }).id ?? ''))
+    classifyFromAgent(agent)
   })
 
-  // The preset-commit listener: fires when a session's preset selection lands
-  // in its durable log. The `agentPresets` service (the dsh-agent-preset-
-  // registry plugin, a base-bundle row ACTIVE IN EVERY preset composition)
-  // re-emits it on the global ctx, so a plain `ctx.on` reaches the plugin
-  // fiber through the context filter. Covers the GUI race (the creation hook
-  // read a not-yet-committed projection) and re-selection of a live session.
-  //
-  // The Host event catalogue type-checks `ctx.on` against the base `Events`
-  // interface, which does not name this emit-mode host event, so widen
-  // through a minimal structural cast (the runtime `ctx.on` accepts any
-  // registered name; registration is effect-scoped like every listener here).
+  // The preset-commit signal: the `agentPresets` service (the preset-registry
+  // plugin, a base row active in every preset composition) re-emits it on the
+  // global ctx when a session records its selection in the durable log. It
+  // carries no Agent object, so resolve one through `agents.get` — the commit
+  // can legitimately arrive for an already-disposed session, which then has
+  // nothing to classify (the next trigger covers the live case).
+  const agentsOf = (ctx as unknown as { agents?: { get?: (id: string) => unknown } }).agents
   ;(ctx as unknown as {
     on: (event: string, listener: (...args: unknown[]) => void) => () => void
   }).on('agent-preset/selected', (sessionId: unknown, agentPreset: unknown) => {
-    classifySession(String(sessionId ?? ''), typeof agentPreset === 'string' ? agentPreset : undefined)
+    const id = String(sessionId ?? '')
+    debugLog('event: agent-preset/selected', { id, preset: agentPreset })
+    if (!id) return
+    classifyFromAgent(agentsOf?.get?.(id), typeof agentPreset === 'string' ? agentPreset : undefined)
+  })
+
+  // `agent/pre-step` is the SAFETY NET: it fires before every step with the
+  // live Agent in hand, so a session whose creation hook could not classify
+  // (no committed preset yet, no scoped services at that instant) is repaired
+  // before the step's system prompt is assembled. Every effect is idempotent
+  // per session, so repeated firing costs one map lookup.
+  ctx.on('agent/pre-step', (payload, next) => {
+    classifyFromAgent((payload as { agent?: unknown } | undefined)?.agent)
+    return next()
   })
 
 

@@ -66,12 +66,15 @@ export const makeTestCtx = (opts: {
       register: vi.fn(() => () => {}),
       restrict,
     },
-    // Live-agent registry seam: `ctx.agents.get(sessionId)` lets the plugin
-    // resolve the Agent object (and its scoped ctx) for a session id. The fake
-    // builds a stand-in agent on demand, mirroring `agentCtxFor`.
+    // Live-agent registry seam: `ctx.agents.get(sessionId)` resolves the Agent
+    // object (and its scoped ctx) for a session id. Only sessions whose ctx was
+    // actually materialised answer, so a test can reproduce the real "commit
+    // arrived for a session with no live agent" case.
     agents: {
       get: (sessionId: string) =>
-        sessionId ? { session: { id: sessionId }, ctx: agentCtxFor(sessionId) } : undefined,
+        sessionId && agentCtxs.has(sessionId)
+          ? { session: { id: sessionId }, ctx: agentCtxFor(sessionId) }
+          : undefined,
     },
     systemPrompt: { section: vi.fn(() => () => {}) },
     remote: {} as Record<string, Record<string, (...args: any[]) => any>>,

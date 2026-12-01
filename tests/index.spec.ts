@@ -23,6 +23,19 @@ const firePresetSelected = (fake: ReturnType<typeof makeTestCtx>, sessionId: str
   ctx.__listeners.get('agent-preset/selected').forEach((fn: any) => fn(sessionId, preset))
 }
 
+/**
+ * Fire the `agent/pre-step` safety net for one agent.
+ *
+ * The real event is a waterfall whose final argument is `next`; the listener
+ * must always continue the chain, so the fake supplies a pass-through `next`
+ * and asserts nothing about the decision here.
+ */
+const firePreStep = (fake: ReturnType<typeof makeTestCtx>, agent: unknown): void => {
+  const ctx = fake.ctx
+  const next = () => Promise.resolve({ kind: 'continue' })
+  ctx.__listeners.get('agent/pre-step').forEach((fn: any) => fn({ agent }, next))
+}
+
 describe('plugin entry', () => {
   /** Boot the plugin over the fake context and keep the runtime it built. */
   const boot = async (opts: { kv?: ReturnType<typeof mapKv> } = {}) => {
@@ -185,17 +198,68 @@ describe('plugin entry', () => {
     expect(runtime()!.routerSessionId).toBe('gui-1')
   })
 
-  it('classifies a resumed session on agent-preset/selected without a live agent', async () => {
+  it('ignores a preset commit for a session with no live agent', async () => {
     const fake = makeTestCtx({ presets: new Map<string, string>([
       ['res-1', 'dsh-router-worker-router'],
     ]) })
     await plugin.apply(fake.ctx, {}, { onRuntime: (r) => { fake.ctx.__runtime = r } })
-    // No agent registered: the commit still identifies the Router session.
+    // The commit arrives for a session whose agent is gone (nothing to register
+    // a section or scope a tool on): a safe no-op, never a crash.
     firePresetSelected(fake, 'res-1', 'dsh-router-worker-router')
+    expect(fake.runtime()!.routerSessionId).toBe('')
+    // Once the agent is live, the pre-step safety net classifies it.
+    firePreStep(fake, fake.agentCtxFor('res-1') && { session: { id: 'res-1' }, ctx: fake.agentCtxFor('res-1') })
     expect(fake.runtime()!.routerSessionId).toBe('res-1')
-    // A session with no live agent and an empty projection does nothing.
-    firePresetSelected(fake, 'ghost-1', 'dsh-router-worker-router')
-    expect(fake.runtime()!.routerSessionId).toBe('res-1')
+    const scope = fake.agentCtxFor('res-1')
+    const names = scope.systemPrompt!.section.mock.calls.map((c: any[]) => c[0].name)
+    expect(names).toEqual(['dsh-router'])
+  })
+
+  // Regression: a creation trigger can fire before the agent's scoped services
+  // are reachable. The classification must then be REPAIRED by a later trigger
+  // (the per-step safety net) instead of being abandoned — the failure mode
+  // that left a real Router session with no `dsh-router` section at all, so the
+  // model wrote files directly instead of routing.
+  it('repairs an unclassified session on agent/pre-step', async () => {
+    const fake = makeTestCtx({ presets: new Map<string, string>([
+      ['late-1', 'dsh-router-worker-router'],
+    ]) })
+    await plugin.apply(fake.ctx, {}, { onRuntime: (r) => { fake.ctx.__runtime = r } })
+
+    // First trigger: an agent context WITHOUT the scoped services (the runtime
+    // fact that breaks the tool/prompt half of classification in a real
+    // session). Identification itself only needs the preset, so the Router is
+    // already known — but no prompt section and no tool mask were applied.
+    firePreStep(fake, { session: { id: 'late-1' }, ctx: {} })
+    expect(fake.runtime()!.routerSessionId).toBe('late-1')
+    const scope = fake.agentCtxFor('late-1')
+    expect(scope.tools.restrict).not.toHaveBeenCalled()
+    expect(scope.systemPrompt!.section).not.toHaveBeenCalled()
+
+    // A later step carries the real, scoped context: the missing effects are
+    // applied now, and only those (no duplicate identification side effects).
+    firePreStep(fake, { session: { id: 'late-1' }, ctx: scope })
+    expect(scope.tools.restrict)
+      .toHaveBeenCalledWith({ deny: ['worker_ack', 'worker_report', 'worker_handback'] })
+    expect(scope.systemPrompt!.section.mock.calls.map((c: any[]) => c[0].name)).toEqual(['dsh-router'])
+  })
+
+  it('applies each classification effect at most once per session', async () => {
+    const fake = makeTestCtx({ presets: new Map<string, string>([
+      ['once-1', 'dsh-router-worker-router'],
+    ]) })
+    await plugin.apply(fake.ctx, {}, { onRuntime: (r) => { fake.ctx.__runtime = r } })
+    const scope = fake.agentCtxFor('once-1')
+    const agent = { session: { id: 'once-1' }, ctx: scope }
+
+    // Every step fires the safety net; a duplicate section would be assembled
+    // into the prompt twice and a second restrict would stack masks.
+    firePreStep(fake, agent)
+    firePreStep(fake, agent)
+    firePreStep(fake, agent)
+    expect(scope.systemPrompt!.section).toHaveBeenCalledTimes(1)
+    expect(scope.tools.restrict).toHaveBeenCalledTimes(1)
+    expect(fake.runtime()!.routerSessionId).toBe('once-1')
   })
 
   it('the panel selection becomes the Fast Path target', async () => {
