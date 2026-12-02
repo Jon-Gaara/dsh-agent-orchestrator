@@ -50,24 +50,24 @@ import { PANEL_CSS, STYLE_ELEMENT_ID } from './client/styles.ts'
 /**
  * Navigate the Client to a Worker session's transcript.
  *
- * Two steps because either alone can look like "nothing happened": opening the
- * session selects it, and `selectPanel('conversation')` is what makes the main
- * column actually show it (the user may be looking at this panel).
+ * `uiWorkspace.openSession(target)` is documented as ONE navigation action —
+ * "Select a Session and show its Conversation" — and `SessionTarget` is
+ * `SessionId | SubagentAddress`, so the plain id is the right argument.
+ *
+ * Do NOT also call `layout.selectPanel('conversation')`: doing that on top of
+ * openSession raced its own navigation and left the main column on a BLANK new
+ * conversation, which looked like "opened the wrong thing". One action, one
+ * call.
  */
 const openSessionTranscript = (ctx: ClientContext, sessionId: string): boolean => {
   const workspace = ctx.uiWorkspace
   if (workspace?.openSession === undefined) return false
   try {
     workspace.openSession(sessionId)
+    return true
   } catch {
     return false
   }
-  try {
-    ctx.layout?.selectPanel('conversation')
-  } catch {
-    // A deployment without the conversation panel still got the selection.
-  }
-  return true
 }
 
 /** The panel id / main-slot key of this package. */
