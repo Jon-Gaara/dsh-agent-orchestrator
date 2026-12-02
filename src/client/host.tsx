@@ -50,6 +50,14 @@ export interface PanelContainerProps {
   t?: (key: PanelKey) => string
   /** Refresh cadence in ms; 0 disables polling (tests use 0). */
   pollMs?: number
+  /**
+   * Navigate the Client to a Worker session's transcript.
+   *
+   * Optional so the pure panel tests need no navigation service; when absent
+   * the row action falls back to the Host call (a no-op today) instead of
+   * silently doing nothing in production.
+   */
+  openWorkerSession?: (sessionId: string) => void
 }
 
 /**
@@ -102,6 +110,15 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
 
   const actions: PanelActions = {
     ...props.actions,
+    // Opening a Worker transcript is Client navigation: use the Session id the
+    // row carries, and only fall back to the Host when no navigator exists.
+    openWorker: (taskId: string, workerSessionId?: string) => {
+      if (workerSessionId !== undefined && props.openWorkerSession !== undefined) {
+        props.openWorkerSession(workerSessionId)
+        return
+      }
+      props.actions.openWorker(taskId, workerSessionId)
+    },
     // The click must visibly take effect: the Host only stores the target, so
     // the panel mirrors it to highlight the card and relabel the button.
     selectTarget: (taskId: string) => {

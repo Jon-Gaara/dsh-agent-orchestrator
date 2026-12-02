@@ -123,7 +123,9 @@ describe('Panel render', () => {
     clickButton(container, '设为追问目标')
     clickButton(container, '停止')
     clickButton(container, '查看原始请求')
-    expect(actions.openWorker).toHaveBeenCalledWith('t9')
+    // The row passes the Session id too: opening a transcript is Client
+    // navigation, and the container needs that id to perform it.
+    expect(actions.openWorker).toHaveBeenCalledWith('t9', 'w-1')
     expect(actions.selectTarget).toHaveBeenCalledWith('t9')
     expect(actions.stopTask).toHaveBeenCalledWith('t9')
     expect(actions.viewSource).toHaveBeenCalledWith('t9')
@@ -155,6 +157,41 @@ describe('Panel render', () => {
     const openWorker = Array.from(container.querySelectorAll('button'))
       .find((button) => button.textContent === '打开 Worker 会话') as HTMLButtonElement
     expect(openWorker.disabled).toBe(false)
+    await act(async () => root.unmount())
+  })
+
+  // Regression: "open worker session" did nothing because the action only went
+  // to the Host, which has no navigation to perform. It is CLIENT navigation, so
+  // the container must call the injected navigator with the row's Session id and
+  // never round-trip for it.
+  it('opens the worker transcript through the client navigator', async () => {
+    const row = task({ id: 't-open', state: 'ready', workerSessionId: 'sess-w-1', summary: 's' })
+    const openWorkerSession = vi.fn()
+    const actions = {
+      openWorker: vi.fn(async () => undefined),
+      selectTarget: vi.fn(async () => undefined),
+      stopTask: vi.fn(async () => undefined),
+      viewSource: vi.fn(async () => undefined),
+      viewReport: vi.fn(async () => undefined),
+    }
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    await act(async () => {
+      root.render(React.createElement(PanelContainer, {
+        load: async () => baseSnapshot([row]),
+        loadSource: async () => null,
+        actions,
+        t: (key: string) => zh[key as never] ?? key,
+        pollMs: 0,
+        openWorkerSession,
+      }))
+    })
+    await act(async () => { await Promise.resolve() })
+    clickButton(container, '打开 Worker 会话')
+    expect(openWorkerSession).toHaveBeenCalledWith('sess-w-1')
+    // The Host call is the fallback only; the navigator took the click.
+    expect(actions.openWorker).not.toHaveBeenCalled()
     await act(async () => root.unmount())
   })
 

@@ -47,6 +47,29 @@ import { openWorker, selectTarget, snapshot, stopTask, viewReport, viewSource } 
 import type { ClientContext } from './client/types-client.ts'
 import { PANEL_CSS, STYLE_ELEMENT_ID } from './client/styles.ts'
 
+/**
+ * Navigate the Client to a Worker session's transcript.
+ *
+ * Two steps because either alone can look like "nothing happened": opening the
+ * session selects it, and `selectPanel('conversation')` is what makes the main
+ * column actually show it (the user may be looking at this panel).
+ */
+const openSessionTranscript = (ctx: ClientContext, sessionId: string): boolean => {
+  const workspace = ctx.uiWorkspace
+  if (workspace?.openSession === undefined) return false
+  try {
+    workspace.openSession(sessionId)
+  } catch {
+    return false
+  }
+  try {
+    ctx.layout?.selectPanel('conversation')
+  } catch {
+    // A deployment without the conversation panel still got the selection.
+  }
+  return true
+}
+
 /** The panel id / main-slot key of this package. */
 const PANEL_ID = 'super-agent'
 
@@ -75,12 +98,19 @@ function PanelHost(): unknown {
   if (ctx === undefined) throw new Error('dsh-router-worker: the panel was rendered before the client context was installed')
   const t = (ctx.locale.bind?.(LOCALE_NS) ?? ((key: string) => key)) as (key: PanelKey) => string
   const actions: HostActions = {
-    openWorker: (taskId: string) => { void openWorker(ctx, taskId) },
+    // Opening a Worker transcript is CLIENT navigation. `uiWorkspace.openSession`
+    // takes the Session id the task row already shows; the Host has nothing to
+    // do for it, so going through a round-trip (the old behaviour) did nothing.
+    openWorker: (taskId: string, workerSessionId?: string) => {
+      if (workerSessionId !== undefined && openSessionTranscript(ctx, workerSessionId)) return
+      void openWorker(ctx, taskId)
+    },
     selectTarget: (taskId: string) => { void selectTarget(ctx, taskId) },
     stopTask: (taskId: string) => { void stopTask(ctx, taskId) },
   }
   return h(PanelContainer, {
     load: () => snapshot(ctx),
+    openWorkerSession: (sessionId: string) => { openSessionTranscript(ctx, sessionId) },
     // The original request is READ-ONLY — a genuine Host read, never an
     // alias of a mutating action.
     loadSource: (taskId: string) => viewSource(ctx, taskId),

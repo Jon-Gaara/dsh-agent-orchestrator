@@ -34,8 +34,16 @@ export type PanelTaskLike = PanelTask & {
 
 /** The four actions a row offers. Every one of them is optional-safe. */
 export interface PanelActions {
-  /** Open the Worker session that runs the task. */
-  openWorker: (taskId: string) => void | Promise<void>
+  /**
+   * Open the Worker session that runs the task.
+   *
+   * The second argument is the Session id the row already knows: opening a
+   * transcript is CLIENT navigation (`uiWorkspace.openSession`), so the panel
+   * must be able to do it without a Host round-trip — the Host half has no
+   * navigation to perform and its callback was never wired, which is why the
+   * button did nothing at all.
+   */
+  openWorker: (taskId: string, workerSessionId?: string) => void | Promise<void>
   /** Make the task the target of the next human message. */
   selectTarget: (taskId: string) => void | Promise<void>
   /** Stop the task. */
@@ -257,7 +265,9 @@ export function Panel(props: PanelProps): ReactElement {
       h(
         'div',
         { key: 'actions', className: 'dsrw-task-actions' },
-        button('task.openWorker', () => { void actions.openWorker(task.id) }),
+        button('task.openWorker', () => {
+          void actions.openWorker(task.id, task.workerSessionId)
+        }),
         // Disabled on a stopped Task, with the reason as its tooltip: the
         // button must never promise a delivery the Host will refuse.
         h(
