@@ -130,6 +130,34 @@ describe('Panel render', () => {
     await act(async () => root.unmount())
   })
 
+  // A stopped Task is terminal: no stop (it cannot run) and no follow-up target
+  // (nothing to deliver to). Both controls must be disabled and say why, instead
+  // of looking actionable and doing nothing.
+  it('disables stop and target on a stopped task, with the reason', async () => {
+    const row = task({ id: 't-stopped', state: 'stopped', summary: 'done' })
+    const { container, actions, root } = await mount(baseSnapshot([row]))
+
+    const disabled = Array.from(container.querySelectorAll('button'))
+      .filter((button) => (button as HTMLButtonElement).disabled) as HTMLButtonElement[]
+    // The follow-up button carries the reason as its LABEL (it has room); the
+    // stop button keeps its short label and explains itself in the tooltip.
+    expect(disabled.map((b) => b.textContent)).toContain('已停止，不能追问')
+    const stopDisabled = disabled.find((b) => b.textContent === '停止')
+    expect(stopDisabled, 'the stop control must be disabled').toBeTruthy()
+    expect(stopDisabled!.title).toBe('已停止，不能再停止')
+
+    // Clicking a disabled control must not reach the Host.
+    stopDisabled!.click()
+    expect(actions.stopTask).not.toHaveBeenCalled()
+    expect(actions.selectTarget).not.toHaveBeenCalled()
+
+    // The read-only affordance stays available on a finished task.
+    const openWorker = Array.from(container.querySelectorAll('button'))
+      .find((button) => button.textContent === '打开 Worker 会话') as HTMLButtonElement
+    expect(openWorker.disabled).toBe(false)
+    await act(async () => root.unmount())
+  })
+
   it('renders the honest empty state when there are no tasks', async () => {
     const { container, root } = await mount(baseSnapshot([]))
     expect(container.textContent).toContain('还没有任务。')

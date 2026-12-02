@@ -160,8 +160,23 @@ export function Panel(props: PanelProps): ReactElement {
   const reports = props.reports ?? {}
   const tasks = orderTasks(snapshot.tasks as PanelTaskLike[])
 
-  const button = (label: PanelKey, onClick: () => void) =>
-    h('button', { type: 'button', className: 'dsrw-action', onClick }, t(label))
+  // An action that cannot apply must SAY so instead of looking clickable: a
+  // stopped Task is terminal, so both "stop it" and "target it" are no-ops.
+  const button = (label: PanelKey, onClick: () => void, disabled = false, title?: string) =>
+    h(
+      'button',
+      {
+        type: 'button',
+        className: 'dsrw-action',
+        disabled,
+        ...(title === undefined ? {} : { title }),
+        onClick: () => {
+          if (disabled) return
+          onClick()
+        },
+      },
+      t(label),
+    )
 
   const rows = tasks.map((task) => {
     const needsHuman = deriveNeedsHuman(task)
@@ -169,7 +184,9 @@ export function Panel(props: PanelProps): ReactElement {
     // A stopped Task is terminal: the Fast Path refuses it, so offering the
     // target button would silently do nothing (the message then falls through
     // to the Router, which creates a NEW task — which reads as a bug).
-    const selectable = state !== 'stopped'
+    const selectable = state !== 'stopped'
+    // Stop is only meaningful while the Task can still run.
+    const stoppable = state !== 'stopped'
     const children: unknown[] = [
       h(
         'div',
@@ -260,7 +277,14 @@ export function Panel(props: PanelProps): ReactElement {
             ? t('task.selectTargetUnavailable')
             : props.selectedTaskId === task.id ? t('task.selected') : t('task.selectTarget'),
         ),
-        button('task.stop', () => { void actions.stopTask(task.id) }),
+        // A stopped Task is terminal: `WorkerManager.stop` would be a no-op on
+        // the slot ledger, so the control is disabled with the reason.
+        button(
+          'task.stop',
+          () => { void actions.stopTask(task.id) },
+          !stoppable,
+          stoppable ? undefined : t('task.stopUnavailable'),
+        ),
         button('task.viewSource', () => { void actions.viewSource(task.id) }),
       ),
     ]

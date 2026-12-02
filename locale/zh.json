@@ -13,6 +13,7 @@
   "task.selectTargetHint": "发送消息会直接追加到这个任务的 Worker，不新建任务",
   "task.selected": "已设为追问目标",
   "task.stop": "停止",
+  "task.stopUnavailable": "已停止，不能再停止",
   "task.viewSource": "查看原始请求",
   "task.fullReport": "完整报告",
   "task.truncated": "已截断",
