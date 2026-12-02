@@ -58,6 +58,11 @@ export const inject = [
   // it gates the plugin on it (no silent no-op) instead of casting through
   // `unknown` and hoping it is present.
   'agentPresets',
+  // Workspace membership for Worker sessions. Cordis refuses to READ a service
+  // that was not declared here ("cannot get property ... without inject"), even
+  // through `ctx.get()`, so a Worker session could never be adopted into a
+  // workspace and the GUI had nothing to open.
+  'workspaceRegistry',
 ]
 
 export { Config }

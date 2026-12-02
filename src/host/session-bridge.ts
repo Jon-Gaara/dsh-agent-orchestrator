@@ -188,18 +188,17 @@ export class SessionBridge {
 
   private async attachToWorkspace(sessionId: string, root: string): Promise<void> {
     try {
-      const registry = (this.ctx as unknown as {
-        get?: (name: string) => unknown
+      // Declared in the plugin's `inject`, so this reads directly. Cordis
+      // rejects reading an undeclared service ("cannot get property ...
+      // without inject"), which is exactly why the first backfill attempt
+      // failed for every session.
+      const service = (this.ctx as unknown as {
         workspaceRegistry?: {
           resolveByPath?: (path: string) => Promise<unknown>
         }
-      })
-      const service = (registry.workspaceRegistry
-        ?? (typeof registry.get === 'function' ? registry.get('workspaceRegistry') : undefined)) as
-        | { resolveByPath?: (path: string) => Promise<unknown> }
-        | undefined
+      }).workspaceRegistry
       if (typeof service?.resolveByPath !== 'function') {
-        debugLog('workspace: no registry; session stays unattached', { sessionId, root })
+        debugLog('workspace: no registry service', { sessionId, root })
         return
       }
       const workspace = await service.resolveByPath(root) as
@@ -218,7 +217,6 @@ export class SessionBridge {
       debugLog('workspace: attach failed', { sessionId, message: String(error) })
     }
   }
-
   /**
    * Deliver a plain string into an arbitrary Session's inbox.
    *

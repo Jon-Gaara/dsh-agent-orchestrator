@@ -70,7 +70,10 @@ describe('plugin entry', () => {
     expect(plugin.name).toBe('dsh-router-worker')
     expect(typeof plugin.apply).toBe('function')
     expect(typeof plugin.Config).toBe('function')
-    for (const dep of ['agents', 'tools', 'systemPrompt', 'sessionPersistence', 'storageDomain', 'webServer', 'llm', 'sessionController', 'workingDirectory', 'agentPresets']) {
+    // `workspaceRegistry` is load-bearing: Cordis refuses to READ an undeclared
+    // service (“cannot get property ... without inject”), which silently broke
+    // adopting Worker sessions into a workspace.
+    for (const dep of ['agents', 'tools', 'systemPrompt', 'sessionPersistence', 'storageDomain', 'webServer', 'llm', 'sessionController', 'workingDirectory', 'agentPresets', 'workspaceRegistry']) {
       expect(plugin.inject).toContain(dep)
     }
   })

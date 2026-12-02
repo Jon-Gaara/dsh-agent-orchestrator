@@ -285,9 +285,12 @@ describe('SessionBridge.rename (title, since create has no title field)', () => 
       get sessionIds() { return sessionIds },
     }
     const resolveByPath = vi.fn(async () => workspace)
+    // `workspaceRegistry` must be a DECLARED service on the context: Cordis
+    // refuses to read an undeclared one ("cannot get property ... without
+    // inject"), so the fake exposes it as a property, not through ctx.get.
     const ctx = {
       sessionController: { create: vi.fn(async () => ({ sessionId: 'sess-new' })) },
-      get: (name: string) => (name === 'workspaceRegistry' ? { resolveByPath } : undefined),
+      workspaceRegistry: { resolveByPath },
     } as never
 
     const bridge = new SessionBridge(ctx)
@@ -304,7 +307,7 @@ describe('SessionBridge.rename (title, since create has no title field)', () => 
     // A failing registry must NOT fail the launch.
     const broken = {
       sessionController: { create: vi.fn(async () => ({ sessionId: 'sess-3' })) },
-      get: () => ({ resolveByPath: async () => { throw new Error('registry down') } }),
+      workspaceRegistry: { resolveByPath: async () => { throw new Error('registry down') } },
     } as never
     await expect(new SessionBridge(broken).createWorkerSession('task-3', 'p', 'C:/ws/tasks/3', 'C:/ws'))
       .resolves.toBe('sess-3')
