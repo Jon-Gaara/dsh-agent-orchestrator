@@ -361,4 +361,18 @@ export const PANEL_CSS = `/*
   border-color: var(--dsw-alias-brand-primary, #3b82f6);
   color: var(--dsw-alias-brand-primary, #3b82f6);
 }
+
+/* A disabled action states WHY instead of offering an action that cannot work
+   (a stopped Task cannot receive a follow-up). */
+.dsrw-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+  border-style: dashed;
+}
+
+.dsrw-action:disabled:hover {
+  background: transparent;
+  border-color: var(--dsw-alias-border-l1);
+  color: var(--dsw-alias-label-secondary);
+}
 `

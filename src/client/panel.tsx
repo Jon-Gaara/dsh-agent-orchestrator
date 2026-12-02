@@ -165,7 +165,11 @@ export function Panel(props: PanelProps): ReactElement {
 
   const rows = tasks.map((task) => {
     const needsHuman = deriveNeedsHuman(task)
-    const state = String(task.state)
+    const state = String(task.state)
+    // A stopped Task is terminal: the Fast Path refuses it, so offering the
+    // target button would silently do nothing (the message then falls through
+    // to the Router, which creates a NEW task — which reads as a bug).
+    const selectable = state !== 'stopped'
     const children: unknown[] = [
       h(
         'div',
@@ -237,15 +241,24 @@ export function Panel(props: PanelProps): ReactElement {
         'div',
         { key: 'actions', className: 'dsrw-task-actions' },
         button('task.openWorker', () => { void actions.openWorker(task.id) }),
+        // Disabled on a stopped Task, with the reason as its tooltip: the
+        // button must never promise a delivery the Host will refuse.
         h(
           'button',
           {
             key: 'select',
             type: 'button',
             className: props.selectedTaskId === task.id ? 'dsrw-action dsrw-action-on' : 'dsrw-action',
-            onClick: () => { void actions.selectTarget(task.id) },
+            disabled: !selectable,
+            title: selectable ? t('task.selectTargetHint') : t('task.selectTargetUnavailable'),
+            onClick: () => {
+              if (!selectable) return
+              void actions.selectTarget(task.id)
+            },
           },
-          props.selectedTaskId === task.id ? t('task.selected') : t('task.selectTarget'),
+          !selectable
+            ? t('task.selectTargetUnavailable')
+            : props.selectedTaskId === task.id ? t('task.selected') : t('task.selectTarget'),
         ),
         button('task.stop', () => { void actions.stopTask(task.id) }),
         button('task.viewSource', () => { void actions.viewSource(task.id) }),

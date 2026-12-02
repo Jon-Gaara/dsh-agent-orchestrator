@@ -304,9 +304,12 @@ export async function apply(
     const selected = runtime.selectedTaskId
     void handleFastPath(text, selected, routerDeps)
       .then((result) => {
-        // The selection is CONSUMED by a successful Fast Path: it names the
-        // target of the NEXT message only.
-        if (result === 'fan-out') runtime.selectedTaskId = undefined
+        // The selection names the target of the NEXT message only, so ANY
+        // outcome consumes it. `stopped` matters most: the Fast Path refused the
+        // delivery (the Task is terminal), and leaving the selection armed made
+        // every later message fall through to the Router — which created a new
+        // task each time while the panel still showed a target.
+        if (result === 'fan-out' || result === 'stopped') runtime.selectedTaskId = undefined
       })
       .catch(recordError)
   }, { global: true })

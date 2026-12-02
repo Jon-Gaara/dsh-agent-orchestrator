@@ -9,6 +9,8 @@
   "panel.maxWorkers": "Max workers",
   "task.openWorker": "Open Worker session",
   "task.selectTarget": "Set as follow-up target",
+  "task.selectTargetUnavailable": "Stopped: cannot take a follow-up",
+  "task.selectTargetHint": "Send a message to deliver it straight into this task worker",
   "task.selected": "Follow-up target set",
   "task.stop": "Stop",
   "task.viewSource": "View original request",
