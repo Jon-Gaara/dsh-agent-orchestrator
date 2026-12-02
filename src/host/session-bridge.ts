@@ -172,6 +172,20 @@ export class SessionBridge {
    * workspace registry indexes sessions by their canonical cwd, so membership is
    * confirmed by reading the workspace back and is logged either way.
    */
+  /**
+   * Register an EXISTING session with the workspace that owns `root`.
+   *
+   * Used by the startup backfill: sessions created before this plugin knew
+   * about workspace membership have to be adopted, or the panel keeps offering
+   * an "open" action the GUI cannot honour.
+   *
+   * @param sessionId - the session to adopt.
+   * @param root - the owning workspace directory.
+   */
+  async adoptIntoWorkspace(sessionId: string, root: string): Promise<void> {
+    await this.attachToWorkspace(sessionId, root)
+  }
+
   private async attachToWorkspace(sessionId: string, root: string): Promise<void> {
     try {
       const registry = (this.ctx as unknown as {
