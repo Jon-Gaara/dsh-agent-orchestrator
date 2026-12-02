@@ -64,22 +64,28 @@ type SectionCtx = { systemPrompt?: { section?: (s: unknown) => unknown } }
 
 /** Register ONLY the Router prompt section; returns the disposer. */
 export function registerRouterPrompt(scope: SectionCtx): () => void {
-  const section = scope.systemPrompt?.section
-  if (typeof section !== 'function') return () => {}
-  const dispose = section({ name: 'dsh-router', order: 10, text: ROUTER_TEXT })
+  // The method MUST be called on the service object, never through a detached
+  // reference: `SystemPrompt.section` reads `this.layers` / `this.retirementOrder`,
+  // so `const fn = scope.systemPrompt.section; fn(...)` throws
+  // "Cannot read properties of undefined (reading 'retirementOrder')" and the
+  // section is never registered (the real-session failure this fixes).
+  const prompt = scope.systemPrompt
+  if (typeof prompt?.section !== 'function') return () => {}
+  const dispose = prompt.section({ name: 'dsh-router', order: 10, text: ROUTER_TEXT })
   return typeof dispose === 'function' ? dispose as () => void : () => {}
 }
 
 /** Register ONLY the Worker prompt section (with role fragments); returns the disposer. */
 export function registerWorkerPrompt(scope: SectionCtx, cfg: PluginConfig): () => void {
-  const section = scope.systemPrompt?.section
-  if (typeof section !== 'function') return () => {}
+  // Same this-binding rule as registerRouterPrompt: call on the service object.
+  const prompt = scope.systemPrompt
+  if (typeof prompt?.section !== 'function') return () => {}
   const roleText = Object.entries(cfg.roleMap)
     .filter(([, role]) => role.promptFragment.trim().length > 0)
     .map(([type, role]) => `- **${type}**: ${role.promptFragment}`)
     .join('\n')
   const workerText = roleText.length > 0 ? `${WORKER_TEXT}\n\n## 各类型任务的角色片段\n\n${roleText}\n` : WORKER_TEXT
-  const dispose = section({ name: 'dsh-worker', order: 11, text: workerText })
+  const dispose = prompt.section({ name: 'dsh-worker', order: 11, text: workerText })
   return typeof dispose === 'function' ? dispose as () => void : () => {}
 }
 

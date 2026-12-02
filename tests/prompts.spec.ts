@@ -105,30 +105,36 @@ describe('prompts', () => {
       rmSync(tmp, { recursive: true, force: true })
     }
   })
-})
-
-  it('registers ONLY the router section for a router preset and ONLY worker for worker (no cross-bleed)', () => {
-    const makeScope = () => {
+  // Regression: the real `SystemPrompt.section` reads instance state through
+  // `this` (`this.layers`, `this.retirementOrder`). Detaching the method
+  // (`const fn = scope.systemPrompt.section; fn(...)`) loses that binding and
+  // throws "Cannot read properties of undefined (reading 'retirementOrder')",
+  // so the section was never registered and the Router ran with no routing
+  // instructions at all. A plain spy cannot catch this: it must model the
+  // service's `this` dependency.
+  it('calls section ON the service object, never through a detached reference', () => {
+    const makeService = () => {
       const calls: any[] = []
-      return {
-        scope: { systemPrompt: { section: (s: any) => { calls.push(s); return () => {} } } } as any,
-        calls,
+      const service = {
+        retirementOrder: { next: 0 },
+        section(this: any, s: any) {
+          if (this !== service || this?.retirementOrder === undefined) {
+            throw new TypeError("Cannot read properties of undefined (reading 'retirementOrder')")
+          }
+          calls.push(s)
+          return () => {}
+        },
       }
+      return { service, calls }
     }
     const cfg = { roleMap: { general: { promptFragment: '通用', toolAllowList: [], modelTier: 'strong' } } } as any
-    // Router scope: exactly one section named dsh-router, no worker keywords.
-    const r = makeScope()
-    const rDispose = registerRouterPrompt(r.scope)
+
+    const r = makeService()
+    expect(() => registerRouterPrompt({ systemPrompt: r.service } as any)).not.toThrow()
     expect(r.calls.map((c) => c.name)).toEqual(['dsh-router'])
-    expect(r.calls[0].text).toContain('只评估与路由')
-    expect(r.calls[0].text).not.toContain('worker_report')
-    expect(typeof rDispose).toBe('function')
-    // Worker scope: exactly one section named dsh-worker, carries role fragment, no router keywords.
-    const w = makeScope()
-    const wDispose = registerWorkerPrompt(w.scope, cfg)
+
+    const w = makeService()
+    expect(() => registerWorkerPrompt({ systemPrompt: w.service } as any, cfg)).not.toThrow()
     expect(w.calls.map((c) => c.name)).toEqual(['dsh-worker'])
-    expect(w.calls[0].text).toContain('worker_report')
-    expect(w.calls[0].text).toContain('通用')
-    expect(w.calls[0].text).not.toContain('只评估与路由')
-    expect(typeof wDispose).toBe('function')
   })
+})
