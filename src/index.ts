@@ -35,6 +35,7 @@ import { makeWorkerTools } from './host/worker-tools.ts'
 import { registerRouterPrompt, registerWorkerPrompt } from './host/prompts.ts'
 import { registerRemote } from './host/remote.ts'
 import { TaskStore } from './core/store.ts'
+import { debugLog } from './core/debug.ts'
 import { appendFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
@@ -84,48 +85,6 @@ const recordError = (error: unknown): void => {
   console.error('[dsh-router-worker]', error)
 }
 
-/**
- * File diagnostics for the per-session classification path.
- *
- * Classification depends on runtime facts that cannot be observed from the
- * session projection alone: whether a trigger fired at all, whether the agent's
- * scoped `tools`/`systemPrompt` services were reachable at that instant, and
- * what the committed preset was. Writing every decision to a small capped log
- * makes a real-session failure diagnosable instead of guessed at.
- *
- * On by default (a plugin that silently does nothing is undebuggable); set
- * `DSH_ROUTER_WORKER_DEBUG=0` to disable, or to a path to relocate the file.
- * The log is capped so a long-lived profile cannot grow it without bound.
- */
-const DEBUG_LOG_CAP_BYTES = 1 << 20
-
-const debugLog = (message: string, data?: Record<string, unknown>): void => {
-  const setting = process.env.DSH_ROUTER_WORKER_DEBUG ?? ''
-  if (setting === '0' || setting === 'false') return
-  const target = setting.length > 0 ? setting : join(process.cwd(), 'router-worker-debug.log')
-  try {
-    mkdirSync(dirname(target), { recursive: true })
-    // Cap by rewriting once the file grows past the limit: a diagnostic log
-    // must never become a disk problem, and the newest lines are the useful
-    // ones.
-    let size = 0
-    try { size = statSync(target).size } catch { size = 0 }
-    if (size > DEBUG_LOG_CAP_BYTES) writeFileSync(target, '')
-    const detail = data === undefined ? '' : ` ${JSON.stringify(data)}`
-    appendFileSync(target, `${new Date().toISOString()} ${message}${detail}\n`)
-  } catch {
-    // Diagnostics are best-effort; a failed write must stay invisible.
-  }
-}
-
-/**
- * The plain text of one inbox message.
- *
- * `agent/inbox/inserted` carries a `UserMessage`, whose `content` is a list of
- * content blocks; only the `text` blocks carry the human's words. Non-text
- * blocks (an image, a file) are ignored: the Fast Path routes on the message
- * text only.
- */
 export const messageText = (message: unknown): string => {
   const content = (message as { content?: unknown } | undefined)?.content
   if (!Array.isArray(content)) return typeof message === 'string' ? message : ''

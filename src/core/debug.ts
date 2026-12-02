@@ -1,0 +1,39 @@
+/**
+ * File diagnostics for this plugin.
+ *
+ * Several failure modes here are invisible from the outside: a host event that
+ * is dropped by a scope filter, a service that fails to mount, a Remote call
+ * the Client never makes. Each of them makes the plugin look idle rather than
+ * broken, so every decision that matters is written to a small capped log.
+ *
+ * Enabled by default (a plugin that silently does nothing is undebuggable);
+ * `DSH_ROUTER_WORKER_DEBUG=0` disables it, or set a path to relocate the file.
+ */
+import { appendFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const CAP_BYTES = 1 << 20
+
+/**
+ * Append one diagnostic line.
+ *
+ * @param message - short event name, e.g. `classify: scoped`.
+ * @param data - JSON-safe detail merged onto the line.
+ */
+export function debugLog(message: string, data?: Record<string, unknown>): void {
+  const setting = process.env.DSH_ROUTER_WORKER_DEBUG ?? ''
+  if (setting === '0' || setting === 'false') return
+  const target = setting.length > 0 ? setting : join(process.cwd(), 'router-worker-debug.log')
+  try {
+    mkdirSync(dirname(target), { recursive: true })
+    // Cap by truncating once: the newest lines are the useful ones, and a
+    // diagnostic log must never become a disk problem.
+    let size = 0
+    try { size = statSync(target).size } catch { size = 0 }
+    if (size > CAP_BYTES) writeFileSync(target, '')
+    const detail = data === undefined ? '' : ` ${JSON.stringify(data)}`
+    appendFileSync(target, `${new Date().toISOString()} ${message}${detail}\n`)
+  } catch {
+    // Diagnostics are best-effort; a failed write must stay invisible.
+  }
+}

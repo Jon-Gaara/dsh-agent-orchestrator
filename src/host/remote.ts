@@ -28,6 +28,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { TaskStore } from '../core/store.ts'
+import { debugLog } from '../core/debug.ts'
 import type { PluginConfig } from '../config.ts'
 import type { PanelSnapshot, PanelTask, Task } from '../types.ts'
 
@@ -147,7 +148,18 @@ class RouterWorkerPanel extends TypertRemoteService {
   }
 
   async snapshot(): Promise<PanelSnapshot> {
-    return makeSnapshot(this.deps.store, this.deps.cfg, this.deps.liveCounts)
+    const snapshot = makeSnapshot(this.deps.store, this.deps.cfg, this.deps.liveCounts)
+    // Served-snapshot diagnostics: this line distinguishes "the Client never
+    // called" (a Client-half loading problem) from "the Client called and got
+    // an empty projection" (a Host store/restore problem) — the two look
+    // identical in the UI as an empty task list.
+    debugLog('remote: snapshot served', {
+      tasks: snapshot.tasks.length,
+      maxWorkers: snapshot.maxWorkers,
+      running: snapshot.running,
+      queued: snapshot.queued,
+    })
+    return snapshot
   }
 
   async selectTarget(taskId: string): Promise<{ selected: string }> {
