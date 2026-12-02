@@ -36,15 +36,16 @@ export interface PanelTask {
    */
   source?: { ref: string; text: string }
   /**
-   * Whether the Worker session can still be opened.
+   * Whether the Worker session's transcript still EXISTS and can be opened.
    *
-   * `false` when no live Agent exists for it any more — an archived session, or
-   * one whose transcript was released. Opening those shows an empty
-   * conversation, so the panel must not offer the action at all. `undefined`
-   * means the Host did not answer the question (older caller/tests): treat it
-   * as "unknown", not as "closed".
+   * The truth is the stored session log, not a live Agent: an idle Worker's
+   * Agent is unloaded while its transcript remains readable, so keying this off
+   * `agents.get()` disabled every row. `false` means the log is gone (released
+   * or never stored) and opening it would show an empty conversation.
+   * `undefined` means the Host did not answer — treat it as unknown, never as
+   * closed.
    */
-  workerSessionLive?: boolean
+  workerSessionOpenable?: boolean
 }
 export interface PanelSnapshot {
   running: number; maxWorkers: number; queued: number; needsHuman: number

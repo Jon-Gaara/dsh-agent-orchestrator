@@ -7,6 +7,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { deriveNeedsHuman, formatElapsed, orderTasks, Panel } from '../src/client/panel.tsx'
 import { makeSnapshot } from '../src/host/remote.ts'
+import { createStoredSessionIndex } from '../src/host/session-index.ts'
 import { TaskStore } from '../src/core/store.ts'
 import { setReact } from '../src/client/react.ts'
 import { PanelContainer } from '../src/client/host.tsx'
@@ -145,7 +146,7 @@ describe('Panel render', () => {
       state: 'stopped',
       summary: 'done',
       workerSessionId: 'sess-done',
-      workerSessionLive: true,
+      workerSessionOpenable: true,
     })
     const { container, actions, root } = await mount(baseSnapshot([row]))
 
@@ -209,7 +210,7 @@ describe('Panel render', () => {
   // an empty conversation — so the action must not be offered at all. An
   // UNANSWERED liveness question (`undefined`) must NOT disable the row.
   it('disables open-worker only when the session is known to be gone', async () => {
-    const gone = task({ id: 't-gone', state: 'ready', workerSessionId: 'sess-gone', workerSessionLive: false })
+    const gone = task({ id: 't-gone', state: 'ready', workerSessionId: 'sess-gone', workerSessionOpenable: false })
     const unknown = task({ id: 't-unknown', state: 'ready', workerSessionId: 'sess-unknown' })
     const { container, actions, root } = await mount(baseSnapshot([gone, unknown]))
 
@@ -414,14 +415,43 @@ describe('api', () => {
     t.assignments.push({ id: 'a1', taskId: t.id, state: 'running', workerSessionId: 'sess-live' } as never)
     const cfg = { maxWorkers: 2 } as never
 
-    const withAnswer = makeSnapshot(store, cfg, undefined, (id) => id === 'sess-live')
-    expect(withAnswer.tasks[0].workerSessionLive).toBe(true)
+    const stored = new Set(['sess-live'])
+    const withAnswer = makeSnapshot(store, cfg, undefined, stored)
+    expect(withAnswer.tasks[0].workerSessionOpenable).toBe(true)
 
-    const closed = makeSnapshot(store, cfg, undefined, () => false)
-    expect(closed.tasks[0].workerSessionLive).toBe(false)
+    // The session's log is gone: opening it would show an empty conversation.
+    const closed = makeSnapshot(store, cfg, undefined, new Set<string>())
+    expect(closed.tasks[0].workerSessionOpenable).toBe(false)
 
-    // No predicate: unknown, not closed.
+    // No index: unknown, not closed.
     const unknown = makeSnapshot(store, cfg)
-    expect('workerSessionLive' in unknown.tasks[0]).toBe(false)
+    expect('workerSessionOpenable' in unknown.tasks[0]).toBe(false)
+  })
+
+  // The panel asked "is this session openable?" and got "no" for EVERY row: the
+  // predicate used `agents.get()`, and an idle Worker's Agent is unloaded while
+  // its transcript stays readable. The stored session table is the right source.
+  it('builds the stored-session index from sessionPersistence.list', async () => {
+    const list = vi.fn(async () => [
+      { header: { id: 'sess-a' } },
+      { header: { id: 'sess-b' } },
+    ])
+    const ctx = { sessionPersistence: { list } } as never
+    const index = createStoredSessionIndex(ctx)
+
+    const first = await index()
+    expect([...first].sort()).toEqual(['sess-a', 'sess-b'])
+    // Cached inside the TTL: one list() call, not one per panel poll.
+    await index()
+    expect(list).toHaveBeenCalledTimes(1)
+
+    // A failing refresh must not report every session as closed.
+    list.mockRejectedValueOnce(new Error('boom'))
+    const afterFailure = await index()
+    expect([...afterFailure].sort()).toEqual(['sess-a', 'sess-b'])
+
+    // No persistence service at all: an empty set, never a throw.
+    const bare = await createStoredSessionIndex({} as never)()
+    expect(bare.size).toBe(0)
   })
 })

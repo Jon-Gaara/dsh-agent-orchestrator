@@ -37,6 +37,7 @@ import { registerRemote } from './host/remote.ts'
 import { registerPanelRoute } from './host/panel-route.ts'
 import { TaskStore } from './core/store.ts'
 import { decideFastPath } from './core/routing.ts'
+import { createStoredSessionIndex } from './host/session-index.ts'
 import { debugLog } from './core/debug.ts'
 import { appendFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -183,6 +184,8 @@ export async function apply(
   // IMPORTANT #5: a Router-preset agent that never appears is diagnosed once.
   let routerWarned = false
 
+  const listStoredSessions = createStoredSessionIndex(ctx)
+
   const routerDeps: ToolDeps = {
     store,
     slots,
@@ -275,9 +278,9 @@ export async function apply(
       // each rejection instead of leaving it unhandled.
       workerManager.stop(taskId, 'human')
     },
-    // A Worker session with no live Agent is archived or released: its
-    // transcript would open empty, so the panel disables the action.
-    isSessionLive: (sessionId) => agentsOf?.get?.(sessionId) !== undefined,
+    // The panel asks whether a transcript can still be opened: the stored
+    // session table answers that (an idle Agent does not).
+    listStoredSessions,
       })
       debugLog('remote: routerWorkerPanel registered')
       // The HTTP route is what the browser actually uses (see panel-route.ts).
@@ -287,9 +290,7 @@ export async function apply(
         liveCounts: () => ({ running: slots.runningCount(), queued: workerManager.pendingCount() }),
         onSelectTarget: (taskId) => { runtime.selectedTaskId = taskId },
         onStopTask: (taskId) => { workerManager.stop(taskId, 'human') },
-        // A Worker session with no live Agent is archived or released: its
-        // transcript would open empty, so the panel disables the action.
-        isSessionLive: (sessionId) => agentsOf?.get?.(sessionId) !== undefined,
+        listStoredSessions,
       })
       return () => {
         try { dispose() } finally { disposeRoute() }

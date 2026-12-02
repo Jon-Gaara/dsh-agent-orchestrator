@@ -69,7 +69,7 @@ const needsHuman = (task: Task): boolean =>
 const panelTask = (
   task: Task,
   now: number,
-  isSessionLive?: (sessionId: string) => boolean,
+  storedSessions?: ReadonlySet<string>,
 ): PanelTask => {
   const raw = task.latestReport?.summary
   const truncated = raw !== undefined && raw.length > SUMMARY_LIMIT
@@ -81,11 +81,11 @@ const panelTask = (
     ...(task.assignments[0]?.workerSessionId !== undefined
       ? {
           workerSessionId: task.assignments[0].workerSessionId,
-          // Only reported when the Host can answer; otherwise the flag stays
-          // absent so the panel does not disable a row on a guess.
-          ...(isSessionLive === undefined
+          // Only reported when the Host could read the session index; otherwise
+          // the flag stays absent so the panel does not disable a row on a guess.
+          ...(storedSessions === undefined
             ? {}
-            : { workerSessionLive: isSessionLive(task.assignments[0].workerSessionId) }),
+            : { workerSessionOpenable: storedSessions.has(task.assignments[0].workerSessionId) }),
         }
       : {}),
     ...(raw !== undefined ? { summary: truncated ? raw.slice(0, SUMMARY_LIMIT) : raw } : {}),
@@ -102,16 +102,17 @@ export function makeSnapshot(
   cfg: PluginConfig,
   liveCounts?: () => { running: number; queued: number },
   /**
-   * Whether a Worker session can still be opened.
+   * Ids of sessions whose transcript is still STORED.
    *
-   * An archived session (or one whose transcript was released) has no live
-   * Agent, and opening it lands on an empty conversation — so the panel needs
-   * this to decide whether the action is offerable at all.
+   * This is the honest "can be opened" fact: `agents.get()` answers whether an
+   * Agent is currently loaded, and an idle Worker's Agent is unloaded while its
+   * log remains readable — using liveness disabled every row in practice.
+   * Omitted when the index is unavailable, which the panel treats as unknown.
    */
-  isSessionLive?: (sessionId: string) => boolean,
+  storedSessions?: ReadonlySet<string>,
 ): PanelSnapshot {
   const now = Date.now()
-  const projected = store.listTasks().map(t => panelTask(t, now, isSessionLive))
+  const projected = store.listTasks().map(t => panelTask(t, now, storedSessions))
   const counts = liveCounts?.() ?? { running: 0, queued: 0 }
   return {
     // IMPORTANT #8: the live slot counters come from the entry's
@@ -142,12 +143,12 @@ export interface RemoteDeps {
   /** Open the worker session's transcript for a task. */
   onOpenWorker?: (taskId: string) => void
   /**
-   * Whether an Agent is still live for a Worker session id.
+   * Read the ids of sessions whose transcript is stored.
    *
-   * Supplied by the plugin entry (it owns `ctx.agents`); a session with no live
-   * Agent is archived or released, and its transcript opens empty.
+   * Supplied by the plugin entry through `sessionPersistence.list()`. The
+   * snapshot is asynchronous, so the carrier awaits this once per pull.
    */
-  isSessionLive?: (sessionId: string) => boolean
+  listStoredSessions?: () => Promise<ReadonlySet<string>>
 }
 
 /**
@@ -174,7 +175,8 @@ class RouterWorkerPanel extends TypertRemoteService {
   }
 
   async snapshot(): Promise<PanelSnapshot> {
-    const snapshot = makeSnapshot(this.deps.store, this.deps.cfg, this.deps.liveCounts, this.deps.isSessionLive)
+    const storedSessions = await this.deps.listStoredSessions?.().catch(() => undefined)
+    const snapshot = makeSnapshot(this.deps.store, this.deps.cfg, this.deps.liveCounts, storedSessions)
     // Served-snapshot diagnostics: this line distinguishes "the Client never
     // called" (a Client-half loading problem) from "the Client called and got
     // an empty projection" (a Host store/restore problem) — the two look

@@ -195,7 +195,7 @@ export function Panel(props: PanelProps): ReactElement {
     const selectable = state !== 'stopped'
     // Stop is only meaningful while the Task can still run.
     const stoppable = state !== 'stopped'
-    const openable = task.workerSessionId !== undefined && task.workerSessionLive !== false
+    const openable = task.workerSessionId !== undefined && task.workerSessionOpenable !== false
     const children: unknown[] = [
       h(
         'div',
