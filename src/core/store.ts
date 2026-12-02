@@ -1,5 +1,5 @@
 import { makeTaskId, makeInputId, makeAssignmentId } from '../ids.ts'
-import type { Task, TaskState, SourceRef, Input, InputKind, Report, Disposition } from '../types.ts'
+import type { Task, TaskState, SourceRef, Input, InputKind, Report, ReportKind, Disposition } from '../types.ts'
 
 /** Structured error for writes attempted on a terminal (stopped) Task. */
 export class TaskTerminalError extends Error {
@@ -18,14 +18,39 @@ export type PersistErrorFn = (error: unknown) => void
 // spec §11). `stopped` is the single terminal state — nothing leaves it.
 // `ready`/`failed` are finished but NOT terminal: spec §8 「已结束且非人工停止
 // 的 Task 恢复为 running」, so an attach to a completed Task revives it.
+/**
+ * Legal state moves.
+ *
+ * Report outcome states (`waiting`/`ready`/`blocked`/`failed`) are reachable
+ * from every live state, not only from `running`: a Worker may report `waiting`
+ * and then `ready`, or be revived and report again, and each report is the
+ * authoritative outcome. `stopped` stays absorbing, and `running` stays the
+ * revival target for `attach`.
+ */
 const ALLOWED: Record<TaskState, readonly TaskState[]> = {
-  pending: ['running', 'stopped'],
+  pending: ['running', 'waiting', 'ready', 'blocked', 'failed', 'stopped'],
   running: ['waiting', 'ready', 'blocked', 'failed', 'stopped'],
-  waiting: ['running', 'stopped'],
-  blocked: ['running', 'stopped'],
-  ready: ['running', 'stopped'],
-  failed: ['running', 'stopped'],
+  waiting: ['running', 'ready', 'blocked', 'failed', 'stopped'],
+  blocked: ['running', 'ready', 'failed', 'stopped'],
+  ready: ['running', 'blocked', 'failed', 'stopped'],
+  failed: ['running', 'ready', 'blocked', 'stopped'],
   stopped: [],
+}
+
+/**
+ * The Task state a report kind implies.
+ *
+ * `progress` is not an outcome: the Task keeps whatever live state it had.
+ * The mapping lives beside the state machine so every writer of a report gets
+ * the transition, instead of each caller having to remember it (the real-session
+ * bug: a Worker reported `ready`, the report was recorded, and the Task stayed
+ * `running` forever — the panel showed work in progress that had finished).
+ */
+const REPORT_STATE: Partial<Record<ReportKind, TaskState>> = {
+  waiting: 'waiting',
+  ready: 'ready',
+  blocked: 'blocked',
+  failed: 'failed',
 }
 
 const TERMINAL: readonly TaskState[] = ['stopped']
@@ -165,9 +190,27 @@ export class TaskStore {
     return input
   }
 
+  /**
+   * Record a report and apply the state it implies.
+   *
+   * The report IS the outcome: recording it without moving the Task left a
+   * finished Worker looking `running` forever, so the slot/panel accounting and
+   * `attach` revival all ran against a stale state. `waiting` is a live state
+   * (the Worker asked a question), `ready`/`blocked`/`failed` are finished but
+   * revivable, and `progress` leaves the state alone.
+   */
   setReport(taskId: string, report: Report): void {
     const t = this.assertNotTerminal(taskId)
     t.latestReport = report
+    const next = REPORT_STATE[report.kind]
+    // A human stop wins over any report (叫停优先); `transition` would throw,
+    // and a late report must not resurrect or rewrite a stopped Task.
+    if (next !== undefined && next !== t.state && !t.stoppedByHuman) {
+      if (ALLOWED[t.state].includes(next)) {
+        this.transition(taskId, next, 'worker', `report: ${report.kind}`)
+        return
+      }
+    }
     t.updatedAt = Date.now()
     this.persist()
   }

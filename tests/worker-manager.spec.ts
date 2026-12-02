@@ -444,8 +444,8 @@ describe('WorkerManager.deliver', () => {
     const h = makeHarness()
     const t = h.store.createTask({ text: 'a', ref: 'r1' }, 'general')
     await h.manager.launch(t.id)
+    // setReport records AND moves the Task to `ready` (the report is the outcome).
     h.store.setReport(t.id, { kind: 'ready', summary: '完成', producedAt: Date.now() })
-    h.store.transition(t.id, 'ready', 'worker')
     h.store.transition(t.id, 'running', 'router') // revived by the Fast Path
 
     await h.manager.deliver(t.id, '继续：再加一个开关')
@@ -484,7 +484,7 @@ describe('WorkerManager.deliver', () => {
     const sessionId = h.store.getTask(t.id)!.assignments[0].workerSessionId!
     // The Worker reports `ready`: the phase is finished, the session is alive.
     h.store.setReport(t.id, { kind: 'ready', summary: 'done', producedAt: Date.now() })
-    h.store.transition(t.id, 'ready', 'worker')
+    expect(h.store.getTask(t.id)!.state).toBe('ready')
     h.manager.complete(t.id)
 
     // `attach` revives the Task to `running` (routeDecision) and the tool layer
@@ -629,7 +629,6 @@ describe('WorkerManager.complete (finding #2)', () => {
     expect(h.slots.runningCount()).toBe(1)
 
     h.store.setReport(a.id, { kind: 'ready', summary: '完成', producedAt: Date.now() })
-    h.store.transition(a.id, 'ready', 'worker')
     h.manager.complete(a.id)
 
     expect(h.store.getTask(b.id)!.state).toBe('running')

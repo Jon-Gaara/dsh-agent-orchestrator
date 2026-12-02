@@ -42,6 +42,39 @@ describe('TaskStore state machine', () => {
     expect(r.attention?.question).toBe('用哪个色值?')
   })
 
+  // The report IS the outcome. Recording a `ready` report without moving the
+  // Task left a finished Worker looking `running` forever in a real session
+  // (panel showed work in progress; `attach` revival ran against a stale
+  // state). Each outcome kind maps to its own state, and `progress` leaves the
+  // live state alone.
+  it('applies the state each report kind implies', () => {
+    const s = new TaskStore()
+    const t = s.createTask(source, 'general')
+    s.transition(t.id, 'running', 'router')
+
+    s.setReport(t.id, { kind: 'progress', summary: 'doing', producedAt: 1 })
+    expect(s.getTask(t.id)!.state).toBe('running')
+
+    s.setReport(t.id, { kind: 'waiting', summary: 'q', attention: { question: '?' }, producedAt: 2 })
+    expect(s.getTask(t.id)!.state).toBe('waiting')
+
+    // waiting -> ready is a real sequence: the Worker answers and finishes.
+    s.setReport(t.id, { kind: 'ready', summary: 'done', producedAt: 3 })
+    expect(s.getTask(t.id)!.state).toBe('ready')
+
+    // A revived Task can report again, and a late report never resurrects a
+    // human stop (叫停优先).
+    s.transition(t.id, 'running', 'router')
+    s.setReport(t.id, { kind: 'failed', summary: 'boom', producedAt: 4 })
+    expect(s.getTask(t.id)!.state).toBe('failed')
+    s.transition(t.id, 'stopped', 'human')
+    // A late report on a stopped Task is REFUSED (not silently dropped, not a
+    // resurrection): the Worker tool surface is closed for that Task.
+    expect(() => s.setReport(t.id, { kind: 'ready', summary: 'late', producedAt: 5 }))
+      .toThrow(/terminal|stopped/)
+    expect(s.getTask(t.id)!.state).toBe('stopped')
+  })
+
   it('records each input once and marks it read', () => {
     const s = new TaskStore()
     const t = s.createTask(source, 'general')
