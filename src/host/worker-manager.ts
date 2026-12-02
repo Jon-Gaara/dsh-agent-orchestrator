@@ -46,6 +46,16 @@ export interface WorkerManagerDeps {
   config: PluginConfig
   /** Observe failures the manager surfaces (the entry records them). */
   onError?: (error: unknown) => void
+  /**
+   * The Router session id, read late.
+   *
+   * The Router session's own cwd IS the user's workspace, and per-task
+   * directories must be created inside it. `workingDirectory.defaultDirectory`
+   * is the PROFILE directory instead, so building task directories from it put
+   * every Worker session outside every workspace — the GUI could neither list
+   * nor open them, and files landed under the profile.
+   */
+  routerSessionId?: () => string
 }
 
 /** Invoked after a slot was actually released (Task 8 drains the queue here). */
@@ -293,7 +303,7 @@ export class WorkerManager {
         // A revived Task (ready/failed -> running by the Fast Path) is already
         // `running`; running -> running is illegal and unnecessary.
         if (task.state !== 'running') this.store.transition(taskId, 'running', 'router')
-        const cwd = this.ensureTaskDirectory(taskId)
+        const cwd = await this.ensureTaskDirectory(taskId)
         if (!sessionId) {
           // The workspace root is passed ALONGSIDE the per-task cwd: the session
           // works in its own directory but must belong to a Workspace, or the
@@ -302,7 +312,7 @@ export class WorkerManager {
             taskId,
             this.config.workerPreset,
             cwd,
-            this.resolveWorkspaceRoot(),
+            await this.resolveWorkspaceRoot(),
           )
           // A stop may land while the Host is creating the Session; the
           // assignment link does not exist yet, so cancel the fresh one here.
@@ -492,7 +502,14 @@ export class WorkerManager {
    * `tasks/<id>` under the process cwd, which would put Task directories
    * outside the user's workspace.
    */
-  private resolveWorkspaceRoot(): string {
+  private async resolveWorkspaceRoot(): Promise<string> {
+    // The Router session's cwd is the user's workspace (the ONLY correct
+    // parent for task directories).
+    const routerId = this.deps.routerSessionId?.() ?? ''
+    if (routerId.length > 0) {
+      const cwd = await this.bridge.sessionCwd(routerId)
+      if (cwd !== undefined) return cwd
+    }
     type DirectoryService = { defaultDirectory?: unknown }
     const ctx = this.deps.ctx as unknown as
       | { get?: (name: string) => unknown; workingDirectory?: DirectoryService }
@@ -510,8 +527,8 @@ export class WorkerManager {
     )
   }
 
-  private ensureTaskDirectory(taskId: string): string {
-    const dir = join(this.resolveWorkspaceRoot(), 'tasks', taskId)
+  private async ensureTaskDirectory(taskId: string): Promise<string> {
+    const dir = join(await this.resolveWorkspaceRoot(), 'tasks', taskId)
     mkdirSync(dir, { recursive: true })
     return dir
   }

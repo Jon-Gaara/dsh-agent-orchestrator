@@ -57,6 +57,9 @@ const makeHarness = (opts: { maxWorkers?: number; config?: Partial<PluginConfig>
     inject: vi.fn(async (_sessionId: string, _content: string, _mode?: 'queue' | 'steer') => {}),
     cancel: vi.fn((_sessionId: string) => {}),
     resolveAgent: vi.fn(async (_sessionId: string) => ({})),
+    // The real bridge reads the session header for its cwd; the harness has no
+    // persistence, so the manager falls back to the configured root.
+    sessionCwd: vi.fn(async (_sessionId: string) => undefined),
   }
   const config = makeConfig({ maxWorkers, ...opts.config })
   // The fake Context only answers the one optional-service read WorkerManager
@@ -549,8 +552,10 @@ describe('WorkerManager queue drain (finding #1)', () => {
     // Finish a WITHOUT any onSlotFree wiring — the manager must drain itself.
     h.manager.complete(a.id)
 
-    expect(h.bridge.createWorkerSession).toHaveBeenCalledTimes(2)
-    expect(h.store.getTask(b.id)!.state).toBe('running')
+    await vi.waitFor(() => {
+      expect(h.bridge.createWorkerSession).toHaveBeenCalledTimes(2)
+      expect(h.store.getTask(b.id)!.state).toBe('running')
+    })
     expect(h.store.getTask(c.id)!.state).toBe('pending')
     expect(h.manager.pendingCount()).toBe(1)
   })
@@ -566,12 +571,15 @@ describe('WorkerManager queue drain (finding #1)', () => {
     await h.manager.launch(c.id)
 
     h.manager.complete(a.id)
-    expect(h.store.getTask(b.id)!.state).toBe('running')
+    await vi.waitFor(() => { expect(h.store.getTask(b.id)!.state).toBe('running') })
     h.manager.complete(b.id)
-    expect(h.store.getTask(c.id)!.state).toBe('running')
+    await vi.waitFor(() => { expect(h.store.getTask(c.id)!.state).toBe('running') })
     expect(h.manager.pendingCount()).toBe(0)
     expect(h.slots.runningCount()).toBe(1)
 
+    // `transition(running)` happens BEFORE the session is created, so wait for
+    // the creation calls themselves, not for the state.
+    await vi.waitFor(() => { expect(h.bridge.createWorkerSession).toHaveBeenCalledTimes(3) })
     const started = h.bridge.createWorkerSession.mock.calls.map((call) => call[0])
     expect(started).toEqual([a.id, b.id, c.id])
   })
@@ -596,10 +604,8 @@ describe('WorkerManager queue drain (finding #1)', () => {
 
     h.bridge.createWorkerSession.mockRejectedValue(new Error('unknown agent preset'))
     h.manager.complete(a.id) // drain now launches b, which fails permanently
-    await Promise.resolve()
-    await Promise.resolve()
+    await vi.waitFor(() => { expect(h.store.getTask(b.id)!.state).toBe('failed') })
 
-    expect(h.store.getTask(b.id)!.state).toBe('failed')
     // The failed drain launch released its own slot: the pool is empty again.
     expect(h.slots.runningCount()).toBe(0)
     expect(h.manager.pendingCount()).toBe(0)

@@ -163,6 +163,9 @@ export async function buildRuntime(
     // Observe queued launch failures (MINOR): the entry records every error
     // the manager surfaces, so a drain-failed Task has a visible cause.
     onError: recordError,
+    // Late-bound: the Router session is identified after this object is built,
+    // and its cwd is the workspace every per-task directory belongs to.
+    routerSessionId: () => runtime.routerSessionId,
   })
   runtime.relay = relay
   runtime.workerManager = workerManager

@@ -254,6 +254,12 @@ describe('end-to-end in-memory flow', () => {
     // The first Worker reports ready -> complete() releases the slot and the
     // queued Task starts; the wake's follow-up lands in the fresh session.
     await relay.submit(r.taskId!, { kind: 'ready', summary: '完成', producedAt: Date.now() })
+    // The drain launches the queued Task without being awaited, and resolving
+    // its task directory now awaits the session cwd, so the fresh session
+    // appears a few microtasks later.
+    await vi.waitFor(() => {
+      expect(store.getTask(r2.taskId!)!.assignments[0]?.workerSessionId).toBeDefined()
+    })
     expect(store.getTask(r2.taskId!)!.state).toBe('running')
     const second = store.getTask(r2.taskId!)!.assignments[0].workerSessionId!
     // KNOWN GAP (reported, not redesigned): the wake's follow-up is recorded as

@@ -173,6 +173,34 @@ export class SessionBridge {
    * confirmed by reading the workspace back and is logged either way.
    */
   /**
+   * Read a stored session's working directory.
+   *
+   * The Worker's per-task directory must live INSIDE the user's workspace, and
+   * `workingDirectory.defaultDirectory` is the profile directory (the process
+   * start), not the workspace: building task directories from it put every
+   * Worker session outside every workspace, so the GUI could neither list nor
+   * open them. The session header carries the real cwd.
+   *
+   * @param sessionId - the session to inspect.
+   * @returns its recorded cwd, or undefined when unknown.
+   */
+  async sessionCwd(sessionId: SessionId): Promise<string | undefined> {
+    try {
+      const persistence = (this.ctx as unknown as {
+        sessionPersistence?: {
+          stat?: (id: string) => Promise<{ header?: { cwd?: unknown } } | undefined>
+        }
+      }).sessionPersistence
+      const snapshot = await persistence?.stat?.(sessionId)
+      const cwd = snapshot?.header?.cwd
+      return typeof cwd === 'string' && cwd.length > 0 ? cwd : undefined
+    } catch (error) {
+      debugLog('session: cwd lookup failed', { sessionId, message: String(error) })
+      return undefined
+    }
+  }
+
+  /**
    * Register an EXISTING session with the workspace that owns `root`.
    *
    * Used by the startup backfill: sessions created before this plugin knew
@@ -186,45 +214,55 @@ export class SessionBridge {
     await this.attachToWorkspace(sessionId, root)
   }
 
-  private async attachToWorkspace(sessionId: string, root: string): Promise<void> {
+  private async attachToWorkspace(sessionId: string, hint: string): Promise<void> {
     try {
       // Declared in the plugin's `inject`, so this reads directly. Cordis
-      // rejects reading an undeclared service ("cannot get property ...
-      // without inject"), which is exactly why the first backfill attempt
-      // failed for every session.
+      // rejects reading an undeclared service ('cannot get property ...
+      // without inject').
       const service = (this.ctx as unknown as {
         workspaceRegistry?: {
           resolveByPath?: (path: string) => Promise<unknown>
+          list?: () => { path?: string; attachSession?: (id: string) => Promise<void>; sessionIds?: readonly string[] }[]
         }
       }).workspaceRegistry
-      if (typeof service?.resolveByPath !== 'function') {
-        debugLog('workspace: no registry service', { sessionId, root })
+      if (service === undefined) {
+        debugLog('workspace: no registry service', { sessionId })
         return
       }
-      const workspace = await service.resolveByPath(root) as
+      // Prefer the SESSION's own cwd: the caller's hint may be the process
+      // default (the profile directory), which is registered as no workspace.
+      const cwd = (await this.sessionCwd(sessionId)) ?? hint
+      let workspace = (typeof service.resolveByPath === 'function'
+        ? (await service.resolveByPath(cwd).catch(() => undefined))
+        : undefined) as
         | { attachSession?: (id: string) => Promise<void>; sessionIds?: readonly string[] }
         | undefined
+      if (workspace === undefined && typeof service.list === 'function') {
+        // The per-task directory is a CHILD of the workspace root, so an exact
+        // path lookup misses it; pick the longest registered path that is a
+        // prefix of the session cwd.
+        const candidates = service.list().filter((w) => {
+          const path = typeof w.path === 'string' ? w.path.replace(/[\\/]+$/, '') : ''
+          if (path.length === 0) return false
+          return cwd === path || cwd.startsWith(path + '\\') || cwd.startsWith(path + '/')
+        })
+        candidates.sort((a, b) => String(b.path).length - String(a.path).length)
+        workspace = candidates[0]
+      }
       if (workspace === undefined) {
-        debugLog('workspace: root is not a registered workspace', { sessionId, root })
+        debugLog('workspace: no workspace owns the session cwd', { sessionId, cwd })
         return
       }
       await workspace.attachSession?.(sessionId)
       debugLog('workspace: session attached', {
         sessionId,
+        cwd,
         listed: workspace.sessionIds?.includes(sessionId) === true,
       })
     } catch (error) {
       debugLog('workspace: attach failed', { sessionId, message: String(error) })
     }
   }
-  /**
-   * Deliver a plain string into an arbitrary Session's inbox.
-   *
-   * The string is wrapped as a single `{ type: 'text', text }` content part and
-   * a fresh `requestId` is minted per call, because `SessionPromptRequest`
-   * requires both. `mode` defaults to `'queue'` (never interrupts a running
-   * turn); pass `'steer'` to redirect one.
-   */
   async inject(
     sessionId: SessionId,
     content: string,
