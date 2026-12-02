@@ -36,6 +36,7 @@ import { registerRouterPrompt, registerWorkerPrompt } from './host/prompts.ts'
 import { registerRemote } from './host/remote.ts'
 import { registerPanelRoute } from './host/panel-route.ts'
 import { TaskStore } from './core/store.ts'
+import { decideFastPath } from './core/routing.ts'
 import { debugLog } from './core/debug.ts'
 import { appendFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -85,6 +86,26 @@ const recordError = (error: unknown): void => {
   // `failed` with no visible cause.
   console.error('[dsh-router-worker]', error)
 }
+
+/**
+ * Identities of Router-inbox messages the Fast Path already delivered.
+ *
+ * WHY THIS EXISTS: `agent/inbox/inserted` fires AFTER the message is queued, so
+ * a Fast Path delivery is an EXTRA action — the message still sits in the
+ * Router's inbox and the Router model then judges it too. That is exactly the
+ * observed bug: the user picked a follow-up target, sent a message, and got a
+ * brand-new task, because the Router accepted the message the Fast Path had
+ * already routed. `agent/pre-step` can replace the messages entering a step
+ * (`PreStepDecision`), so messages recorded here are dropped before the Router
+ * ever sees them.
+ */
+const consumedInbox = new Set<string>()
+/** Cap so a long-lived session cannot grow the ledger without bound. */
+const CONSUMED_LIMIT = 256
+
+/** The identity of one pending message, when it carries one. */
+const messageIdOf = (message: unknown): string =>
+  String((message as { id?: unknown } | undefined)?.id ?? '')
 
 export const messageText = (message: unknown): string => {
   const content = (message as { content?: unknown } | undefined)?.content
@@ -302,6 +323,27 @@ export async function apply(
     const text = messageText(payload?.message)
     if (!text) return
     const selected = runtime.selectedTaskId
+    // Pre-judge SYNCHRONOUSLY: the delivery below is async, and the Router's
+    // pre-step can arrive first. Recording the id here guarantees the message is
+    // dropped from the Router's step whichever order they run in.
+    const preview = decideFastPath(text, selected, store)
+    if (preview.kind === 'fan-out') {
+      const messageId = messageIdOf(payload?.message)
+      if (messageId) {
+        consumedInbox.add(messageId)
+        if (consumedInbox.size > CONSUMED_LIMIT) {
+          // Drop the oldest entries; a stale id simply never matches again.
+          const excess = consumedInbox.size - CONSUMED_LIMIT
+          let dropped = 0
+          for (const id of consumedInbox) {
+            if (dropped >= excess) break
+            consumedInbox.delete(id)
+            dropped++
+          }
+        }
+        debugLog('fastpath: claiming inbox message', { messageId, taskId: preview.taskId })
+      }
+    }
     void handleFastPath(text, selected, routerDeps)
       .then((result) => {
         // The selection names the target of the NEXT message only, so ANY
@@ -517,9 +559,30 @@ export async function apply(
   // (no committed preset yet, no scoped services at that instant) is repaired
   // before the step's system prompt is assembled. Every effect is idempotent
   // per session, so repeated firing costs one map lookup.
-  ctx.on('agent/pre-step', (payload, next) => {
-    classifyFromAgent((payload as { agent?: unknown } | undefined)?.agent)
-    return next()
+  ctx.on('agent/pre-step', async (payload, next) => {
+    const p = payload as { agent?: { session?: { id?: unknown } } } | undefined
+    classifyFromAgent(p?.agent)
+    const decision = await next()
+    // Fast Path interception: a message this plugin already delivered to a
+    // Worker must not ALSO be judged by the Router (that double handling is what
+    // created a second task). Drop those messages from the step; when nothing
+    // else is left, reject the step so no model call happens at all.
+    if (consumedInbox.size === 0) return decision
+    const sessionId = String(p?.agent?.session?.id ?? '')
+    if (sessionId !== runtime.routerSessionId) return decision
+    if (decision.kind !== 'enter') return decision
+    const kept = decision.messages.filter((message) => {
+      const id = messageIdOf(message)
+      if (!id || !consumedInbox.has(id)) return true
+      consumedInbox.delete(id)
+      debugLog('fastpath: dropped delivered message from the Router step', { messageId: id })
+      return false
+    })
+    if (kept.length === 0) {
+      debugLog('fastpath: rejected an all-delivered Router step')
+      return { kind: 'reject' }
+    }
+    return { ...decision, messages: kept }
   }, GLOBAL)
 
 

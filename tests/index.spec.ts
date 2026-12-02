@@ -32,8 +32,30 @@ const firePresetSelected = (fake: ReturnType<typeof makeTestCtx>, sessionId: str
  */
 const firePreStep = (fake: ReturnType<typeof makeTestCtx>, agent: unknown): void => {
   const ctx = fake.ctx
+  // The listener is async and returns a decision, so the fire-and-forget call
+  // must swallow the promise (the assertions below read the runtime outcome).
   const next = () => Promise.resolve({ kind: 'continue' })
-  ctx.__listeners.get('agent/pre-step').forEach((fn: any) => fn({ agent }, next))
+  ctx.__listeners.get('agent/pre-step').forEach((fn: any) => { void fn({ agent }, next) })
+}
+
+/**
+ * Run the pre-step chain and return the decision it produced.
+ *
+ * `next` yields the decision the listener chain has reached so far, so a
+ * listener that filters messages is exercised exactly as in a real turn.
+ */
+const runPreStep = async (
+  fake: ReturnType<typeof makeTestCtx>,
+  agent: unknown,
+  messages: unknown[],
+): Promise<any> => {
+  const ctx = fake.ctx
+  let decision: any = { kind: 'enter', messages }
+  const next = () => Promise.resolve(decision)
+  for (const fn of ctx.__listeners.get('agent/pre-step') ?? []) {
+    decision = await fn({ agent }, next)
+  }
+  return decision
 }
 
 describe('plugin entry', () => {
@@ -274,6 +296,60 @@ describe('plugin entry', () => {
       expect(fake.listenerOptions.get(event), `${event} must be global`)
         .toEqual({ global: true })
     }
+  })
+
+  // Regression: the Fast Path is an EXTRA delivery, not a redirect. The message
+  // stayed in the Router's inbox, the Router judged it too, and a NEW task was
+  // created — which made "set as follow-up target" look broken. `pre-step` can
+  // replace the messages entering a step, so a delivered message is dropped
+  // there and an all-delivered step is rejected (no model call at all).
+  it('drops a Fast-Path-delivered message from the Router step', async () => {
+    const fake = await boot()
+    const ctx = fake.ctx
+    const runtime = fake.runtime()!
+    fireAgentCreated(fake, 'router-1')
+
+    const t = runtime.store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    runtime.store.transition(t.id, 'running', 'router')
+    // Arm the panel selection: this is the path the user reported.
+    await ctx.remote.routerWorkerPanel.selectTarget(t.id)
+
+    const fireInbox = (id: string, text: string): void => {
+      ctx.__listeners.get('agent/inbox/inserted').forEach((fn: any) =>
+        fn({
+          agent: { session: { id: 'router-1' } },
+          message: { role: 'user', source: { kind: 'user' }, id, content: [{ type: 'text', text }] },
+        }))
+    }
+    const workerPrompts = (): number => ((ctx.sessionController.prompt as any).mock.calls as any[])
+      .filter(([r]: any[]) => r.sessionId?.startsWith?.('sess-')).length
+
+    fireInbox('m-delivered', '创建 smoke13.txt，内容写 hello')
+    await vi.waitFor(() => { expect(workerPrompts()).toBeGreaterThan(0) })
+
+    const agent = { session: { id: 'router-1' }, ctx: fake.agentCtxFor('router-1') }
+    const own = { id: 'm-delivered', role: 'user', source: { kind: 'user' }, content: [] }
+    const other = { id: 'm-other', role: 'user', source: { kind: 'user' }, content: [] }
+
+    // The delivered message alone leaves nothing for the Router: reject the step
+    // so the model is never asked (that ask is what created a second task).
+    const onlyDelivered = await runPreStep(fake, agent, [own])
+    expect(onlyDelivered.kind).toBe('reject')
+
+    // A mixed batch keeps the undelivered message and drops only the delivered one.
+    // The Task stays `running` (a delivery does not end it), so the selection
+    // is armed again without a state change.
+    await ctx.remote.routerWorkerPanel.selectTarget(t.id)
+    fireInbox('m-delivered-2', `@${t.id} 再补两句`)
+    await vi.waitFor(() => { expect(workerPrompts()).toBeGreaterThan(1) })
+    const delivered2 = { id: 'm-delivered-2', role: 'user', source: { kind: 'user' }, content: [] }
+    const mixed = await runPreStep(fake, agent, [delivered2, other])
+    expect(mixed.kind).toBe('enter')
+    expect(mixed.messages.map((m: any) => m.id)).toEqual(['m-other'])
+
+    // A message the Fast Path never touched passes through unchanged.
+    const untouched = await runPreStep(fake, agent, [other])
+    expect(untouched.messages.map((m: any) => m.id)).toEqual(['m-other'])
   })
 
   it('the panel selection becomes the Fast Path target', async () => {
