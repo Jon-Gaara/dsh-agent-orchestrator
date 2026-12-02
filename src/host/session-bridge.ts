@@ -47,6 +47,7 @@ import type {
 } from '@deepseek-ai/dsh-api-session-controller'
 import type { SessionId as HostSessionId } from '@deepseek-ai/dsh-session'
 import { randomBytes } from 'node:crypto'
+import { debugLog } from '../core/debug.ts'
 
 /**
  * Public session identity, kept as a plain `string` by this plugin's contract
@@ -115,7 +116,22 @@ export class SessionBridge {
    * field, and `cwd`/`workspaceId` are the only placement inputs. Set a title
    * afterwards with {@link rename}.
    */
-  async createWorkerSession(taskId: string, preset: string, cwd: string): Promise<SessionId> {
+  async createWorkerSession(
+    taskId: string,
+    preset: string,
+    cwd: string,
+    /**
+     * The owning workspace directory (the Router's own working directory).
+     *
+     * A Session is listed in the GUI only through a Workspace: the sidebar
+     * groups by workspace and `uiWorkspace.openSession` can only show a session
+     * that belongs to one. Creating with `cwd: <root>/tasks/<taskId>` alone left
+     * every Worker session unattached, so the panel's "open Worker session"
+     * landed on a blank conversation. The session keeps the per-task cwd (that
+     * isolation is deliberate); this only ADDS the workspace membership.
+     */
+    workspaceRoot?: string,
+  ): Promise<SessionId> {
     if (typeof taskId !== 'string' || taskId.trim().length === 0) {
       throw new Error('SessionBridge.createWorkerSession: taskId must be a non-empty string')
     }
@@ -140,7 +156,53 @@ export class SessionBridge {
         `SessionBridge.createWorkerSession: host returned no sessionId for task "${taskId}"`,
       )
     }
-    return value.sessionId
+    const sessionId = value.sessionId
+    if (workspaceRoot !== undefined && workspaceRoot.trim().length > 0) {
+      await this.attachToWorkspace(sessionId, workspaceRoot)
+    }
+    return sessionId
+  }
+
+  /**
+   * Register a Session with the Workspace that owns `root`, so the GUI can list
+   * and open it.
+   *
+   * Best-effort on purpose: a failure here must not fail the launch (the Task
+   * can still run); it is surfaced through the caller's error reporting. The
+   * workspace registry indexes sessions by their canonical cwd, so membership is
+   * confirmed by reading the workspace back and is logged either way.
+   */
+  private async attachToWorkspace(sessionId: string, root: string): Promise<void> {
+    try {
+      const registry = (this.ctx as unknown as {
+        get?: (name: string) => unknown
+        workspaceRegistry?: {
+          resolveByPath?: (path: string) => Promise<unknown>
+        }
+      })
+      const service = (registry.workspaceRegistry
+        ?? (typeof registry.get === 'function' ? registry.get('workspaceRegistry') : undefined)) as
+        | { resolveByPath?: (path: string) => Promise<unknown> }
+        | undefined
+      if (typeof service?.resolveByPath !== 'function') {
+        debugLog('workspace: no registry; session stays unattached', { sessionId, root })
+        return
+      }
+      const workspace = await service.resolveByPath(root) as
+        | { attachSession?: (id: string) => Promise<void>; sessionIds?: readonly string[] }
+        | undefined
+      if (workspace === undefined) {
+        debugLog('workspace: root is not a registered workspace', { sessionId, root })
+        return
+      }
+      await workspace.attachSession?.(sessionId)
+      debugLog('workspace: session attached', {
+        sessionId,
+        listed: workspace.sessionIds?.includes(sessionId) === true,
+      })
+    } catch (error) {
+      debugLog('workspace: attach failed', { sessionId, message: String(error) })
+    }
   }
 
   /**

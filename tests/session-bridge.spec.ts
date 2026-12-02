@@ -270,4 +270,43 @@ describe('SessionBridge.rename (title, since create has no title field)', () => 
 
     expect(controller.rename).toHaveBeenCalledWith({ sessionId: 'sess-1', title: 'Worker task-a' })
   })
+
+  // A Worker session is listed in the GUI only through a Workspace. Creating it
+  // with the per-task cwd alone left every Worker session unattached, so the
+  // panel's "open Worker session" opened a blank conversation.
+  it('attaches a new worker session to the owning workspace', async () => {
+    const attachSession = vi.fn(async (_id: string) => undefined)
+    const sessionIds: string[] = []
+    const workspace = {
+      attachSession: async (id: string) => {
+        await attachSession(id)
+        sessionIds.push(id)
+      },
+      get sessionIds() { return sessionIds },
+    }
+    const resolveByPath = vi.fn(async () => workspace)
+    const ctx = {
+      sessionController: { create: vi.fn(async () => ({ sessionId: 'sess-new' })) },
+      get: (name: string) => (name === 'workspaceRegistry' ? { resolveByPath } : undefined),
+    } as never
+
+    const bridge = new SessionBridge(ctx)
+    const id = await bridge.createWorkerSession('task-1', 'preset-w', 'C:/ws/tasks/task-1', 'C:/ws')
+    expect(id).toBe('sess-new')
+    expect(resolveByPath).toHaveBeenCalledWith('C:/ws')
+    expect(attachSession).toHaveBeenCalledWith('sess-new')
+
+    // No workspace root supplied: nothing to attach (older callers/tests).
+    resolveByPath.mockClear()
+    await bridge.createWorkerSession('task-2', 'preset-w', 'C:/ws/tasks/task-2')
+    expect(resolveByPath).not.toHaveBeenCalled()
+
+    // A failing registry must NOT fail the launch.
+    const broken = {
+      sessionController: { create: vi.fn(async () => ({ sessionId: 'sess-3' })) },
+      get: () => ({ resolveByPath: async () => { throw new Error('registry down') } }),
+    } as never
+    await expect(new SessionBridge(broken).createWorkerSession('task-3', 'p', 'C:/ws/tasks/3', 'C:/ws'))
+      .resolves.toBe('sess-3')
+  })
 })

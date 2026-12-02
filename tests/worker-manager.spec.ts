@@ -210,10 +210,14 @@ describe('WorkerManager.launch', () => {
 
     await manager.launch(t.id)
 
+    // The 4th argument is the OWNING workspace root: the session works in its
+    // own per-task directory but must belong to a Workspace, or the GUI cannot
+    // list it and the panel cannot open its transcript.
     expect(bridge.createWorkerSession).toHaveBeenCalledWith(
       t.id,
       'dsh-router-worker-worker',
       join(root, 'tasks', t.id),
+      root,
     )
   })
 

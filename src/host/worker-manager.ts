@@ -295,10 +295,14 @@ export class WorkerManager {
         if (task.state !== 'running') this.store.transition(taskId, 'running', 'router')
         const cwd = this.ensureTaskDirectory(taskId)
         if (!sessionId) {
+          // The workspace root is passed ALONGSIDE the per-task cwd: the session
+          // works in its own directory but must belong to a Workspace, or the
+          // GUI cannot list it and the panel cannot open its transcript.
           const created = await this.bridge.createWorkerSession(
             taskId,
             this.config.workerPreset,
             cwd,
+            this.resolveWorkspaceRoot(),
           )
           // A stop may land while the Host is creating the Session; the
           // assignment link does not exist yet, so cancel the fresh one here.
