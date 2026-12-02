@@ -45,6 +45,7 @@ import { setReact } from './client/panel.tsx'
 import { LOCALE_NS, en, zh, type PanelKey } from './client/locale.ts'
 import { openWorker, selectTarget, snapshot, stopTask, viewReport, viewSource } from './client/api.ts'
 import type { ClientContext } from './client/types-client.ts'
+import { PANEL_CSS, STYLE_ELEMENT_ID } from './client/styles.ts'
 
 /** The panel id / main-slot key of this package. */
 const PANEL_ID = 'super-agent'
@@ -119,6 +120,17 @@ function registerModule(): void {
          */
         apply(ctx: ClientContext): void {
           contextRef.ctx = ctx
+
+          // 0. Stylesheet. The bundle is one flat classic script, so nothing
+          //    else would ever load our CSS; without this the panel renders
+          //    unstyled (which is how it looked before).
+          if (typeof document !== 'undefined' && document.getElementById(STYLE_ELEMENT_ID) === null) {
+            const style = document.createElement('style')
+            style.id = STYLE_ELEMENT_ID
+            style.textContent = PANEL_CSS
+            document.head.appendChild(style)
+            ctx.effect?.(() => () => { style.remove() }, 'dsh-router-worker: styles')
+          }
 
           // 1. Dictionaries (one namespace, both shipped locales).
           ctx.effect?.(() => ctx.locale.register(LOCALE_NS, { en, zh }), 'dsh-router-worker: dictionaries')

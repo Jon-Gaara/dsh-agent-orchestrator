@@ -157,13 +157,21 @@ export function Panel(props: PanelProps): ReactElement {
 
   const rows = tasks.map((task) => {
     const needsHuman = deriveNeedsHuman(task)
+    const state = String(task.state)
     const children: unknown[] = [
       h(
         'div',
         { key: 'head', className: 'dsrw-task-head' },
+        // A status dot carries the state colour; the state TEXT stays for
+        // accessibility and for the tests that read the rendered words.
+        h('span', {
+          key: 'dot',
+          className: `dsrw-dot dsrw-dot-${state}`,
+          'aria-hidden': 'true',
+        }),
         h('span', { key: 'id', className: 'dsrw-task-id' }, task.id),
-        h('span', { key: 'type', className: 'dsrw-task-type' }, task.type),
-        h('span', { key: 'state', className: 'dsrw-task-state' }, task.state),
+        h('span', { key: 'type', className: 'dsrw-badge dsrw-badge-type' }, task.type),
+        h('span', { key: 'state', className: `dsrw-badge dsrw-badge-state dsrw-badge-${state}` }, state),
         h('span', { key: 'elapsed', className: 'dsrw-task-elapsed' }, formatElapsed(task.elapsedMs)),
       ),
       task.workerSessionId === undefined
@@ -171,21 +179,22 @@ export function Panel(props: PanelProps): ReactElement {
         : h(
             'div',
             { key: 'worker', className: 'dsrw-task-worker' },
-            `${t('task.workerSession')}: ${task.workerSessionId}`,
+            h('span', { key: 'k', className: 'dsrw-key' }, t('task.workerSession')),
+            h('code', { key: 'v', className: 'dsrw-mono' }, task.workerSessionId),
           ),
       task.summary === undefined
         ? null
         : h(
             'div',
             { key: 'summary', className: 'dsrw-task-summary' },
-            task.summary,
+            h('span', { key: 'text', className: 'dsrw-summary-text' }, task.summary),
             task.truncated === true
               ? h(
                   'button',
                   {
                     key: 'more',
                     type: 'button',
-                    className: 'dsrw-action',
+                    className: 'dsrw-action dsrw-action-inline',
                     // IMPORTANT #11: the truncated affordance shows the FULL
                     // REPORT SUMMARY (viewReport), never the original request.
                     onClick: () => { void actions.viewReport(task.id) },
@@ -200,7 +209,8 @@ export function Panel(props: PanelProps): ReactElement {
         : h(
             'div',
             { key: 'report', className: 'dsrw-task-source' },
-            `${t('task.fullReport')}: ${reports[task.id]}`,
+            h('span', { key: 'k', className: 'dsrw-key' }, t('task.fullReport')),
+            h('span', { key: 'v', className: 'dsrw-source-text' }, reports[task.id]),
           ),
       // The original request, once fetched: READ-ONLY text. It is never a
       // button that would trigger a mutating action.
@@ -209,7 +219,8 @@ export function Panel(props: PanelProps): ReactElement {
         : h(
             'div',
             { key: 'source', className: 'dsrw-task-source' },
-            `${t('task.viewSource')}: ${sources[task.id]}`,
+            h('span', { key: 'k', className: 'dsrw-key' }, t('task.viewSource')),
+            h('span', { key: 'v', className: 'dsrw-source-text' }, sources[task.id]),
           ),
       h(
         'div',
@@ -232,39 +243,54 @@ export function Panel(props: PanelProps): ReactElement {
     )
   })
 
+  // One metric cell. The label keeps its trailing ": " and the value is a
+  // separate node so the number can be emphasized without changing the text a
+  // reader (or a test) sees.
+  const metric = (key: string, label: string, value: string, extra?: string, title?: string) =>
+    h(
+      'div',
+      { key, className: extra === undefined ? 'dsrw-metric' : `dsrw-metric ${extra}`, ...(title === undefined ? {} : { title }) },
+      h('span', { key: 'l', className: 'dsrw-metric-label' }, `${label}: `),
+      h('span', { key: 'v', className: 'dsrw-metric-value' }, value),
+    )
+
   const header = h(
     'header',
     { className: 'dsrw-header' },
-    h('h1', { key: 'title', className: 'dsrw-title' }, t('panel.title'),
-      // BUILD MARKER: proves at a glance which Client bundle the browser is
-      // running. Without it a stale bundle is indistinguishable from a broken
-      // Remote: both render the empty panel.
-      h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b2')),
+    h(
+      'div',
+      { key: 'top', className: 'dsrw-header-top' },
+      h('h1', { key: 'title', className: 'dsrw-title' }, t('panel.title'),
+        // BUILD MARKER: proves at a glance which Client bundle the browser is
+        // running. Without it a stale bundle is indistinguishable from a broken
+        // transport: both render the empty panel.
+        h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b2')),
+    ),
     h(
       'div',
       { key: 'stats', className: 'dsrw-stats' },
-      // IMPORTANT #8: the Host now supplies LIVE counts (running/queued from
-      // WorkerSlots/WorkerManager); when they are 0-and-maxWorkers-0 the
-      // counts are genuinely unavailable and the panel says so instead of
-      // pretending. `running` counts NORMAL slots only (documented meaning).
-      h(
-        'span',
-        { key: 'running', className: 'dsrw-stat', title: t('panel.slotsUnavailable') },
-        snapshot.maxWorkers > 0
-          ? `${t('panel.running')}: ${snapshot.running} / ${snapshot.maxWorkers}`
-          : `${t('panel.running')}: — / ${snapshot.maxWorkers}`,
+      // IMPORTANT #8: the Host supplies LIVE counts (running/queued from
+      // WorkerSlots/WorkerManager); when maxWorkers is 0 the counts are
+      // genuinely unavailable and the panel says so instead of pretending.
+      metric(
+        'running',
+        t('panel.running'),
+        snapshot.maxWorkers > 0 ? `${snapshot.running} / ${snapshot.maxWorkers}` : `— / ${snapshot.maxWorkers}`,
+        undefined,
+        t('panel.slotsUnavailable'),
       ),
-      h(
-        'span',
-        { key: 'queued', className: 'dsrw-stat', title: t('panel.slotsUnavailable') },
-        snapshot.maxWorkers > 0
-          ? `${t('panel.queued')}: ${snapshot.queued}`
-          : `${t('panel.queued')}: —`,
+      metric(
+        'queued',
+        t('panel.queued'),
+        snapshot.maxWorkers > 0 ? String(snapshot.queued) : '—',
+        undefined,
+        t('panel.slotsUnavailable'),
       ),
-      h(
-        'span',
-        { key: 'needs', className: 'dsrw-stat dsrw-stat-needs-human' },
-        `${t('panel.needsHuman')}: ${snapshot.needsHuman}`,
+      metric(
+        'needs',
+        t('panel.needsHuman'),
+        String(snapshot.needsHuman),
+        snapshot.needsHuman > 0 ? 'dsrw-metric-needs-human' : 'dsrw-metric-quiet',
       ),
     ),
   )
