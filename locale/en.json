@@ -5,6 +5,7 @@
   "panel.needsHuman": "Needs you",
   "panel.slotsUnavailable": "live slot count unavailable",
   "panel.empty": "No tasks yet.",
+  "panel.offline": "Cannot reach the Host (Super Agent backend not loaded). Check the plugin is enabled.",
   "panel.maxWorkers": "Max workers",
   "task.openWorker": "Open Worker session",
   "task.selectTarget": "Set as follow-up target",

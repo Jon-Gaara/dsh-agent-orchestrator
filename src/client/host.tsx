@@ -63,6 +63,9 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
   const [snapshot, setSnapshot] = R.useState<PanelSnapshot>(EMPTY_SNAPSHOT)
   const [sources, setSources] = R.useState<SourceMap>({})
   const [reports, setReports] = R.useState<SourceMap>({})
+  // Whether the last pull FAILED. A panel that cannot reach the Host must say
+  // so; showing "no tasks yet" for a broken transport hides the real problem.
+  const [offline, setOffline] = R.useState(false)
 
   R.useEffect(() => {
     let alive = true
@@ -70,7 +73,9 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
       void props.load().then((next) => {
         // The setter is what makes the panel REACTIVE: the resolved snapshot
         // re-renders the panel instead of dying in a closure.
-        if (alive && next !== null) setSnapshot(next)
+        if (!alive) return
+        setOffline(next === null)
+        if (next !== null) setSnapshot(next)
       })
     }
     pull()
@@ -111,6 +116,7 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
     actions,
     sources,
     reports,
+    offline,
     ...(props.t !== undefined ? { t: props.t } : {}),
   }) as ReactElement
 }

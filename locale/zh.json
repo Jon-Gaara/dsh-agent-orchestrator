@@ -5,6 +5,7 @@
   "panel.needsHuman": "待人工决定",
   "panel.slotsUnavailable": "实时槽位数不可用",
   "panel.empty": "还没有任务。",
+  "panel.offline": "无法连接 Host（Super Agent 后端未加载）。请检查插件是否已启用。",
   "panel.maxWorkers": "最大并发",
   "task.openWorker": "打开 Worker 会话",
   "task.selectTarget": "设为追问目标",

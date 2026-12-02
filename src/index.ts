@@ -258,7 +258,12 @@ export async function apply(
   ]
   for (const def of toolDefs) ctx.effect(() => ctx.tools.register(def))
 
-  ctx.effect(() => registerRemote(ctx, {
+  ctx.effect(() => {
+    // The Client reaches this only when the service is actually mounted; a
+    // registration failure is otherwise invisible (the panel just shows an
+    // empty list), so it is recorded and rethrown.
+    try {
+      const dispose = registerRemote(ctx, {
     store,
     cfg,
     // IMPORTANT #8: the LIVE slot counters the panel shows. `runningCount()`
@@ -271,7 +276,14 @@ export async function apply(
       // each rejection instead of leaving it unhandled.
       workerManager.stop(taskId, 'human')
     },
-  }))
+      })
+      debugLog('remote: routerWorkerPanel registered')
+      return dispose
+    } catch (error) {
+      debugLog('remote: registration threw', { message: String(error) })
+      throw error
+    }
+  })
   // Queued tasks are drained by WorkerManager itself; queue drain runs before
   // listeners, and the panel reads its snapshot on demand through its own
   // Remote method, so a refresh here would be redundant — the notification is

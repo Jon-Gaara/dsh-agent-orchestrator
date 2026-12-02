@@ -128,7 +128,15 @@ export interface PanelProps {
    * The FULL report summaries fetched so far, keyed by task id (IMPORTANT
    * #11) — what the truncated-summary affordance shows.
    */
-  reports?: Record<string, string>
+  reports?: Record<string, string>
+  /**
+   * True when the last Host pull FAILED (the Remote surface is unreachable).
+   *
+   * Without this the panel shows "no tasks yet" for both "the plugin has not
+   * run anything" and "the Client cannot reach the Host" — the second is a
+   * broken install and must not look like an empty, healthy panel.
+   */
+  offline?: boolean
 }
 
 /**
@@ -259,7 +267,11 @@ export function Panel(props: PanelProps): ReactElement {
 
   const list =
     rows.length === 0
-      ? h('p', { className: 'dsrw-empty' }, t('panel.empty'))
+      ? h(
+          'p',
+          { className: props.offline === true ? 'dsrw-empty dsrw-offline' : 'dsrw-empty' },
+          props.offline === true ? t('panel.offline') : t('panel.empty'),
+        )
       : h('ul', { className: 'dsrw-tasks' }, ...rows)
 
   return h('section', { className: 'dsrw-panel' }, header, list) as ReactElement
