@@ -136,7 +136,15 @@ export interface PanelProps {
    * run anything" and "the Client cannot reach the Host" — the second is a
    * broken install and must not look like an empty, healthy panel.
    */
-  offline?: boolean
+  offline?: boolean
+  /**
+   * The task currently chosen as the follow-up target, if any.
+   *
+   * The Host only remembers it (the next message routed by the Fast Path goes to
+   * that Worker); without this prop the click had NO visible effect at all, so
+   * the panel looked broken.
+   */
+  selectedTaskId?: string
 }
 
 /**
@@ -172,8 +180,11 @@ export function Panel(props: PanelProps): ReactElement {
         h('span', { key: 'id', className: 'dsrw-task-id' }, task.id),
         h('span', { key: 'type', className: 'dsrw-badge dsrw-badge-type' }, task.type),
         h('span', { key: 'state', className: `dsrw-badge dsrw-badge-state dsrw-badge-${state}` }, state),
-        h('span', { key: 'elapsed', className: 'dsrw-task-elapsed' }, formatElapsed(task.elapsedMs)),
-      ),
+        h('span', { key: 'elapsed', className: 'dsrw-task-elapsed' }, formatElapsed(task.elapsedMs)),
+      ),
+      props.selectedTaskId === task.id
+        ? h('div', { key: 'selected', className: 'dsrw-selected-note' }, t('task.selected'))
+        : null,
       task.workerSessionId === undefined
         ? null
         : h(
@@ -226,7 +237,16 @@ export function Panel(props: PanelProps): ReactElement {
         'div',
         { key: 'actions', className: 'dsrw-task-actions' },
         button('task.openWorker', () => { void actions.openWorker(task.id) }),
-        button('task.selectTarget', () => { void actions.selectTarget(task.id) }),
+        h(
+          'button',
+          {
+            key: 'select',
+            type: 'button',
+            className: props.selectedTaskId === task.id ? 'dsrw-action dsrw-action-on' : 'dsrw-action',
+            onClick: () => { void actions.selectTarget(task.id) },
+          },
+          props.selectedTaskId === task.id ? t('task.selected') : t('task.selectTarget'),
+        ),
         button('task.stop', () => { void actions.stopTask(task.id) }),
         button('task.viewSource', () => { void actions.viewSource(task.id) }),
       ),
@@ -235,7 +255,11 @@ export function Panel(props: PanelProps): ReactElement {
       'li',
       {
         key: task.id,
-        className: needsHuman ? 'dsrw-task dsrw-task-needs-human' : 'dsrw-task',
+        className: [
+          'dsrw-task',
+          needsHuman ? 'dsrw-task-needs-human' : '',
+          props.selectedTaskId === task.id ? 'dsrw-task-selected' : '',
+        ].filter(Boolean).join(' '),
         'data-task-id': task.id,
         'data-needs-human': needsHuman ? 'true' : 'false',
       },

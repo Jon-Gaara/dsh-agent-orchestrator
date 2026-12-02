@@ -66,6 +66,9 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
   // Whether the last pull FAILED. A panel that cannot reach the Host must say
   // so; showing "no tasks yet" for a broken transport hides the real problem.
   const [offline, setOffline] = R.useState(false)
+  // The follow-up target the user picked. Mirrored locally so the panel can
+  // show WHICH task the next message will reach — the Host only stores it.
+  const [selectedTaskId, setSelectedTaskId] = R.useState<string | undefined>(undefined)
 
   R.useEffect(() => {
     let alive = true
@@ -99,6 +102,12 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
 
   const actions: PanelActions = {
     ...props.actions,
+    // The click must visibly take effect: the Host only stores the target, so
+    // the panel mirrors it to highlight the card and relabel the button.
+    selectTarget: (taskId: string) => {
+      setSelectedTaskId(taskId)
+      props.actions.selectTarget(taskId)
+    },
     // The original request is READ-ONLY: it is fetched, never aliased to a
     // mutating action (the review's IMPORTANT #2).
     viewSource: (taskId: string) => {
@@ -126,6 +135,7 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
     sources,
     reports,
     offline,
+    selectedTaskId,
     ...(props.t !== undefined ? { t: props.t } : {}),
   }) as ReactElement
 }

@@ -156,37 +156,36 @@ export const PANEL_CSS = `/*
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--dsw-alias-state-idle-primary);
+  /* The colour is set per state below. A literal fallback follows every token
+     because a token that is absent in the active theme would otherwise leave
+     the dot transparent — which is exactly how it looked (an invisible dot). */
+  background: #94a3b8;
 }
 
 .dsrw-dot-running {
-  background: var(--dsw-alias-brand-primary);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent);
+  background: var(--dsw-alias-brand-primary, #3b82f6);
 }
 
 .dsrw-dot-pending,
 .dsrw-dot-waiting {
-  background: var(--dsw-alias-state-warn-primary);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-warn-primary) 18%, transparent);
+  background: var(--dsw-alias-state-warn-primary, #f59e0b);
 }
 
 .dsrw-dot-ready {
-  background: var(--dsw-alias-state-success-primary);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-success-primary) 18%, transparent);
+  background: var(--dsw-alias-state-success-primary, #22c55e);
 }
 
 .dsrw-dot-blocked {
-  background: var(--dsw-alias-state-warn-primary);
+  background: var(--dsw-alias-state-warn-primary, #f59e0b);
 }
 
 .dsrw-dot-failed {
-  background: var(--dsw-alias-state-error-primary);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-error-primary) 18%, transparent);
+  background: var(--dsw-alias-state-error-primary, #ef4444);
 }
 
+/* A stopped Task is finished and neutral: grey, still fully visible. */
 .dsrw-dot-stopped {
-  background: var(--dsw-alias-state-idle-primary);
-  opacity: 0.6;
+  background: var(--dsw-alias-label-tertiary, #94a3b8);
 }
 
 .dsrw-task-id {
@@ -212,29 +211,27 @@ export const PANEL_CSS = `/*
   text-transform: lowercase;
 }
 
+/* State badges take their state colour for both text and border; the border
+   follows \`currentColor\` so no colour-mix or extra variable is needed. */
 .dsrw-badge-running {
-  color: var(--dsw-alias-brand-primary);
-  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 35%, transparent);
-  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent);
+  color: var(--dsw-alias-brand-primary, #3b82f6);
+  border-color: currentColor;
 }
 
 .dsrw-badge-ready {
-  color: var(--dsw-alias-state-success-primary);
-  border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 35%, transparent);
-  background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 10%, transparent);
+  color: var(--dsw-alias-state-success-primary, #22c55e);
+  border-color: currentColor;
 }
 
 .dsrw-badge-waiting,
 .dsrw-badge-blocked {
-  color: var(--dsw-alias-state-warn-primary);
-  border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 35%, transparent);
-  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, transparent);
+  color: var(--dsw-alias-state-warn-primary, #f59e0b);
+  border-color: currentColor;
 }
 
 .dsrw-badge-failed {
-  color: var(--dsw-alias-state-error-primary);
-  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 35%, transparent);
-  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent);
+  color: var(--dsw-alias-state-error-primary, #ef4444);
+  border-color: currentColor;
 }
 
 .dsrw-task-elapsed {
@@ -347,4 +344,21 @@ export const PANEL_CSS = `/*
 .dsrw-offline {
   border-color: var(--dsw-alias-state-error-primary);
   color: var(--dsw-alias-state-error-primary);
-}`
+}
+/* A task chosen as the follow-up target: the next message goes to its Worker. */
+.dsrw-task-selected {
+  border-color: var(--dsw-alias-brand-primary, #3b82f6);
+  box-shadow: 0 0 0 1px var(--dsw-alias-brand-primary, #3b82f6) inset;
+}
+
+.dsrw-selected-note {
+  flex: none;
+  font-size: 11px;
+  color: var(--dsw-alias-brand-primary, #3b82f6);
+}
+
+.dsrw-action-on {
+  border-color: var(--dsw-alias-brand-primary, #3b82f6);
+  color: var(--dsw-alias-brand-primary, #3b82f6);
+}
+`

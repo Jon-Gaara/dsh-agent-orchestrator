@@ -9,6 +9,7 @@
   "panel.maxWorkers": "Max workers",
   "task.openWorker": "Open Worker session",
   "task.selectTarget": "Set as follow-up target",
+  "task.selected": "Follow-up target set",
   "task.stop": "Stop",
   "task.viewSource": "View original request",
   "task.fullReport": "Full report",

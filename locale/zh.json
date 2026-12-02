@@ -9,6 +9,7 @@
   "panel.maxWorkers": "最大并发",
   "task.openWorker": "打开 Worker 会话",
   "task.selectTarget": "设为追问目标",
+  "task.selected": "已设为追问目标",
   "task.stop": "停止",
   "task.viewSource": "查看原始请求",
   "task.fullReport": "完整报告",
