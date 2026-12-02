@@ -275,6 +275,9 @@ export async function apply(
       // each rejection instead of leaving it unhandled.
       workerManager.stop(taskId, 'human')
     },
+    // A Worker session with no live Agent is archived or released: its
+    // transcript would open empty, so the panel disables the action.
+    isSessionLive: (sessionId) => agentsOf?.get?.(sessionId) !== undefined,
       })
       debugLog('remote: routerWorkerPanel registered')
       // The HTTP route is what the browser actually uses (see panel-route.ts).
@@ -284,6 +287,9 @@ export async function apply(
         liveCounts: () => ({ running: slots.runningCount(), queued: workerManager.pendingCount() }),
         onSelectTarget: (taskId) => { runtime.selectedTaskId = taskId },
         onStopTask: (taskId) => { workerManager.stop(taskId, 'human') },
+        // A Worker session with no live Agent is archived or released: its
+        // transcript would open empty, so the panel disables the action.
+        isSessionLive: (sessionId) => agentsOf?.get?.(sessionId) !== undefined,
       })
       return () => {
         try { dispose() } finally { disposeRoute() }

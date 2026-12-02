@@ -6,6 +6,8 @@ import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { deriveNeedsHuman, formatElapsed, orderTasks, Panel } from '../src/client/panel.tsx'
+import { makeSnapshot } from '../src/host/remote.ts'
+import { TaskStore } from '../src/core/store.ts'
 import { setReact } from '../src/client/react.ts'
 import { PanelContainer } from '../src/client/host.tsx'
 import { en, zh } from '../src/client/locale.ts'
@@ -136,7 +138,15 @@ describe('Panel render', () => {
   // (nothing to deliver to). Both controls must be disabled and say why, instead
   // of looking actionable and doing nothing.
   it('disables stop and target on a stopped task, with the reason', async () => {
-    const row = task({ id: 't-stopped', state: 'stopped', summary: 'done' })
+    // The session is still live here: a finished Task keeps its transcript, so
+    // opening it stays useful even though stop/target do not apply.
+    const row = task({
+      id: 't-stopped',
+      state: 'stopped',
+      summary: 'done',
+      workerSessionId: 'sess-done',
+      workerSessionLive: true,
+    })
     const { container, actions, root } = await mount(baseSnapshot([row]))
 
     const disabled = Array.from(container.querySelectorAll('button'))
@@ -192,6 +202,32 @@ describe('Panel render', () => {
     expect(openWorkerSession).toHaveBeenCalledWith('sess-w-1')
     // The Host call is the fallback only; the navigator took the click.
     expect(actions.openWorker).not.toHaveBeenCalled()
+    await act(async () => root.unmount())
+  })
+
+  // An archived/ released Worker session has no live Agent, and opening it shows
+  // an empty conversation — so the action must not be offered at all. An
+  // UNANSWERED liveness question (`undefined`) must NOT disable the row.
+  it('disables open-worker only when the session is known to be gone', async () => {
+    const gone = task({ id: 't-gone', state: 'ready', workerSessionId: 'sess-gone', workerSessionLive: false })
+    const unknown = task({ id: 't-unknown', state: 'ready', workerSessionId: 'sess-unknown' })
+    const { container, actions, root } = await mount(baseSnapshot([gone, unknown]))
+
+    const rows = Array.from(container.querySelectorAll('li[data-task-id]'))
+    const buttonIn = (taskId: string): HTMLButtonElement => {
+      const row = rows.find((li) => li.getAttribute('data-task-id') === taskId)!
+      return Array.from(row.querySelectorAll('button'))
+        .find((b) => b.textContent === '打开 Worker 会话') as HTMLButtonElement
+    }
+
+    expect(buttonIn('t-gone').disabled, 'a closed session must not be openable').toBe(true)
+    expect(buttonIn('t-gone').title).toBe('会话已结束，无法打开')
+    expect(buttonIn('t-unknown').disabled, 'an unanswered question keeps the action').toBe(false)
+
+    buttonIn('t-gone').click()
+    expect(actions.openWorker).not.toHaveBeenCalled()
+    buttonIn('t-unknown').click()
+    expect(actions.openWorker).toHaveBeenCalledWith('t-unknown', 'sess-unknown')
     await act(async () => root.unmount())
   })
 
@@ -364,5 +400,28 @@ describe('api', () => {
       },
     }
     expect(await fetchViewSource(ctx, 't1')).toBeNull()
+  })
+
+  // The Host half decides whether a Worker transcript is still openable. The
+  // flag must be present when the predicate answers and ABSENT when it does
+  // not — the panel disables on `false`, but treats `undefined` as unknown.
+  it('reports worker-session liveness only when the Host can answer', () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    // Replace whatever createTask seeded so the FIRST assignment is the one
+    // the projection reads (`task.assignments[0]`).
+    t.assignments.length = 0
+    t.assignments.push({ id: 'a1', taskId: t.id, state: 'running', workerSessionId: 'sess-live' } as never)
+    const cfg = { maxWorkers: 2 } as never
+
+    const withAnswer = makeSnapshot(store, cfg, undefined, (id) => id === 'sess-live')
+    expect(withAnswer.tasks[0].workerSessionLive).toBe(true)
+
+    const closed = makeSnapshot(store, cfg, undefined, () => false)
+    expect(closed.tasks[0].workerSessionLive).toBe(false)
+
+    // No predicate: unknown, not closed.
+    const unknown = makeSnapshot(store, cfg)
+    expect('workerSessionLive' in unknown.tasks[0]).toBe(false)
   })
 })

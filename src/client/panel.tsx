@@ -194,7 +194,8 @@ export function Panel(props: PanelProps): ReactElement {
     // to the Router, which creates a NEW task — which reads as a bug).
     const selectable = state !== 'stopped'
     // Stop is only meaningful while the Task can still run.
-    const stoppable = state !== 'stopped'
+    const stoppable = state !== 'stopped'
+    const openable = task.workerSessionId !== undefined && task.workerSessionLive !== false
     const children: unknown[] = [
       h(
         'div',
@@ -265,9 +266,16 @@ export function Panel(props: PanelProps): ReactElement {
       h(
         'div',
         { key: 'actions', className: 'dsrw-task-actions' },
-        button('task.openWorker', () => {
-          void actions.openWorker(task.id, task.workerSessionId)
-        }),
+        // An archived (or released) Worker session has no live Agent: opening it
+        // lands on an empty conversation, so the action is not offered at all.
+        // `workerSessionLive === undefined` means the Host did not answer, and an
+        // unanswered question must not disable a row.
+        button(
+          'task.openWorker',
+          () => { void actions.openWorker(task.id, task.workerSessionId) },
+          !openable,
+          openable ? undefined : t('task.openWorkerUnavailable'),
+        ),
         // Disabled on a stopped Task, with the reason as its tooltip: the
         // button must never promise a delivery the Host will refuse.
         h(

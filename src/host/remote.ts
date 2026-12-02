@@ -66,7 +66,11 @@ const needsHuman = (task: Task): boolean =>
   task.state === 'failed' ||
   task.latestReport?.attention !== undefined
 
-const panelTask = (task: Task, now: number): PanelTask => {
+const panelTask = (
+  task: Task,
+  now: number,
+  isSessionLive?: (sessionId: string) => boolean,
+): PanelTask => {
   const raw = task.latestReport?.summary
   const truncated = raw !== undefined && raw.length > SUMMARY_LIMIT
   return {
@@ -75,7 +79,14 @@ const panelTask = (task: Task, now: number): PanelTask => {
     state: task.state,
     elapsedMs: Math.max(0, now - task.createdAt),
     ...(task.assignments[0]?.workerSessionId !== undefined
-      ? { workerSessionId: task.assignments[0].workerSessionId }
+      ? {
+          workerSessionId: task.assignments[0].workerSessionId,
+          // Only reported when the Host can answer; otherwise the flag stays
+          // absent so the panel does not disable a row on a guess.
+          ...(isSessionLive === undefined
+            ? {}
+            : { workerSessionLive: isSessionLive(task.assignments[0].workerSessionId) }),
+        }
       : {}),
     ...(raw !== undefined ? { summary: truncated ? raw.slice(0, SUMMARY_LIMIT) : raw } : {}),
     ...(truncated ? { truncated: true } : {}),
@@ -90,9 +101,17 @@ export function makeSnapshot(
   store: TaskStore,
   cfg: PluginConfig,
   liveCounts?: () => { running: number; queued: number },
+  /**
+   * Whether a Worker session can still be opened.
+   *
+   * An archived session (or one whose transcript was released) has no live
+   * Agent, and opening it lands on an empty conversation — so the panel needs
+   * this to decide whether the action is offerable at all.
+   */
+  isSessionLive?: (sessionId: string) => boolean,
 ): PanelSnapshot {
   const now = Date.now()
-  const projected = store.listTasks().map(t => panelTask(t, now))
+  const projected = store.listTasks().map(t => panelTask(t, now, isSessionLive))
   const counts = liveCounts?.() ?? { running: 0, queued: 0 }
   return {
     // IMPORTANT #8: the live slot counters come from the entry's
@@ -122,6 +141,13 @@ export interface RemoteDeps {
   onStopTask?: (taskId: string) => void
   /** Open the worker session's transcript for a task. */
   onOpenWorker?: (taskId: string) => void
+  /**
+   * Whether an Agent is still live for a Worker session id.
+   *
+   * Supplied by the plugin entry (it owns `ctx.agents`); a session with no live
+   * Agent is archived or released, and its transcript opens empty.
+   */
+  isSessionLive?: (sessionId: string) => boolean
 }
 
 /**
@@ -148,7 +174,7 @@ class RouterWorkerPanel extends TypertRemoteService {
   }
 
   async snapshot(): Promise<PanelSnapshot> {
-    const snapshot = makeSnapshot(this.deps.store, this.deps.cfg, this.deps.liveCounts)
+    const snapshot = makeSnapshot(this.deps.store, this.deps.cfg, this.deps.liveCounts, this.deps.isSessionLive)
     // Served-snapshot diagnostics: this line distinguishes "the Client never
     // called" (a Client-half loading problem) from "the Client called and got
     // an empty projection" (a Host store/restore problem) — the two look

@@ -35,6 +35,16 @@ export interface PanelTask {
    * read-only action to a mutating one.
    */
   source?: { ref: string; text: string }
+  /**
+   * Whether the Worker session can still be opened.
+   *
+   * `false` when no live Agent exists for it any more — an archived session, or
+   * one whose transcript was released. Opening those shows an empty
+   * conversation, so the panel must not offer the action at all. `undefined`
+   * means the Host did not answer the question (older caller/tests): treat it
+   * as "unknown", not as "closed".
+   */
+  workerSessionLive?: boolean
 }
 export interface PanelSnapshot {
   running: number; maxWorkers: number; queued: number; needsHuman: number
