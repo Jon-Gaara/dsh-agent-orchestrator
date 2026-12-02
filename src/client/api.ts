@@ -19,7 +19,21 @@
  * Client inspect provider was unreachable for the whole task). Both plausible
  * shapes are attempted, in order, and the first that answers wins.
  */
-import type { PanelSnapshot } from '../types.ts'
+import type { PanelSnapshot } from '../types.ts'
+/**
+ * The plugin's own HTTP route (see src/host/panel-route.ts).
+ *
+ * A third-party bundle cannot appear on `ctx.remote`: that namespace is built
+ * from contributions generated inside the DSH repository at its own build time,
+ * so a bundle's own Host service is never mounted there. Bundles that ship a
+ * Client half call their own route instead — `dsh-context` fetches
+ * `api/dsh-context/...` the same way.
+ *
+ * The path is DOCUMENT-RELATIVE on purpose (`api/...`, not `/api/...`): the
+ * Web app serves plugin routes relative to its own document, and an absolute
+ * path would escape it.
+ */
+export const PANEL_ROUTE = 'api/dsh-router-worker/panel'
 
 /** The subset of the Cordis Client context this module uses. */
 export interface RemoteContext {
@@ -143,11 +157,38 @@ async function callChannel(
  * @param args - the named wire arguments.
  * @returns the unwrapped value, or null.
  */
+async function callHttp(method: RemoteMethod, args: Record<string, unknown>): Promise<unknown> {
+  const query = new URLSearchParams({ action: method })
+  for (const [key, value] of Object.entries(args)) {
+    if (typeof value === 'string') query.set(key, value)
+  }
+  try {
+    const response = await fetch(`${PANEL_ROUTE}?${query.toString()}`, {
+      method: 'GET',
+      headers: { accept: 'application/json' },
+      credentials: 'same-origin',
+    })
+    if (!response.ok) {
+      logFailureOnce('http', method, new Error(`HTTP ${response.status}`))
+      return null
+    }
+    return await response.json()
+  } catch (error) {
+    logFailureOnce('http', method, error)
+    return null
+  }
+}
+
 export async function callRemote(
   ctx: RemoteContext,
   method: RemoteMethod,
   args: Record<string, unknown> = {},
 ): Promise<unknown> {
+  // The bundle's own HTTP route first: it is the only carrier a third-party
+  // bundle can rely on (see PANEL_ROUTE). The other two remain as fallbacks for
+  // a deployment that does mount the namespace.
+  const http = await callHttp(method, args)
+  if (http !== null) return http
   const direct = await callNamespace(ctx, method, args)
   if (direct !== null) return direct
   return callChannel(ctx, method, args)

@@ -34,6 +34,7 @@ import type { ToolDeps } from './host/router-tools.ts'
 import { makeWorkerTools } from './host/worker-tools.ts'
 import { registerRouterPrompt, registerWorkerPrompt } from './host/prompts.ts'
 import { registerRemote } from './host/remote.ts'
+import { registerPanelRoute } from './host/panel-route.ts'
 import { TaskStore } from './core/store.ts'
 import { debugLog } from './core/debug.ts'
 import { appendFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
@@ -255,7 +256,17 @@ export async function apply(
     },
       })
       debugLog('remote: routerWorkerPanel registered')
-      return dispose
+      // The HTTP route is what the browser actually uses (see panel-route.ts).
+      const disposeRoute = registerPanelRoute(ctx, {
+        store,
+        cfg,
+        liveCounts: () => ({ running: slots.runningCount(), queued: workerManager.pendingCount() }),
+        onSelectTarget: (taskId) => { runtime.selectedTaskId = taskId },
+        onStopTask: (taskId) => { workerManager.stop(taskId, 'human') },
+      })
+      return () => {
+        try { dispose() } finally { disposeRoute() }
+      }
     } catch (error) {
       debugLog('remote: registration threw', { message: String(error) })
       throw error

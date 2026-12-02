@@ -1,0 +1,127 @@
+/**
+ * The panel's HTTP bridge — how the browser half actually reaches this half.
+ *
+ * WHY NOT `ctx.remote`: a Client namespace appears on `ctx.remote` only when
+ * `@deepseek-ai/dsh-api-remotes` mounts a contribution generated at DSH's own
+ * build time (it "imports generated `/remote` artifacts as runtime values").
+ * That list is a compile-time allowlist owned by the DSH repository, so a
+ * third-party bundle's own service can never appear there — the Client sees
+ * `ctx.remote.routerWorkerPanel === undefined` no matter how correctly the
+ * Host service is registered. Observed live: the Host logged
+ * `remote: routerWorkerPanel registered` while the Client's every call
+ * resolved to null and the panel stayed empty.
+ *
+ * Third-party bundles therefore carry their own HTTP route and `fetch` it:
+ * `dsh-context` fetches `api/dsh-context/...` and `dsh-guizang-design`
+ * registers with `webServer.register`. This module is that route for us.
+ *
+ * The `Remote` service in `./remote.ts` is kept: it costs nothing, it makes the
+ * projection importable for tests, and a future DSH that lets a bundle declare
+ * its own Remote would use it directly.
+ */
+import type { Context } from '@deepseek-ai/cordis'
+import { makeSnapshot } from './remote.ts'
+import type { RemoteDeps } from './remote.ts'
+import { debugLog } from '../core/debug.ts'
+
+/** Exact pathname the Client fetches (no trailing slash). */
+export const PANEL_ROUTE_PATH = '/api/dsh-router-worker/panel'
+
+/** JSON response helper (Content-Type must be explicit for `res.json()`). */
+const json = (status: number, body: unknown): Response =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8' },
+  })
+
+/**
+ * Register the panel's HTTP route.
+ *
+ * @param ctx - Host context (the route is an effect of the plugin's fiber).
+ * @param deps - the same projection/action dependencies the Remote uses.
+ * @returns the disposer that removes the route.
+ */
+export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
+  const server = (ctx as unknown as {
+    webServer?: { register?: (route: unknown) => () => void }
+  }).webServer
+  if (typeof server?.register !== 'function') {
+    // Without a web carrier the panel cannot reach this process at all; the
+    // Client renders its "cannot reach the Host" state, which is accurate.
+    debugLog('route: no webServer service')
+    return () => {}
+  }
+
+  const resource = async (request: Request): Promise<Response> => {
+    // `request.url` is absolute in the Fetch carrier; a relative base keeps a
+    // deployment that passes a path-only URL from throwing.
+    let url: URL
+    try {
+      url = new URL(request.url, 'http://dsh.invalid')
+    } catch {
+      return json(400, { error: 'malformed request url' })
+    }
+    const action = url.searchParams.get('action') ?? 'snapshot'
+    try {
+      switch (action) {
+        case 'snapshot': {
+          const snapshot = makeSnapshot(deps.store, deps.cfg, deps.liveCounts)
+          debugLog('route: snapshot served', {
+            tasks: snapshot.tasks.length,
+            maxWorkers: snapshot.maxWorkers,
+            running: snapshot.running,
+            queued: snapshot.queued,
+          })
+          return json(200, snapshot)
+        }
+        case 'selectTarget': {
+          const taskId = url.searchParams.get('taskId') ?? ''
+          deps.onSelectTarget?.(taskId)
+          return json(200, { selected: taskId })
+        }
+        case 'stopTask': {
+          const taskId = url.searchParams.get('taskId') ?? ''
+          deps.onStopTask?.(taskId)
+          return json(200, { stopped: taskId })
+        }
+        case 'openWorker': {
+          const taskId = url.searchParams.get('taskId') ?? ''
+          deps.onOpenWorker?.(taskId)
+          return json(200, { opened: taskId })
+        }
+        case 'viewSource': {
+          const taskId = url.searchParams.get('taskId') ?? ''
+          const task = deps.store.getTask(taskId)
+          if (task === undefined) return json(404, { error: 'no such task' })
+          return json(200, { taskId, ref: task.source.ref, text: task.source.text })
+        }
+        case 'viewReport': {
+          const taskId = url.searchParams.get('taskId') ?? ''
+          const summary = deps.store.getTask(taskId)?.latestReport?.summary
+          if (summary === undefined) return json(404, { error: 'no report' })
+          return json(200, { taskId, summary })
+        }
+        default:
+          return json(400, { error: `unknown action ${action}` })
+      }
+    } catch (error) {
+      debugLog('route: action threw', { action, message: String(error) })
+      return json(500, { error: String(error) })
+    }
+  }
+
+  try {
+    const dispose = server.register({
+      kind: 'exact',
+      path: PANEL_ROUTE_PATH,
+      resource,
+    })
+    debugLog('route: panel route registered', { path: PANEL_ROUTE_PATH })
+    return dispose
+  } catch (error) {
+    // A duplicate route means another copy claimed the path (two plugin
+    // instances); the panel then keeps using whichever one registered first.
+    debugLog('route: registration threw', { message: String(error) })
+    return () => {}
+  }
+}
