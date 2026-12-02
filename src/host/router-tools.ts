@@ -17,6 +17,7 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import { TaskStore } from '../core/store.ts'
+import { toLosslessJson } from '../core/json.ts'
 import {
   routeDecision,
   recordFanOut,
@@ -66,6 +67,57 @@ const jsonOutput: JsonSchemaNode = {}
 const renderJson = (_args: unknown, value: unknown) => [
   { type: 'text' as const, text: JSON.stringify(value) },
 ]
+
+/**
+ * The item shape the model is TOLD to produce.
+ *
+ * `items: { type: 'object' }` was the original declaration, and it let the
+ * model omit `sourceRef` on every call: the tool then built results carrying
+ * `sourceRef: undefined`, which DSH's lossless-JSON check rejected wholesale —
+ * the model saw only "invalid output" and the task list stayed empty no matter
+ * what it sent. A tool's parameter schema is the only place the model learns
+ * field names, so the required keys are declared explicitly here.
+ */
+const routeItemSchema: JsonSchemaNode = {
+  type: 'object',
+  properties: {
+    sourceRef: { type: 'string', description: 'Idempotency key of the source message; required and non-empty.' },
+    kind: {
+      type: 'string',
+      enum: ['accept', 'attach', 'stop', 'ignore'],
+      description: 'accept creates a Task; attach revives one; stop stops one; ignore drops the message.',
+    },
+    request: { type: 'string', description: 'The ORIGINAL request text, verbatim (required for accept).' },
+    title: { type: 'string', description: 'Alias of request for accept, used only when request is absent.' },
+    type: { type: 'string', description: 'Worker role for accept; defaults to general.' },
+    targetTaskId: { type: 'string', description: 'Target task for attach/stop.' },
+    routingNote: { type: 'string', description: 'Routing background only, at most 30 words.' },
+    reason: { type: 'string', description: 'Short machine-facing reason for the decision.' },
+  },
+  required: ['sourceRef', 'kind'],
+}
+
+/**
+ * Wrap a tool so its RESULT is lossless JSON.
+ *
+ * DSH rejects a whole tool result that contains `undefined` (or any other
+ * non-JSON value) at any depth, and the model then sees only "invalid output"
+ * instead of the real answer. Tool results here routinely carry optional
+ * members — `router_read` returns `{ report: task.latestReport }` and a Task
+ * has optional fields — so normalization belongs at this single boundary
+ * rather than at every construction site. Thrown refusals are untouched: they
+ * keep their own error path.
+ */
+export function losslessTool(def: ToolDefinition): ToolDefinition {
+  const execute = def.execute
+  if (typeof execute !== 'function') return def
+  return {
+    ...def,
+    async execute(...params: Parameters<typeof execute>) {
+      return toLosslessJson(await execute(...params)) as never
+    },
+  }
+}
 
 const routeArgsSchema = z.object({ items: z.array(z.unknown()).min(1).max(20) })
 const readArgsSchema = z.object({
@@ -138,7 +190,7 @@ export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
       'Never expand a request into a plan; routingNote is routing background only, at most 30 words.',
     parameters: {
       type: 'object',
-      properties: { items: { type: 'array', items: anyObject } },
+      properties: { items: { type: 'array', items: routeItemSchema, minItems: 1, maxItems: 20 } },
       required: ['items'],
     },
     output: {
@@ -181,7 +233,10 @@ export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
         }
         results.push(result)
       }
-      return { results }
+      // Normalize before returning: a refused item can carry `undefined`
+      // members (a missing sourceRef), and DSH rejects the WHOLE result as
+      // "not lossless JSON" instead of showing the refusal.
+      return toLosslessJson({ results }) as { results: unknown[] }
     },
   }
 
@@ -260,7 +315,7 @@ export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
     },
   }
 
-  return { defs: [routerRoute, routerRead, routerReply] }
+  return { defs: [routerRoute, routerRead, routerReply].map(losslessTool) }
 }
 
 /**

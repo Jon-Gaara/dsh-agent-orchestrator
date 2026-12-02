@@ -16,7 +16,7 @@ import { TaskStore } from '../core/store.ts'
 import { handback } from '../core/routing.ts'
 import type { Report, ReportKind, Attention, Input } from '../types.ts'
 import type { ToolDeps } from './router-tools.ts'
-import { resolveActingTaskId } from './router-tools.ts'
+import { resolveActingTaskId, losslessTool } from './router-tools.ts'
 
 export type { ToolDeps } from './router-tools.ts'
 
@@ -168,5 +168,7 @@ export function makeWorkerTools(deps: ToolDeps): { defs: ToolDefinition[] } {
     },
   }
 
-  return { defs: [workerAck, workerReport, workerHandback] }
+  // Same lossless-result boundary as the Router tools: a report or Task field
+  // that happens to be `undefined` would otherwise void the whole result.
+  return { defs: [workerAck, workerReport, workerHandback].map(losslessTool) }
 }

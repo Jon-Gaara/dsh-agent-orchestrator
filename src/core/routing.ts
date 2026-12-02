@@ -75,7 +75,15 @@ export function routeDecision(item: RouteItem, store: TaskStore): RouteResult {
   if (item === null || typeof item !== 'object') {
     return { sourceRef: '', kind: 'ignore', reason: 'invalid item', refused: true }
   }
-  const base = { sourceRef: item.sourceRef, kind: item.kind }
+  // Normalized to strings on purpose: a model-authored item routinely omits a
+  // field, and an `undefined` member invalidates the ENTIRE tool result under
+  // DSH's lossless-JSON rule (the model then sees only "invalid output" and
+  // never the refusal). An empty ref still fails the check below, so this
+  // reports the refusal instead of hiding it.
+  const base = {
+    sourceRef: typeof item.sourceRef === 'string' ? item.sourceRef : '',
+    kind: typeof item.kind === 'string' ? item.kind : 'ignore',
+  }
   // The `sourceRef` is the idempotency key (IMPORTANT #10): two items that
   // omit it would collapse into ONE Task while both look accepted, so an
   // item without a non-empty ref is refused outright.

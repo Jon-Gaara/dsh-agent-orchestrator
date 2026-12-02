@@ -9,6 +9,7 @@ import type { PluginConfig } from '../src/config.ts'
 import type { SessionBridge } from '../src/host/session-bridge.ts'
 import type { WorkerManager } from '../src/host/worker-manager.ts'
 import type { ReportRelay } from '../src/host/report-relay.ts'
+import { isLosslessJson } from '../src/core/json.ts'
 
 const cfg = (over: Partial<PluginConfig> = {}): PluginConfig => ({
   maxWorkers: 3,
@@ -108,6 +109,27 @@ describe('router_route', () => {
     expect(out.results[0].kind).toBe('ignore')
     expect(out.results[0].sourceRef).toBe('')
     expect(out.results[1].decision).toBe('accepted')
+  })
+
+  // Regression: the model routinely omits `sourceRef` (the old parameter schema
+  // only said "array of objects", so it had no way to learn the field names).
+  // The resulting results carried `sourceRef: undefined`, DSH rejected the whole
+  // result as "not lossless JSON", and the model saw a generic tool failure with
+  // an always-empty task list — for every argument combination.
+  it('returns a lossless result even when the model omits sourceRef', async () => {
+    const store = new TaskStore()
+    const deps = makeTestDeps(store)
+    const { router_route } = defsOf(deps, makeRouterTools)
+    const out: any = await router_route.execute({ items: [
+      { kind: 'ignore' },
+      { sourceRef: 'r1', kind: 'ignore' },
+    ] }, exec)
+    expect(isLosslessJson(out)).toBe(true)
+    expect(out.results).toHaveLength(2)
+    // The omitted ref is reported as a refusal, never as a silent accept.
+    expect(out.results[0].refused).toBe(true)
+    expect(out.results[0].reason).toMatch(/sourceRef is required/)
+    expect(out.results[1].decision).toBe('ignored')
   })
 
   it('rejects empty items array via zod validation', async () => {
