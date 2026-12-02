@@ -30,6 +30,40 @@ export const PANEL_CSS = `/*
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
   line-height: 1.5;
+  /* The panel is a column inside a fixed-height main area: without an explicit
+     box the task list simply overflowed and was clipped (tasks past the fold
+     could not be reached at all). "height:100%" + "min-height:0" gives the
+     scroll container a definite box; "overflow-y:auto" is what makes long
+     lists reachable, and "box-sizing" keeps the padding inside that box. */
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  /* Keep the scrollbar from stealing width as it appears and reserve a stable
+     gutter so cards do not shift sideways when the list grows. */
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--dsw-alias-border-l2) transparent;
+}
+
+/* Thin, theme-coloured scrollbars in engines that paint their own. */
+.dsrw-panel::-webkit-scrollbar {
+  width: 8px;
+}
+
+.dsrw-panel::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.dsrw-panel::-webkit-scrollbar-thumb {
+  background: var(--dsw-alias-border-l2);
+  border-radius: 4px;
+}
+
+.dsrw-panel::-webkit-scrollbar-thumb:hover {
+  background: var(--dsw-alias-label-tertiary, var(--dsw-alias-border-l2));
 }
 
 /* ---------------------------------------------------------------- header */
@@ -119,7 +153,7 @@ export const PANEL_CSS = `/*
   flex-direction: column;
   gap: 10px;
   margin: 0;
-  padding: 0;
+  padding: 0 0 4px;
   list-style: none;
 }
 
