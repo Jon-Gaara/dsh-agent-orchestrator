@@ -70,13 +70,22 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
   R.useEffect(() => {
     let alive = true
     const pull = (): void => {
-      void props.load().then((next) => {
-        // The setter is what makes the panel REACTIVE: the resolved snapshot
-        // re-renders the panel instead of dying in a closure.
-        if (!alive) return
-        setOffline(next === null)
-        if (next !== null) setSnapshot(next)
-      })
+      void props.load()
+        .then((next) => {
+          // The setter is what makes the panel REACTIVE: the resolved snapshot
+          // re-renders the panel instead of dying in a closure.
+          if (!alive) return
+          setOffline(next === null)
+          if (next !== null) setSnapshot(next)
+        })
+        // A THROWING load used to leave the panel on its initial empty snapshot
+        // with `offline` still false: "no tasks yet" for a broken transport. A
+        // rejection is exactly as much "cannot reach the Host" as a null answer.
+        .catch((error: unknown) => {
+          if (!alive) return
+          setOffline(true)
+          console.warn('[dsh-router-worker] client: snapshot load failed', error)
+        })
     }
     pull()
     const pollMs = props.pollMs ?? 2000

@@ -217,6 +217,24 @@ export async function apply(
   ]
   for (const def of toolDefs) ctx.effect(() => ctx.tools.register(def))
 
+  // Which file DSH actually serves as this package's Client bundle. A stale
+  // or missing entry here explains a panel that renders old code after a
+  // reinstall; `undefined` means the package is not in the Client module table
+  // at all, so the browser never receives our bundle.
+  try {
+    const modules = (ctx as unknown as {
+      get?: (name: string) => unknown
+      clientModules?: { clientPath?: (id: string) => string | undefined }
+    })
+    const table = (modules.clientModules
+      ?? (typeof modules.get === 'function' ? modules.get('clientModules') : undefined)) as
+      | { clientPath?: (id: string) => string | undefined }
+      | undefined
+    debugLog('client: bundle path', { path: table?.clientPath?.('dsh-router-worker') ?? null })
+  } catch (error) {
+    debugLog('client: bundle path probe threw', { message: String(error) })
+  }
+
   ctx.effect(() => {
     // The Client reaches this only when the service is actually mounted; a
     // registration failure is otherwise invisible (the panel just shows an

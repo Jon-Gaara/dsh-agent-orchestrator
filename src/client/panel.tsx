@@ -235,7 +235,11 @@ export function Panel(props: PanelProps): ReactElement {
   const header = h(
     'header',
     { className: 'dsrw-header' },
-    h('h1', { key: 'title', className: 'dsrw-title' }, t('panel.title')),
+    h('h1', { key: 'title', className: 'dsrw-title' }, t('panel.title'),
+      // BUILD MARKER: proves at a glance which Client bundle the browser is
+      // running. Without it a stale bundle is indistinguishable from a broken
+      // Remote: both render the empty panel.
+      h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b2')),
     h(
       'div',
       { key: 'stats', className: 'dsrw-stats' },

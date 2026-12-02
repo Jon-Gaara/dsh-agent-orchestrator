@@ -130,3 +130,12 @@
 .dsrw-action:hover {
   background: var(--dsw-alias-interactive-bg-hover);
 }
+
+/* Client bundle revision marker (diagnostic; see panel.tsx). */
+.dsrw-build {
+  margin-left: 6px;
+  font-size: 10px;
+  font-weight: 400;
+  opacity: 0.45;
+  letter-spacing: 0.04em;
+}
