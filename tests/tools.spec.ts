@@ -18,6 +18,7 @@ const cfg = (over: Partial<PluginConfig> = {}): PluginConfig => ({
   roleMap: { general: { promptFragment: '', toolAllowList: [], modelTier: 'strong' } },
   assessmentTimeoutMs: 120000,
   retry: { baseMs: 5000, maxMs: 300000, attempts: 3 },
+  watchdog: { enabled: false, sweepMs: 60000, silenceMs: 900000, queueRemindMs: 1800000 },
   ...over,
 })
 

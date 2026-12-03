@@ -86,8 +86,9 @@ describe('plugin entry', () => {
     // never on the plugin-global ctx (a global registration would put both
     // the Router and the Worker instructions in front of every Agent).
     expect(ctx.systemPrompt.section).not.toHaveBeenCalled()
-    // 6 tools + panel Remote + slot-free listener = 8 effects (prompt no longer global).
-    expect(ctx.effect).toHaveBeenCalledTimes(8)
+    // 6 tools + panel Remote (which now also registers the HTTP route) +
+    // slot-free listener + Watchdog timer = 9 effects (prompt no longer global).
+    expect(ctx.effect).toHaveBeenCalledTimes(9)
     expect(ctx.remote.routerWorkerPanel).toBeDefined()
     // Router-preset agent gets the router section ONLY; worker gets worker ONLY.
     fireAgentCreated(fake, 'router-1')
@@ -355,6 +356,48 @@ describe('plugin entry', () => {
     expect(untouched.messages.map((m: any) => m.id)).toEqual(['m-other'])
   })
 
+  // The Watchdog is only useful if it actually runs. Booting the plugin must
+  // install its sweep timer (and a disabled Watchdog must install nothing).
+  it('installs the Watchdog sweep when enabled and skips it when disabled', async () => {
+    // The plugin's Config comes from `apply`'s second argument, not from the
+    // fake context: pass the watchdog block there.
+    const enabled = makeTestCtx()
+    await plugin.apply(
+      enabled.ctx,
+      { watchdog: { enabled: true, sweepMs: 60000, silenceMs: 900000, queueRemindMs: 1800000 } },
+      { onRuntime: (r) => { enabled.ctx.__runtime = r } },
+    )
+    expect(enabled.runtime()!.watchdog.enabled).toBe(true)
+    expect(enabled.intervals).toHaveLength(1)
+    expect(enabled.intervals[0].ms).toBe(60000)
+
+    const off = makeTestCtx()
+    await plugin.apply(
+      off.ctx,
+      { watchdog: { enabled: false, sweepMs: 60000, silenceMs: 900000, queueRemindMs: 1800000 } },
+      { onRuntime: (r) => { off.ctx.__runtime = r } },
+    )
+    expect(off.runtime()!.watchdog.enabled).toBe(false)
+    expect(off.intervals).toHaveLength(0)
+  })
+
+  // A Worker's own activity is the heartbeat: `session/event` for its session
+  // must reach the Watchdog, or a streaming Worker would look silent and be
+  // killed mid-reply.
+  it('feeds Worker activity to the Watchdog from session/event', async () => {
+    const fake = await boot()
+    const ctx = fake.ctx
+    const runtime = fake.runtime()!
+    const task = runtime.store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    runtime.store.transition(task.id, 'running', 'router')
+    task.assignments.length = 0
+    task.assignments.push({ id: 'a1', taskId: task.id, state: 'running', workerSessionId: 'sess-hb' } as never)
+
+    const touch = vi.spyOn(runtime.watchdog, 'touch')
+    ctx.__listeners.get('session/event').forEach((fn: any) => fn({ id: 'sess-hb' }, { type: 'turn/start' }))
+
+    expect(touch).toHaveBeenCalledWith('sess-hb')
+  })
   it('the panel selection becomes the Fast Path target', async () => {
     const fake = await boot()
     const ctx = fake.ctx

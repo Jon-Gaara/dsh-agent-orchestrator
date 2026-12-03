@@ -172,3 +172,32 @@ export async function restoreStore(ctx: Context, kv?: InjectableKv): Promise<Tas
 - `valueSchema` 传 `{}`（JSON 字符串透传）：TaskStore 整包序列化为 `{tasks, dispositions}` JSON 存单 key `RECORD_KEY`，保持一期 `KEY = 'dsh-router-worker/tasks-v1'` 读取兼容。
 
 ---
+
+---
+
+### Task 2: Watchdog — Worker 卡死自动收尾
+
+**问题**：Worker 会话静默卡住（模型不返回、turn 结束却漏发报告）时，Task 永远停在
+`running`：槽位不释放，池子被占满后新任务只能永久排队。
+
+**心跳来源**：`session/event`（任一事件即证明该 Worker 仍在产出，流式回复不会被误杀）。
+
+**巡检动作**（`sweepMs` 一次，只看 `running` 且有 Worker 会话的 Task）：
+
+| 判据 | 动作 |
+|---|---|
+| 静默 > `silenceMs` | `bridge.cancel` 中断该会话 → `workerManager.complete` 释放槽位 → Task `blocked`（原因 `worker silent`，可 attach 复活，不是终态 `stopped`） |
+| 排队 > `queueRemindMs` | 向 Router 注入一次提醒（每个 Task 只提醒一次） |
+
+**约束**：
+- 静默判定的基线是 `max(最后活动时间, task.updatedAt)`：新建 Task 尚未产生事件时不能被立刻判死。
+- `blocked` 而非 `failed`：人可在面板看到并决定 attach 复活或 stop（spec §11「仍无则 failed」留给下一层的报告探询）。
+- Watchdog 关闭时零行为（`watchdog.enabled = false`）。
+- 巡检不读 `runningCount()` 当「live 会话数」（Global Constraints）。
+
+**验收**：
+- [ ] 静默超时的 running Task 被 cancel + blocked + 释放槽位；
+- [ ] 有事件心跳的 Task 不被误杀（即使创建已久）；
+- [ ] 非 running / 无 Worker 会话的 Task 不受影响；
+- [ ] 重排后槽位可被排队任务接管；
+- [ ] 配置关闭时 sweep 不产生任何写操作。

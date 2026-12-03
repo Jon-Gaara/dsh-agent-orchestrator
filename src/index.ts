@@ -38,6 +38,7 @@ import { registerPanelRoute } from './host/panel-route.ts'
 import { TaskStore } from './core/store.ts'
 import { decideFastPath } from './core/routing.ts'
 import { createOpenableSessionIndex } from './host/session-index.ts'
+import { Watchdog } from './host/watchdog.ts'
 import { debugLog } from './core/debug.ts'
 import { appendFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -78,6 +79,8 @@ export interface Runtime {
   bridge: SessionBridge
   relay: ReportRelay
   workerManager: WorkerManager
+  /** Recovers a Worker that stopped producing events (see host/watchdog.ts). */
+  watchdog: Watchdog
   cfg: PluginConfig
   /** Mutable: filled when the Router Agent is created (never hardcoded). */
   routerSessionId: string
@@ -145,6 +148,7 @@ export async function buildRuntime(
     bridge,
     relay: undefined as unknown as ReportRelay,
     workerManager: undefined as unknown as WorkerManager,
+    watchdog: undefined as unknown as Watchdog,
     cfg,
     routerSessionId: '',
     selectedTaskId: undefined,
@@ -169,6 +173,12 @@ export async function buildRuntime(
   })
   runtime.relay = relay
   runtime.workerManager = workerManager
+  // The Watchdog needs the manager (slot release) and the bridge (cancel); its
+  // scheduler is installed by `apply`, where the plugin ctx is available.
+  runtime.watchdog = new Watchdog(
+    { store, bridge, workerManager, onError: recordError },
+    cfg.watchdog,
+  )
   return runtime
 }
 
@@ -539,6 +549,66 @@ export async function apply(
     }
   }
 
+  const GLOBAL = { global: true as const }
+
+  // --- Watchdog -----------------------------------------------------------
+  //
+  // Heartbeat: EVERY event from a Worker's session proves it is still working,
+  // so a streaming reply is never mistaken for silence. `session/event` is
+  // dispatched with a Session scope carrier, hence the global option.
+  ;(ctx as unknown as {
+    on: (event: string, listener: (...args: unknown[]) => void, options?: { global?: boolean }) => () => void
+  }).on('session/event', (session: unknown) => {
+    const id = String((session as { id?: unknown } | undefined)?.id ?? '')
+    if (id.length > 0) runtime.watchdog.touch(id)
+  }, GLOBAL)
+
+  // The recurring sweep. `ctx.setInterval` belongs to the owning fiber, so the
+  // timer dies with the plugin instead of leaking across a reload.
+  ctx.effect(() => {
+    const scheduler = (ctx as unknown as {
+      setInterval?: (fn: () => void, ms: number) => () => void
+    }).setInterval
+    if (typeof scheduler !== 'function') {
+      // No timer service: the Watchdog still works if something else sweeps,
+      // but nothing here would ever fire — say so instead of dying silently.
+      debugLog('watchdog: no interval service; sweeps disabled')
+      return () => {}
+    }
+    const stop = runtime.watchdog.start((fn, ms) => scheduler.call(ctx, fn, ms))
+    debugLog('watchdog: started', {
+      sweepMs: cfg.watchdog.sweepMs,
+      silenceMs: cfg.watchdog.silenceMs,
+      queueRemindMs: cfg.watchdog.queueRemindMs,
+    })
+    return stop
+  })
+
+  // A Task queued past the limit gets ONE reminder, delivered into the Router
+  // session's inbox (the only channel that reaches the model's attention).
+  runtime.watchdog = new Watchdog(
+    {
+      store,
+      bridge,
+      workerManager,
+      onError: recordError,
+      onQueueRemind: (taskId, waitedMs) => {
+        const sessionId = runtime.routerSessionId
+        if (!sessionId) {
+          debugLog('watchdog: queue reminder skipped (no Router session)', { taskId })
+          return
+        }
+        void bridge
+          .inject(sessionId, JSON.stringify({
+            type: 'queue-reminder',
+            taskId,
+            waitedMinutes: Math.round(waitedMs / 60000),
+          }))
+          .catch(recordError)
+      },
+    },
+    cfg.watchdog,
+  )
   // GLOBAL listener options are load-bearing. `agent/created`, `agent/pre-step`
   // and `agent/inbox/inserted` are all dispatched with an agent scope carrier
   // as `this`; Cordis asks that carrier's filter whether a listener belongs to
@@ -546,7 +616,6 @@ export async function apply(
   // is marked global (or carries no scope tag). Registering without this
   // option left every one of these hooks silent in a real session — the
   // failure that made the Router session look like a plain coding agent.
-  const GLOBAL = { global: true as const }
 
   ctx.on('agent/created', ({ agent }) => {
     debugLog('event: agent/created', { id: String((agent?.session as { id?: unknown })?.id ?? '') })

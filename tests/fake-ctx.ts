@@ -11,6 +11,7 @@ export const testCfg = (over: Partial<PluginConfig> = {}): PluginConfig => ({
   roleMap: { general: { promptFragment: '', toolAllowList: [], modelTier: 'strong' } },
   assessmentTimeoutMs: 120000,
   retry: { baseMs: 5000, maxMs: 300000, attempts: 3 },
+  watchdog: { enabled: false, sweepMs: 60000, silenceMs: 900000, queueRemindMs: 1800000 },
   ...over,
 })
 
@@ -37,6 +38,8 @@ export const makeTestCtx = (opts: {
   const listeners = new Map<string, Array<(...args: any[]) => any>>()
   /** Options each event was registered with (see the `on` fake). */
   const listenerOptions = new Map<string, any>()
+  /** Repeating callbacks registered through `ctx.setInterval`. */
+  const intervals: Array<{ fn: () => void; ms: number }> = []
   const kv = opts.kv ?? new Map<string, unknown>()
   const restrict = vi.fn(() => () => {})
   const services = new Map<string, unknown>()
@@ -105,6 +108,13 @@ export const makeTestCtx = (opts: {
     // agent-scoped events: Cordis admits a plugin-global listener to an
     // agent-scoped dispatch only when it is marked global, and that omission is
     // invisible in a fake that never applies a scope filter.
+    // Cordis timer service: the Watchdog registers its sweep here. The fake
+    // records the callback so a test can assert the timer was installed (and
+    // never fires it, keeping the suite deterministic).
+    setInterval: vi.fn((fn: () => void, ms: number) => {
+      intervals.push({ fn, ms })
+      return () => {}
+    }),
     on: vi.fn((event: string, fn: any, options?: any) => {
       if (!listeners.has(event)) listeners.set(event, [])
       listeners.get(event)!.push(fn)
@@ -138,6 +148,8 @@ export const makeTestCtx = (opts: {
       routerSessionId: string
       selectedTaskId: string | undefined
       store: TaskStore
+      /** Exposed so a test can assert the Watchdog was installed/enabled. */
+      watchdog: { enabled: boolean; touch: (sessionId: string, at?: number) => void }
     },
     __disposers: disposers,
     __services: services,
@@ -149,6 +161,7 @@ export const makeTestCtx = (opts: {
     restrict,
     listeners,
     listenerOptions,
+    intervals,
     kv,
     services,
     agentCtxFor,

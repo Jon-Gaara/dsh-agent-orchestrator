@@ -50,6 +50,7 @@ const cfg = (): PluginConfig => ({
   // Realistic schedule shape but instant, so the (never-exercised) retry path
   // cannot slow the suite down if a future change hits it.
   retry: { baseMs: 0, maxMs: 0, attempts: 0 },
+  watchdog: { enabled: false, sweepMs: 60000, silenceMs: 900000, queueRemindMs: 1800000 },
 })
 
 let root = ''
