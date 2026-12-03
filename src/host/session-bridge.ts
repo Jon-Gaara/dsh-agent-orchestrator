@@ -120,17 +120,6 @@ export class SessionBridge {
     taskId: string,
     preset: string,
     cwd: string,
-    /**
-     * The owning workspace directory (the Router's own working directory).
-     *
-     * A Session is listed in the GUI only through a Workspace: the sidebar
-     * groups by workspace and `uiWorkspace.openSession` can only show a session
-     * that belongs to one. Creating with `cwd: <root>/tasks/<taskId>` alone left
-     * every Worker session unattached, so the panel's "open Worker session"
-     * landed on a blank conversation. The session keeps the per-task cwd (that
-     * isolation is deliberate); this only ADDS the workspace membership.
-     */
-    workspaceRoot?: string,
   ): Promise<SessionId> {
     if (typeof taskId !== 'string' || taskId.trim().length === 0) {
       throw new Error('SessionBridge.createWorkerSession: taskId must be a non-empty string')
@@ -156,11 +145,7 @@ export class SessionBridge {
         `SessionBridge.createWorkerSession: host returned no sessionId for task "${taskId}"`,
       )
     }
-    const sessionId = value.sessionId
-    if (workspaceRoot !== undefined && workspaceRoot.trim().length > 0) {
-      await this.attachToWorkspace(sessionId, workspaceRoot)
-    }
-    return sessionId
+    return value.sessionId
   }
 
   /**

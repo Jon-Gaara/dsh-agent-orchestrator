@@ -312,7 +312,6 @@ export class WorkerManager {
             taskId,
             this.config.workerPreset,
             cwd,
-            await this.resolveWorkspaceRoot(),
           )
           // A stop may land while the Host is creating the Session; the
           // assignment link does not exist yet, so cancel the fresh one here.

@@ -100,19 +100,24 @@ describe('Watchdog: silent Worker recovery', () => {
     expect(h.store.getTask(taskId)!.state).toBe('running')
   })
 
-  it('ignores tasks that are not running or have no Worker session', () => {
+  it('recovers a running task that owns no Worker session at all', () => {
     const h = makeHarness({ silenceMs: 900_000 })
     const pending = h.store.createTask({ text: 'queued', ref: 'r-q' }, 'general')
-    // A running Task whose assignment carries no session yet (launch in flight).
+    // `running` with no Worker session: the launch died before recording one
+    // (a crash during the create retries), so nothing can ever drive it and no
+    // heartbeat will ever arrive — the silence rule alone could never catch it.
     const noSession = h.store.createTask({ text: 'n', ref: 'r-n' }, 'general')
     h.store.transition(noSession.id, 'running', 'router')
 
-    h.advance(10_000_000)
+    h.advance(910_000)
     h.watchdog.sweep()
 
     expect(h.cancel).not.toHaveBeenCalled()
+    // A queued task is still untouched.
     expect(h.store.getTask(pending.id)!.state).toBe('pending')
-    expect(h.store.getTask(noSession.id)!.state).toBe('running')
+    // The orphan is surfaced instead of sitting `running` forever.
+    expect(h.store.getTask(noSession.id)!.state).toBe('blocked')
+    expect(h.store.getTask(noSession.id)!.latestReport?.summary).toMatch(/no Worker session/i)
   })
 
   it('reclaims the slot so a queued task can start', () => {

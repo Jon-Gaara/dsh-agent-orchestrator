@@ -37,6 +37,7 @@ export interface WatchdogConfig {
 /** What one sweep did, in order — returned so callers and tests can observe it. */
 export type WatchdogAction =
   | { kind: 'silenced'; taskId: string; silentMs: number }
+  | { kind: 'orphaned'; taskId: string; silentMs: number }
   | { kind: 'reminded'; taskId: string; waitedMs: number }
 
 export interface WatchdogDeps {
@@ -153,7 +154,27 @@ export class Watchdog {
   /** Silence check for one running Task. */
   private sweepRunning(task: Task, now: number): WatchdogAction | undefined {
     const sessionId = task.assignments[0]?.workerSessionId
-    if (sessionId === undefined || sessionId.length === 0) return undefined
+    if (sessionId === undefined || sessionId.length === 0) {
+      // A Task can be `running` with NO Worker session at all: the launch died
+      // before recording one (a crash during the create retries), and a restart
+      // then persists exactly that shape. Nothing will ever drive it — there is
+      // no session to heartbeat, so the silence rule below can never fire.
+      const stuckMs = now - task.updatedAt
+      if (stuckMs < this.config.silenceMs) return undefined
+      debugLog('watchdog: orphaned running task', { taskId: task.id, stuckMs })
+      try {
+        this.deps.store.setReport(task.id, {
+          kind: 'blocked',
+          summary:
+            'This task is running but owns no Worker session (its launch never completed), ' +
+            'so nothing can make progress. Attach to retry it, or stop the task.',
+          producedAt: now,
+        })
+      } catch (error) {
+        this.deps.onError?.(error)
+      }
+      return { kind: 'orphaned', taskId: task.id, silentMs: stuckMs }
+    }
 
     const lastActivity = this.activity.get(task.id)
     // A freshly created Task has no events yet: its own update time is the
