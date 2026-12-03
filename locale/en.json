@@ -7,6 +7,7 @@
   "panel.empty": "No tasks yet.",
   "panel.prune": "Clean up unopenable",
   "panel.pruneHint": "Remove finished tasks whose Worker session the GUI cannot open",
+  "panel.pruneConfirm": "Remove every finished task whose Worker session cannot be opened? This cannot be undone.",
   "panel.offline": "Cannot reach the Host (Super Agent backend not loaded). Check the plugin is enabled.",
   "panel.maxWorkers": "Max workers",
   "task.openWorker": "Open Worker session",

@@ -7,6 +7,7 @@
   "panel.empty": "还没有任务。",
   "panel.prune": "清理无效任务",
   "panel.pruneHint": "移除那些 Worker 会话已无法打开的已结束任务",
+  "panel.pruneConfirm": "确定清理所有「会话无法打开」的已结束任务？此操作不可撤销。",
   "panel.offline": "无法连接 Host（Super Agent 后端未加载）。请检查插件是否已启用。",
   "panel.maxWorkers": "最大并发",
   "task.openWorker": "打开 Worker 会话",

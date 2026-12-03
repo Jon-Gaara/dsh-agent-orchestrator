@@ -119,6 +119,15 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
           // mis-placed task directories. In-flight rows are skipped, not
           // forced: `removeTask` refuses them and the loop keeps going.
           const storedSessions = await deps.listStoredSessions?.().catch(() => undefined)
+          // FAIL CLOSED. An unavailable or empty index is not evidence that a
+          // task is unopenable — treating it as one deleted every task once.
+          if (storedSessions === undefined || storedSessions.size === 0) {
+            debugLog('route: prune refused (no usable session index)', {
+              known: storedSessions !== undefined,
+              size: storedSessions?.size ?? -1,
+            })
+            return json(409, { error: 'session index unavailable; refusing to prune' })
+          }
           let removed = 0
           const skipped: string[] = []
           for (const task of deps.store.listTasks()) {

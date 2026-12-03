@@ -52,7 +52,13 @@ const isUnder = (cwd: string, root: string): boolean => {
  *   declared in the plugin's `inject`.
  * @returns an accessor resolving to the openable session ids.
  */
-export const createOpenableSessionIndex = (ctx: Context): (() => Promise<ReadonlySet<string>>) => {
+/**
+ * `undefined` means the index could not be built (no persistence service, or a
+ * failed refresh with nothing cached). Callers MUST treat that as "unknown":
+ * an empty set means "nothing is openable", which is a very different claim and
+ * it is what made a bulk cleanup delete every task.
+ */
+export const createOpenableSessionIndex = (ctx: Context): (() => Promise<ReadonlySet<string> | undefined>) => {
   let cached: ReadonlySet<string> | undefined
   let cachedAt = 0
   const TTL_MS = 4000
@@ -66,7 +72,7 @@ export const createOpenableSessionIndex = (ctx: Context): (() => Promise<Readonl
       workspaceRegistry?: { list?: () => readonly WorkspaceLike[] }
     }
     if (typeof services.sessionPersistence?.list !== 'function') {
-      return cached ?? new Set<string>()
+      return cached
     }
 
     try {
@@ -99,7 +105,8 @@ export const createOpenableSessionIndex = (ctx: Context): (() => Promise<Readonl
       return cached
     } catch (error) {
       debugLog('sessions: openable index refresh failed', { message: String(error) })
-      return cached ?? new Set<string>()
+      // Keep the previous answer; with none, report UNKNOWN rather than empty.
+      return cached
     }
   }
 }

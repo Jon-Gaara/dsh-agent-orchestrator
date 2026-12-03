@@ -121,7 +121,17 @@ function PanelHost(): unknown {
     load: () => snapshot(ctx),
     openWorkerSession: (sessionId: string) => { openSessionTranscript(ctx, sessionId) },
     deleteTask: (taskId: string) => deleteTask(ctx, taskId),
-    pruneUnopenable: () => pruneUnopenable(ctx),
+    // Destructive and irreversible: always confirm first. The Host also fails
+    // closed on an unusable session index, but a click must not delete history
+    // on its own.
+    pruneUnopenable: () => {
+      if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+        const message = ctx.locale.bind?.(LOCALE_NS)?.('panel.pruneConfirm')
+          ?? 'Remove every finished task whose Worker session cannot be opened?'
+        if (!window.confirm(message)) return
+      }
+      void pruneUnopenable(ctx)
+    },
     // The original request is READ-ONLY — a genuine Host read, never an
     // alias of a mutating action.
     loadSource: (taskId: string) => viewSource(ctx, taskId),

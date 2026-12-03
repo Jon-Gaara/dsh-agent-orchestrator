@@ -150,7 +150,7 @@ export interface RemoteDeps {
    * Supplied by the plugin entry through `sessionPersistence.list()`. The
    * snapshot is asynchronous, so the carrier awaits this once per pull.
    */
-  listStoredSessions?: () => Promise<ReadonlySet<string>>
+  listStoredSessions?: () => Promise<ReadonlySet<string> | undefined>
 }
 
 /**

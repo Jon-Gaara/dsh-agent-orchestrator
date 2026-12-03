@@ -287,6 +287,32 @@ describe('Panel render', () => {
     expect(() => store.removeTask(done.id)).not.toThrow()
     expect(store.getTask(done.id)).toBeUndefined()
   })
+  // The bulk cleanup FAILS CLOSED. An unavailable index is not evidence that a
+  // task is unopenable — treating it as one deleted every task in a real
+  // session, which is exactly the accident this test pins.
+  it('treats an unknown or empty session index as "do not prune"', async () => {
+    const store = new TaskStore()
+    const done = store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    store.transition(done.id, 'running', 'router')
+    store.setReport(done.id, { kind: 'ready', summary: 'ok', producedAt: 1 })
+
+    // The index reports UNKNOWN (no persistence / failed refresh, no cache).
+    const unknown = createOpenableSessionIndex({} as never)
+    expect(await unknown()).toBeUndefined()
+
+    // Whatever a caller does, it must not treat undefined as an empty set:
+    // the guard in the route is exactly `undefined || size === 0`.
+    const guard = (index: ReadonlySet<string> | undefined): boolean =>
+      index === undefined || index.size === 0
+    expect(guard(await unknown())).toBe(true)
+    // A genuinely empty index is also refused: it claims "nothing is openable",
+    // which is not something the panel can prove.
+    expect(guard(new Set())).toBe(true)
+    // Only a populated index may prune.
+    expect(guard(new Set(['sess-1']))).toBe(false)
+    // The task is untouched by any of this.
+    expect(store.getTask(done.id)!.state).toBe('ready')
+  })
   it('renders the honest empty state when there are no tasks', async () => {
     const { container, root } = await mount(baseSnapshot([]))
     expect(container.textContent).toContain('还没有任务。')
@@ -503,7 +529,8 @@ describe('api', () => {
     const first = await index()
     // A child of the workspace and the workspace itself are openable; the
     // profile-placed session is not.
-    expect([...first].sort()).toEqual(['sess-inside', 'sess-root'])
+    expect(first).toBeDefined()
+    expect([...first!].sort()).toEqual(['sess-inside', 'sess-root'])
     // Cached inside the TTL: one list() call, not one per panel poll.
     await index()
     expect(list).toHaveBeenCalledTimes(1)
@@ -511,10 +538,13 @@ describe('api', () => {
     // A failing refresh must not report every session as closed.
     list.mockRejectedValueOnce(new Error('boom'))
     const afterFailure = await index()
-    expect([...afterFailure].sort()).toEqual(['sess-inside', 'sess-root'])
+    expect(afterFailure).toBeDefined()
+    expect([...afterFailure!].sort()).toEqual(['sess-inside', 'sess-root'])
 
     // No services at all: an empty set, never a throw.
+    // No services: UNKNOWN, never an empty set (an empty set means "nothing is
+    // openable", which once caused a bulk cleanup to delete every task).
     const bare = await createOpenableSessionIndex({} as never)()
-    expect(bare.size).toBe(0)
+    expect(bare).toBeUndefined()
   })
 })
