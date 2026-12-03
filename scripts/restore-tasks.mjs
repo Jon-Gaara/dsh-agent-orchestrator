@@ -125,7 +125,14 @@ const recoverOne = (sessionId, logFile) => {
   if (parsed === undefined) return undefined
 
   const report = lastReport(events)
-  const state = report === undefined ? 'blocked' : (REPORT_STATE[report.kind] ?? 'blocked')
+  // The Task's FINAL state is NOT recoverable from the log. A Worker can report
+  // `ready` and the Task can be stopped afterwards — a human stop happens at the
+  // plugin layer (`WorkerManager.stop` -> `bridge.cancel`), which writes nothing
+  // into an already-finished turn, so the log's last word is the report, not the
+  // outcome. Recovered records therefore land in `blocked` ("needs a human")
+  // with the report kept, instead of inventing an outcome. Use the panel to
+  // stop or revive them.
+  const state = 'blocked'
   const startedAt = events.find((e) => e.type === 'turn/start')?.time ?? parsed.createdAt
   const updatedAt = report?.producedAt ?? events.at(-1)?.time ?? parsed.createdAt
 
@@ -147,15 +154,13 @@ const recoverOne = (sessionId, logFile) => {
     createdAt: parsed.createdAt,
     updatedAt,
     stoppedByHuman: false,
-    ...(report === undefined
-      ? {
-          latestReport: {
-            kind: 'blocked',
-            summary: 'Restored from the Worker session log; the original report is not in this log.',
-            producedAt: updatedAt,
-          },
-        }
-      : { latestReport: report }),
+    latestReport: {
+      kind: 'blocked',
+      summary: report === undefined
+        ? 'Restored from the Worker session log; the original report is not in this log. The final state is unknown — stop or revive it.'
+        : `Restored from the Worker session log. The Worker last reported \`${report.kind}\`; the final state is unknown (a later stop leaves no trace), so this task is marked blocked until you decide.`,
+      producedAt: updatedAt,
+    },
   }
 }
 
