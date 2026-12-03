@@ -36,6 +36,7 @@ const makeConfig = (overrides: Partial<PluginConfig> = {}): PluginConfig => ({
   assessmentTimeoutMs: 120_000,
   retry: { baseMs: 1, maxMs: 2, attempts: 3 },
   watchdog: { enabled: false, sweepMs: 60000, silenceMs: 900000, queueRemindMs: 1800000 },
+  relay: { enabled: false, delaysMs: [1000, 5000, 30000, 300000], maxAttempts: 10 },
   ...overrides,
 })
 

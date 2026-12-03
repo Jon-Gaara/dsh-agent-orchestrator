@@ -398,6 +398,26 @@ describe('plugin entry', () => {
 
     expect(touch).toHaveBeenCalledWith('sess-hb')
   })
+  // Reports submitted before the Router session is identified are DEFERRED,
+  // not dropped: identifying the Router must flush them.
+  it('flushes deferred report notifications when the Router is identified', async () => {
+    const fake = await boot()
+    const ctx = fake.ctx
+    const runtime = fake.runtime()!
+    const task = runtime.store.createTask({ text: 'x', ref: 'r1' }, 'general')
+
+    // No Router yet: the notification cannot be injected, so it waits.
+    await runtime.relay.submit(task.id, { kind: 'progress', summary: 'working', producedAt: 1 })
+    expect((ctx.sessionController.prompt as any).mock.calls.length).toBe(0)
+    expect(runtime.relay.pendingCount).toBe(1)
+
+    // The Router appears: the deferred notification goes out.
+    fireAgentCreated(fake, 'router-1')
+    await vi.waitFor(() => {
+      expect(runtime.relay.pendingCount).toBe(0)
+      expect((ctx.sessionController.prompt as any).mock.calls.length).toBeGreaterThan(0)
+    })
+  })
   it('the panel selection becomes the Fast Path target', async () => {
     const fake = await boot()
     const ctx = fake.ctx

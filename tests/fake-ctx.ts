@@ -12,6 +12,7 @@ export const testCfg = (over: Partial<PluginConfig> = {}): PluginConfig => ({
   assessmentTimeoutMs: 120000,
   retry: { baseMs: 5000, maxMs: 300000, attempts: 3 },
   watchdog: { enabled: false, sweepMs: 60000, silenceMs: 900000, queueRemindMs: 1800000 },
+  relay: { enabled: false, delaysMs: [1000, 5000, 30000, 300000], maxAttempts: 10 },
   ...over,
 })
 
@@ -150,6 +151,12 @@ export const makeTestCtx = (opts: {
       store: TaskStore
       /** Exposed so a test can assert the Watchdog was installed/enabled. */
       watchdog: { enabled: boolean; touch: (sessionId: string, at?: number) => void }
+      /** Exposed so a test can assert deferred notifications were queued/flushed. */
+      relay: {
+        pendingCount: number
+        flushPending: () => void
+        submit: (taskId: string, report: unknown) => Promise<void>
+      }
     },
     __disposers: disposers,
     __services: services,

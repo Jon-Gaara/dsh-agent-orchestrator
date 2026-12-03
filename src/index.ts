@@ -64,8 +64,9 @@ export const inject = [
   // through `ctx.get()`, so a Worker session could never be adopted into a
   // workspace and the GUI had nothing to open.
   'workspaceRegistry',
-  // `ctx.setInterval` is the timer service: the Watchdog's sweep is registered
-  // through it, and reading it undeclared fails activation outright.
+  // `ctx.setInterval` / `ctx.setTimeout` are the timer service: the Watchdog's
+  // sweep and the relay's delivery retries are registered through it, and
+  // reading it undeclared fails activation outright.
   'timer',
 ]
 
@@ -160,7 +161,26 @@ export async function buildRuntime(
   // ReportRelay takes the Router session id by value; the holder is re-read
   // through this small indirection, which is the ONE mutable seam the Relay
   // needs (a second id would silently report to the wrong session).
-  const relay = new ReportRelay(store, bridge, () => runtime.routerSessionId)
+  // Delivery retries need a timer. `ctx.setTimeout` belongs to the fiber, so a
+  // pending retry cannot outlive a plugin reload.
+  const scheduleRetry = (fn: () => void, ms: number): (() => void) => {
+    const timer = (ctx as unknown as {
+      setTimeout?: (callback: () => void, delay: number) => () => void
+    }).setTimeout
+    if (typeof timer !== 'function') {
+      debugLog('relay: no timeout service; delivery retries disabled')
+      return () => {}
+    }
+    return timer.call(ctx, fn, ms)
+  }
+  const relay = new ReportRelay(store, bridge, () => runtime.routerSessionId, undefined, {
+    ...cfg.relay,
+    schedule: scheduleRetry,
+    onError: recordError,
+    onGiveUp: ({ taskId, kind, attempts }) => {
+      console.error('[dsh-router-worker] report delivery abandoned', { taskId, kind, attempts })
+    },
+  })
   const workerManager = new WorkerManager({
     ctx,
     store,
@@ -176,6 +196,9 @@ export async function buildRuntime(
   })
   runtime.relay = relay
   runtime.workerManager = workerManager
+  // The relay releases a Task's slot on a terminal report; it needs the manager
+  // that owns the slot ledger.
+  relay.attachWorkerManager?.(workerManager)
   // The Watchdog needs the manager (slot release) and the bridge (cancel); its
   // scheduler is installed by `apply`, where the plugin ctx is available.
   runtime.watchdog = new Watchdog(
@@ -479,6 +502,10 @@ export async function apply(
       debugLog('classify: router identified', { sessionId })
       // IMPORTANT #7: flush handed-back messages queued while unidentified.
       flushSlowPath()
+      // Reports submitted before identification were deferred, not dropped:
+      // deliver them now that there is an inbox to deliver into.
+      runtime.relay.flushPending()
+      debugLog('relay: flushed deferred notifications', { pending: runtime.relay.pendingCount })
     }
     if (!runtime.routerSessionId && !routerWarned && preset !== cfg.routerPreset) {
       // A Worker-preset session was classified before any Router appeared. This

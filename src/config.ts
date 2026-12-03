@@ -17,6 +17,18 @@ export interface WatchdogSettings {
   silenceMs: number
   queueRemindMs: number
 }
+/**
+ * Report delivery retry.
+ *
+ * A report is durable the moment it is submitted; the NOTIFICATION can fail
+ * (Router session not identified yet, or a throwing injection). These settings
+ * decide how patiently it is retried before being abandoned.
+ */
+export interface RelaySettings {
+  enabled: boolean
+  delaysMs: number[]
+  maxAttempts: number
+}
 export interface RoleConfig {
   promptFragment: string
   toolAllowList: string[]
@@ -30,6 +42,7 @@ export interface PluginConfig {
   assessmentTimeoutMs: number
   retry: RetryConfig
   watchdog: WatchdogSettings
+  relay: RelaySettings
 }
 
 const roleMapSchema = Schema.dict(Schema.object({
@@ -58,6 +71,14 @@ const configSchema = Schema.object({
     silenceMs: Schema.number().min(60000).default(900000),
     queueRemindMs: Schema.number().min(60000).default(1800000),
   }).default({ enabled: true, sweepMs: 60000, silenceMs: 900000, queueRemindMs: 1800000 }),
+  // 1 s, 5 s, 30 s, then every 5 min; ten attempts before giving up. Long
+  // enough to outlast a Router restart, short enough to stop writing a dead
+  // notification forever.
+  relay: Schema.object({
+    enabled: Schema.boolean().default(true),
+    delaysMs: Schema.array(Schema.number()).default([1000, 5000, 30000, 300000]),
+    maxAttempts: Schema.number().min(1).default(10),
+  }).default({ enabled: true, delaysMs: [1000, 5000, 30000, 300000], maxAttempts: 10 }),
 })
 
 // The annotation is deliberate: `Schema.object()` returns

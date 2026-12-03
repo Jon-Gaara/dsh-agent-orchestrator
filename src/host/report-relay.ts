@@ -8,16 +8,21 @@
  *   (`{ type: 'worker-report', taskId, report }`) into the Router session. The
  *   Router is never made to wait: there is no `job_output`, no sleep, no
  *   polling — the report simply arrives as an inbox message.
- * - **A report never waits for the Router.** If the Router session has not been
- *   identified yet (it is learned at `agent/created` time), the notification is
- *   skipped — the report is recorded and the slot released regardless, and the
- *   dedup key is left unconsumed so the same kind can still notify later.
+ * - **The write is authoritative, the delivery is retried.** A delivery can
+ *   fail for two ordinary reasons: the Router session is not identified yet
+ *   (learned at `agent/created`, after a Worker may already be reporting), or
+ *   the injection itself throws. The report is already durable, so a delivery
+ *   problem must neither fail the Worker's `worker_report` tool (it would
+ *   invite a duplicate retry of a write that succeeded) nor silently drop the
+ *   notification (the Router would never learn the Task finished). It is queued
+ *   and retried with backoff instead; `flushPending()` delivers everything the
+ *   moment the Router becomes known.
  * - **Terminal-report dedup by `taskId:kind`.** A terminal report (`ready` /
  *   `blocked` / `failed`) must not produce a SECOND terminal notification for
  *   the same task+kind, so a Router that resumes a Task and gets the same
- *   milestone again does not re-see it. The store still records the newest
- *   report. Progress/waiting reports inject every time so the Router keeps
- *   visibility.
+ *   milestone again does not re-see it — and a pending retry of that milestone
+ *   is not duplicated either. The store still records the newest report.
+ *   Progress/waiting reports inject every time so the Router keeps visibility.
  * - **Slot release hand-off.** A terminal report means the Worker is done, so
  *   the optional `workerManager` gets exactly one `complete(taskId)` call per
  *   terminal kind — the same dedup key as the notification, and `complete` is
@@ -34,11 +39,56 @@ import type { TaskStore } from '../core/store.ts'
 import type { SessionBridge } from './session-bridge.ts'
 import type { WorkerManager } from './worker-manager.ts'
 import type { Report, ReportKind } from '../types.ts'
+import { debugLog } from '../core/debug.ts'
 
 const TERMINAL_KINDS: readonly ReportKind[] = ['ready', 'blocked', 'failed']
 
+/** Backoff defaults: 1 s → 5 s → 30 s → 5 min, then every 5 min, up to the cap. */
+export const DEFAULT_RELAY_DELAYS_MS: readonly number[] = [1_000, 5_000, 30_000, 300_000]
+
+/** Delivery-retry settings (see `config.ts`). */
+export interface RelayRetryConfig {
+  enabled: boolean
+  delaysMs: number[]
+  maxAttempts: number
+}
+
+/** Optional seams for the retry loop. */
+export interface RelayOptions extends Partial<RelayRetryConfig> {
+  /**
+   * Register a one-shot delayed callback and return its canceller.
+   *
+   * The entry passes `ctx.setTimeout`; tests pass a manual queue. Without it the
+   * relay cannot retry and degrades to the single-attempt behaviour (logged).
+   */
+  schedule?: (fn: () => void, ms: number) => () => void
+  /** Observe failures that must not abort the relay. */
+  onError?: (error: unknown) => void
+  /** Observe a notification abandoned after every attempt failed. */
+  onGiveUp?: (info: { taskId: string; kind: ReportKind; attempts: number }) => void
+}
+
+/** One notification waiting for a successful delivery. */
+interface PendingDelivery {
+  /** Dedup identity: the terminal key, or a unique id for non-terminal kinds. */
+  key: string
+  taskId: string
+  kind: ReportKind
+  message: string
+  /** Delivery attempts made so far (0 before the first try). */
+  attempts: number
+  cancelTimer?: () => void
+}
+
 export class ReportRelay {
+  /** Terminal `taskId:kind` keys already announced. */
   private readonly notified = new Set<string>()
+  /** Notifications awaiting delivery, in submission order. */
+  private readonly pending = new Map<string, PendingDelivery>()
+  /** Monotonic id for non-terminal deliveries (progress never dedups). */
+  private sequence = 0
+  /** Late-bound slot owner (see {@link attachWorkerManager}). */
+  private manager: WorkerManager | undefined
 
   constructor(
     private readonly store: TaskStore,
@@ -51,43 +101,178 @@ export class ReportRelay {
      */
     private readonly routerSessionId: string | (() => string),
     private readonly workerManager?: WorkerManager,
+    private readonly options: RelayOptions = {},
   ) {}
+
+  private get retryEnabled(): boolean {
+    return this.options.enabled === true
+  }
+
+  private get delays(): readonly number[] {
+    const configured = this.options.delaysMs
+    return configured !== undefined && configured.length > 0 ? configured : DEFAULT_RELAY_DELAYS_MS
+  }
+
+  private get maxAttempts(): number {
+    const configured = this.options.maxAttempts
+    return Number.isFinite(configured) && (configured as number) > 0 ? (configured as number) : 10
+  }
 
   private sessionId(): string {
     return typeof this.routerSessionId === 'function' ? this.routerSessionId() : this.routerSessionId
   }
 
+  /**
+   * Bind the WorkerManager that owns the slot ledger.
+   *
+   * The entry builds this relay before the manager (the manager needs the
+   * bridge first), so the hand-off is late rather than circular.
+   *
+   * @param manager - the manager to call `complete(taskId)` on.
+   */
+  attachWorkerManager(manager: WorkerManager): void {
+    this.manager = manager
+  }
+
+  /** The manager to release slots through, whichever way it was supplied. */
+  private get slots(): WorkerManager | undefined {
+    return this.manager ?? this.workerManager
+  }
+
+  /** How many notifications are waiting for delivery (diagnostics/tests). */
+  get pendingCount(): number {
+    return this.pending.size
+  }
+
   async submit(taskId: string, report: Report): Promise<void> {
     // Throws TaskTerminalError for a stopped Task — surfaced, not swallowed.
     this.store.setReport(taskId, report)
-    const routerSessionId = this.sessionId()
     const terminal = TERMINAL_KINDS.includes(report.kind)
-    if (!routerSessionId) {
-      // The Router session is learned at `agent/created` time, so a report can
-      // arrive before it is identified (a Worker that reports before its Router
-      // Agent is announced). The report is recorded and the slot released, but
-      // the notification has nowhere to go: injecting into `''` would throw
-      // inside SessionBridge and lose the write, so it is skipped, not failed.
-      //
-      // The dedup key is deliberately NOT consumed, so the same terminal kind
-      // still notifies once the session is known. `complete()` runs here AND in
-      // the notification path below: idempotent by design, and the count stays
-      // bounded at one per submit.
-      if (terminal) this.workerManager?.complete(taskId)
+
+    const key = terminal ? `${taskId}:${report.kind}` : `${taskId}:${report.kind}:${++this.sequence}`
+    // A terminal milestone is CLAIMED when it is first queued, not when it is
+    // finally delivered: otherwise a second identical report arriving while the
+    // first one is still retrying would enqueue (and later deliver) again.
+    if (terminal && (this.notified.has(key) || this.pending.has(key))) return
+
+    // Exactly one complete() per terminal kind; `complete` is idempotent, and
+    // releasing the slot never depends on the notification succeeding.
+    if (terminal) this.slots?.complete(taskId)
+
+    const message = JSON.stringify({ type: 'worker-report', taskId, report })
+    const delivery: PendingDelivery = { key, taskId, kind: report.kind, message, attempts: 0 }
+
+    if (!this.retryEnabled) {
+      // Preserved legacy behaviour: one attempt, the caller sees the failure.
+      await this.deliverOrThrow(delivery, terminal)
       return
     }
-    const key = `${taskId}:${report.kind}`
-    if (terminal && this.notified.has(key)) return
-    if (terminal) {
-      this.notified.add(key)
-      // Exactly one complete() per terminal kind within the notification path;
-      // WorkerManager.complete is idempotent, so the deferred-report path above
-      // may also have released it.
-      this.workerManager?.complete(taskId)
+
+    this.pending.set(key, delivery)
+    await this.attempt(delivery)
+  }
+
+  /**
+   * Try every pending notification once.
+   *
+   * Called by the entry when the Router session becomes known: reports that
+   * arrived before identification are delivered then instead of being lost.
+   */
+  flushPending(): void {
+    for (const delivery of [...this.pending.values()]) {
+      void this.attempt(delivery)
     }
-    await this.bridge.inject(
-      routerSessionId,
-      JSON.stringify({ type: 'worker-report', taskId, report }),
-    )
+  }
+
+  /** Cancel every pending retry (plugin teardown). */
+  dispose(): void {
+    for (const delivery of this.pending.values()) {
+      delivery.cancelTimer?.()
+      delivery.cancelTimer = undefined
+    }
+    this.pending.clear()
+  }
+
+  /** One delivery attempt plus its retry scheduling. */
+  private async attempt(delivery: PendingDelivery): Promise<void> {
+    // A superseded delivery (its key was re-queued, or it already settled) must
+    // not deliver: that is exactly how one milestone became two notifications.
+    const current = this.pending.get(delivery.key)
+    if (current !== undefined && current !== delivery) return
+    const sessionId = this.sessionId()
+    if (sessionId.length === 0) {
+      // The Router is not identified yet. This is NOT a failure and must not
+      // consume an attempt: the notification waits for `flushPending`.
+      debugLog('relay: deferred until the Router session is known', {
+        taskId: delivery.taskId,
+        kind: delivery.kind,
+      })
+      return
+    }
+
+    delivery.attempts++
+    try {
+      await this.bridge.inject(sessionId, delivery.message)
+      this.settle(delivery)
+    } catch (error) {
+      this.options.onError?.(error)
+      debugLog('relay: delivery failed', {
+        taskId: delivery.taskId,
+        kind: delivery.kind,
+        attempt: delivery.attempts,
+        message: String(error),
+      })
+      this.scheduleRetry(delivery)
+    }
+  }
+
+  /** Mark a delivery finished: stop retrying, and consume the terminal key. */
+  private settle(delivery: PendingDelivery): void {
+    delivery.cancelTimer?.()
+    delivery.cancelTimer = undefined
+    // Only remove OUR entry: a newer delivery may hold the same key.
+    if (this.pending.get(delivery.key) === delivery) this.pending.delete(delivery.key)
+    if (TERMINAL_KINDS.includes(delivery.kind)) this.notified.add(delivery.key)
+  }
+
+  /** Queue the next attempt, or give up when the budget is spent. */
+  private scheduleRetry(delivery: PendingDelivery): void {
+    if (delivery.attempts >= this.maxAttempts) {
+      this.pending.delete(delivery.key)
+      debugLog('relay: giving up', {
+        taskId: delivery.taskId,
+        kind: delivery.kind,
+        attempts: delivery.attempts,
+      })
+      this.options.onGiveUp?.({ taskId: delivery.taskId, kind: delivery.kind, attempts: delivery.attempts })
+      return
+    }
+    const schedule = this.options.schedule
+    if (typeof schedule !== 'function') {
+      // No timer service: keep the notification so `flushPending` can still
+      // deliver it, but say why nothing is being retried automatically.
+      debugLog('relay: no scheduler; delivery stays pending', { taskId: delivery.taskId })
+      return
+    }
+    const delays = this.delays
+    const index = Math.min(delivery.attempts - 1, delays.length - 1)
+    const delay = delays[index]
+    delivery.cancelTimer?.()
+    delivery.cancelTimer = schedule(() => {
+      delivery.cancelTimer = undefined
+      void this.attempt(delivery)
+    }, delay)
+  }
+
+  /** Legacy path (retry disabled): one attempt, failure reaches the caller. */
+  private async deliverOrThrow(delivery: PendingDelivery, terminal: boolean): Promise<void> {
+    const sessionId = this.sessionId()
+    if (sessionId.length === 0) {
+      // Historical behaviour: nothing to notify, the dedup key stays unconsumed
+      // so the same terminal kind can still notify once the session is known.
+      return
+    }
+    await this.bridge.inject(sessionId, delivery.message)
+    if (terminal) this.notified.add(delivery.key)
   }
 }
