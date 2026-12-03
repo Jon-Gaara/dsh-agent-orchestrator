@@ -19,6 +19,17 @@ export interface ReactLike {
   useState: <S>(initial: S) => [S, (next: S | ((prev: S) => S)) => void]
   /** `useEffect` — used by the panel CONTAINER to pull the snapshot. */
   useEffect: (effect: () => void | (() => void), deps?: readonly unknown[]) => void
+  /**
+   * `useSyncExternalStore` — used by the sidebar badge to read the shared task
+   * feed without duplicating its poller per row. Optional in the type because a
+   * deployment could ship a React without it; the badge falls back to
+   * `useState`+`useEffect` when it is absent.
+   */
+  useSyncExternalStore?: <S>(
+    subscribe: (listener: () => void) => () => void,
+    getSnapshot: () => S,
+    getServerSnapshot?: () => S,
+  ) => S
 }
 
 /** The React instance in use (set once, at module load, before any render). */

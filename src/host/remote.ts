@@ -77,6 +77,7 @@ const panelTask = (
     id: task.id,
     type: task.type,
     state: task.state,
+    ...(task.routerSessionId === undefined ? {} : { routerSessionId: task.routerSessionId }),
     elapsedMs: Math.max(0, now - task.createdAt),
     ...(task.assignments[0]?.workerSessionId !== undefined
       ? {

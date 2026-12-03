@@ -19,6 +19,14 @@ export interface Assignment {
 export interface Task {
   id: string; threadId: string; type: string
   source: SourceRef; routingNote?: string
+  /**
+   * The Router session that accepted this Task.
+   *
+   * Kept so the sidebar can show how many Tasks belong to one session: the
+   * per-session badges need the reverse direction (session → tasks), which the
+   * worker-session assignment alone cannot answer.
+   */
+  routerSessionId?: string
   state: TaskState
   assignments: Assignment[]; inputs: Input[]; latestReport?: Report
   createdAt: number; updatedAt: number; ended?: { at: number; by: string; reason: string; outcome: string }
@@ -28,6 +36,8 @@ export interface Disposition { sourceRef: string; kind: string; taskId?: string;
 export interface PanelTask {
   id: string; type: string; state: TaskState; elapsedMs: number
   workerSessionId?: string; summary?: string; truncated?: boolean
+  /** The Router session this Task belongs to (see `Task.routerSessionId`). */
+  routerSessionId?: string
   needsHuman: boolean; stoppedByHuman: boolean
   /**
    * The original request behind the task (its source ref + text). Present so

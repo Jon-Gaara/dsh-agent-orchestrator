@@ -416,4 +416,46 @@ export const PANEL_CSS = `/*
   display: flex;
   justify-content: flex-end;
 }
+
+/* Sidebar badge: how many tasks belong to one Session row. It sits in the
+   row's trailing icon list, which the shipped sidebar hides while the row is
+   hovered, so it must read at a glance without stealing the row's own action. */
+.dsrw-badge-trailing {
+  appearance: none;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+
+.dsrw-badge-trailing:hover {
+  color: var(--dsw-alias-label-primary);
+  border-color: var(--dsw-alias-border-l2);
+}
+
+/* Work is in flight. */
+.dsrw-badge-trailing-active {
+  color: var(--dsw-alias-brand-primary, #3b82f6);
+  border-color: currentColor;
+}
+
+/* Someone is waiting on a human: the only state worth a loud colour. */
+.dsrw-badge-trailing-needs {
+  color: var(--dsw-alias-state-warn-primary, #f59e0b);
+  border-color: currentColor;
+}
+
+.dsrw-badge-trailing:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
 `

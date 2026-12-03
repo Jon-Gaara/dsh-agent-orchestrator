@@ -54,6 +54,8 @@ import {
   viewSource,
 } from './client/api.ts'
 import type { ClientContext } from './client/types-client.ts'
+import { TaskBadge } from './client/session-badge.tsx'
+import { configureTaskFeed } from './client/task-feed.ts'
 import { PANEL_CSS, STYLE_ELEMENT_ID } from './client/styles.ts'
 
 /**
@@ -172,6 +174,9 @@ function registerModule(): void {
         apply(ctx: ClientContext): void {
           contextRef.ctx = ctx
 
+          // One shared snapshot poller feeds the sidebar badges.
+          configureTaskFeed(ctx)
+
           // 0. Stylesheet. The bundle is one flat classic script, so nothing
           //    else would ever load our CSS; without this the panel renders
           //    unstyled (which is how it looked before).
@@ -237,6 +242,20 @@ function registerModule(): void {
                 locale: LOCALE_NS,
               },
               PanelHost,
+            ),
+          )
+
+          // 4. Sidebar badge: how many tasks belong to each Session row, and a
+          //    doorway to the panel. The slot's owner props carry the row's
+          //    `sessionId`, which is all this entry needs.
+          ctx.slots.inject('sidebar.session.row.trailing', () =>
+            ctx.slots.register(
+              {
+                name: 'sidebar.session.row.trailing',
+                id: PANEL_ID,
+                order: 50,
+              },
+              TaskBadge,
             ),
           )
         },

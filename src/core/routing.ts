@@ -68,7 +68,7 @@ export interface RouteResult {
  * a single bad item. This function NEVER invokes the Router model itself — that
  * decision is `item`; Fast Path messages skip this entirely.
  */
-export function routeDecision(item: RouteItem, store: TaskStore): RouteResult {
+export function routeDecision(item: RouteItem, store: TaskStore, routerSessionId?: string): RouteResult {
   // The Router MODEL authors these items, so a hallucinated or non-object entry
   // is realistic. Refuse it instead of throwing: the caller iterates a 1..20
   // batch and one bad item must never abort the others.
@@ -108,6 +108,7 @@ export function routeDecision(item: RouteItem, store: TaskStore): RouteResult {
         { text: request.trim(), ref: item.sourceRef },
         item.type ?? 'general',
         item.routingNote,
+        routerSessionId,
       )
       return { ...base, decision: 'accepted', taskId: task.id, reason: item.reason ?? '' }
     }

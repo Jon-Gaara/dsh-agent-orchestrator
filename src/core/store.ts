@@ -130,7 +130,7 @@ export class TaskStore {
     return t
   }
 
-  createTask(source: SourceRef, type: string, routingNote?: string): Task {
+  createTask(source: SourceRef, type: string, routingNote?: string, routerSessionId?: string): Task {
     const existing = this.dispositions.get(source.ref)
     if (existing?.taskId) {
       const t = this.tasks.get(existing.taskId)
@@ -144,6 +144,7 @@ export class TaskStore {
       type,
       source,
       ...(routingNote !== undefined ? { routingNote } : {}),
+      ...(typeof routerSessionId === 'string' && routerSessionId.length > 0 ? { routerSessionId } : {}),
       state: 'pending',
       assignments: [{ id: makeAssignmentId(), taskId: id, state: 'pending' }],
       inputs: [],

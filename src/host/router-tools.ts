@@ -227,7 +227,9 @@ export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
         // routeDecision never throws on a bad item; a single refused item does
         // not abort the batch. Results preserve input order and carry
         // sourceRef/kind per item (fabricated by the primitive for non-objects).
-        const result = routeDecision(raw as RouteItem, store)
+        // The Router session that accepted it: the sidebar badges count a
+        // session's own Tasks, which needs this direction of the relation.
+        const result = routeDecision(raw as RouteItem, store, resolveRouterSessionId(deps.routerSessionId))
         if (!result.refused && (result.kind === 'accept' || result.kind === 'attach')) {
           launchAfterDecision(result.taskId, deps)
         }
