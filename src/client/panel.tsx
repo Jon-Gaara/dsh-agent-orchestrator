@@ -140,7 +140,7 @@ export interface PanelProps {
    * The FULL report summaries fetched so far, keyed by task id (IMPORTANT
    * #11) — what the truncated-summary affordance shows.
    */
-  reports?: Record<string, string>
+  reports?: Record<string, string>
   /**
    * True when the last Host pull FAILED (the Remote surface is unreachable).
    *
@@ -148,7 +148,7 @@ export interface PanelProps {
    * run anything" and "the Client cannot reach the Host" — the second is a
    * broken install and must not look like an empty, healthy panel.
    */
-  offline?: boolean
+  offline?: boolean
   /**
    * The task currently chosen as the follow-up target, if any.
    *
@@ -198,13 +198,13 @@ export function Panel(props: PanelProps): ReactElement {
 
   const rows = tasks.map((task) => {
     const needsHuman = deriveNeedsHuman(task)
-    const state = String(task.state)
+    const state = String(task.state)
     // A stopped Task is terminal: the Fast Path refuses it, so offering the
     // target button would silently do nothing (the message then falls through
     // to the Router, which creates a NEW task — which reads as a bug).
-    const selectable = state !== 'stopped'
-    // Stop is only meaningful while the Task can still run.
-    const stoppable = state !== 'stopped'
+    const selectable = state !== 'stopped'
+    // Stop is only meaningful while the Task can still run.
+    const stoppable = state !== 'stopped'
     const openable = task.workerSessionId !== undefined && task.workerSessionOpenable !== false
     // Mirrors TaskStore.removeTask: the store refuses an in-flight Task.
     const deletable = state !== 'running' && state !== 'pending' && state !== 'waiting'
@@ -222,10 +222,19 @@ export function Panel(props: PanelProps): ReactElement {
         h('span', { key: 'id', className: 'dsrw-task-id' }, task.id),
         h('span', { key: 'type', className: 'dsrw-badge dsrw-badge-type' }, task.type),
         h('span', { key: 'state', className: `dsrw-badge dsrw-badge-state dsrw-badge-${state}` }, state),
-        h('span', { key: 'elapsed', className: 'dsrw-task-elapsed' }, formatElapsed(task.elapsedMs)),
-      ),
-      props.selectedTaskId === task.id
-        ? h('div', { key: 'selected', className: 'dsrw-selected-note' }, t('task.selected'))
+        h('span', { key: 'elapsed', className: 'dsrw-task-elapsed' }, formatElapsed(task.elapsedMs)),
+      ),
+      // A Worker blocked on an approval is `running`, so the state badge cannot
+      // show it; without this line the row looked busy rather than waiting.
+      task.pendingApprovalTool === undefined
+        ? null
+        : h(
+            'div',
+            { key: 'approval', className: 'dsrw-approval-note' },
+            `${t('task.awaitingApproval')}: ${task.pendingApprovalTool}`,
+          ),
+      props.selectedTaskId === task.id
+        ? h('div', { key: 'selected', className: 'dsrw-selected-note' }, t('task.selected'))
         : null,
       task.workerSessionId === undefined
         ? null

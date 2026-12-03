@@ -70,6 +70,7 @@ const panelTask = (
   task: Task,
   now: number,
   storedSessions?: ReadonlySet<string>,
+  pendingApprovals?: ReadonlyMap<string, string>,
 ): PanelTask => {
   const raw = task.latestReport?.summary
   const truncated = raw !== undefined && raw.length > SUMMARY_LIMIT
@@ -92,7 +93,12 @@ const panelTask = (
     ...(raw !== undefined ? { summary: truncated ? raw.slice(0, SUMMARY_LIMIT) : raw } : {}),
     ...(truncated ? { truncated: true } : {}),
     ...(task.source !== undefined ? { source: { ref: task.source.ref, text: task.source.text } } : {}),
-    needsHuman: needsHuman(task),
+    // An open approval request means a human must act before the Worker can
+    // continue, even though the Task itself is still `running`.
+    ...(pendingApprovals?.get(task.id) === undefined
+      ? {}
+      : { pendingApprovalTool: pendingApprovals.get(task.id) }),
+    needsHuman: needsHuman(task) || pendingApprovals?.has(task.id) === true,
     stoppedByHuman: task.stoppedByHuman,
   }
 }
@@ -113,9 +119,12 @@ export function makeSnapshot(
    * Omitted when the index is unavailable, which the panel treats as unknown.
    */
   storedSessions?: ReadonlySet<string>,
+  /** Task id → tool name for approvals currently waiting on a human. */
+  pendingApprovals?: () => ReadonlyMap<string, string>,
 ): PanelSnapshot {
   const now = Date.now()
-  const projected = store.listTasks().map(t => panelTask(t, now, storedSessions))
+  const approvals = pendingApprovals?.()
+  const projected = store.listTasks().map(t => panelTask(t, now, storedSessions, approvals))
   const counts = liveCounts?.() ?? { running: 0, queued: 0 }
   return {
     // IMPORTANT #8: the live slot counters come from the entry's
@@ -145,6 +154,13 @@ export interface RemoteDeps {
   onStopTask?: (taskId: string) => void
   /** Open the worker session's transcript for a task. */
   onOpenWorker?: (taskId: string) => void
+  /**
+   * Task id → tool name for approvals currently waiting on a human.
+   *
+   * Supplied by the entry, which listens to `approval/request`: a Worker blocked
+   * on an unapproved tool is `running`, so the Task state alone cannot show it.
+   */
+  pendingApprovals?: () => ReadonlyMap<string, string>
   /**
    * Read the ids of sessions whose transcript is stored.
    *
@@ -179,7 +195,7 @@ class RouterWorkerPanel extends TypertRemoteService {
 
   async snapshot(): Promise<PanelSnapshot> {
     const storedSessions = await this.deps.listStoredSessions?.().catch(() => undefined)
-    const snapshot = makeSnapshot(this.deps.store, this.deps.cfg, this.deps.liveCounts, storedSessions)
+    const snapshot = makeSnapshot(this.deps.store, this.deps.cfg, this.deps.liveCounts, storedSessions, this.deps.pendingApprovals)
     // Served-snapshot diagnostics: this line distinguishes "the Client never
     // called" (a Client-half loading problem) from "the Client called and got
     // an empty projection" (a Host store/restore problem) — the two look

@@ -245,6 +245,37 @@ export async function apply(
     onError: recordError,
   }
 
+  const GLOBAL = { global: true as const }
+
+  // --- Pending approvals --------------------------------------------------
+  //
+  // A Worker blocked on a tool the user has not approved is still `running`, so
+  // the Task state cannot show it: the panel said "needs you: 0" while a Worker
+  // sat waiting. `approval/request` runs AROUND the decision (a waterfall), so
+  // the entry is removed when the decision settles, whatever it was.
+  const pendingApprovals = new Map<string, string>()
+  const pendingApprovalsFor = (): ReadonlyMap<string, string> => pendingApprovals
+  ;(ctx as unknown as {
+    on: (event: string, listener: (...args: unknown[]) => unknown, options?: { global?: boolean }) => () => void
+  }).on('approval/request', async (request: unknown, next: unknown) => {
+    const req = request as { agent?: { id?: unknown }; toolName?: unknown } | undefined
+    const sessionId = String(req?.agent?.id ?? '')
+    const toolName = typeof req?.toolName === 'string' ? req.toolName : 'a tool'
+    // Only a Worker session maps to a Task; a Router approval has no task row.
+    const taskId = sessionId.length > 0 ? store.findByWorkerSession(sessionId) : undefined
+    if (taskId !== undefined) {
+      pendingApprovals.set(taskId, toolName)
+      debugLog('approval: waiting on a human', { taskId, toolName })
+    }
+    try {
+      return await (next as () => Promise<unknown>)()
+    } finally {
+      if (taskId !== undefined) {
+        pendingApprovals.delete(taskId)
+        debugLog('approval: settled', { taskId })
+      }
+    }
+  }, GLOBAL)
   // IMPORTANT #7: handed-back messages that arrive before Router
   // identification are queued (never dropped) and flushed once the session is
   // known. Declared BEFORE `workerDeps` (whose `onSlowPath` closes over it).
@@ -325,6 +356,8 @@ export async function apply(
     // The panel asks whether a transcript can still be opened: the stored
     // session table answers that (an idle Agent does not).
     listStoredSessions,
+    // And whether a Worker is blocked on an approval the user has not given.
+    pendingApprovals: pendingApprovalsFor,
       })
       debugLog('remote: routerWorkerPanel registered')
       // The HTTP route is what the browser actually uses (see panel-route.ts).
@@ -335,6 +368,7 @@ export async function apply(
         onSelectTarget: (taskId) => { runtime.selectedTaskId = taskId },
         onStopTask: (taskId) => { workerManager.stop(taskId, 'human') },
         listStoredSessions,
+        pendingApprovals: pendingApprovalsFor,
       })
       return () => {
         try { dispose() } finally { disposeRoute() }
@@ -606,7 +640,6 @@ export async function apply(
     }
   }
 
-  const GLOBAL = { global: true as const }
 
   // --- Watchdog -----------------------------------------------------------
   //

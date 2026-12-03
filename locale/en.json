@@ -18,6 +18,7 @@
   "task.selectTargetUnavailable": "Stopped: cannot take a follow-up",
   "task.selectTargetHint": "Send a message to deliver it straight into this task worker",
   "task.selected": "Follow-up target set",
+  "task.awaitingApproval": "Waiting for your approval",
   "task.stop": "Stop",
   "task.delete": "Remove",
   "task.deleteUnavailable": "Stop it first",

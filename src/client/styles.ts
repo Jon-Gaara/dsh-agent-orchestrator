@@ -466,4 +466,11 @@ export const PANEL_CSS = `/*
   color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
   font-variant-numeric: tabular-nums;
 }
+
+/* A Worker waiting on an approval looks busy otherwise: amber, because a human
+   has to act before anything can continue. */
+.dsrw-approval-note {
+  font-size: 11.5px;
+  color: var(--dsw-alias-state-warn-primary, #f59e0b);
+}
 `

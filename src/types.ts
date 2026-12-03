@@ -38,6 +38,15 @@ export interface PanelTask {
   workerSessionId?: string; summary?: string; truncated?: boolean
   /** The Router session this Task belongs to (see `Task.routerSessionId`). */
   routerSessionId?: string
+  /**
+   * The tool name this Task's Worker is waiting for a human to approve.
+   *
+   * Present only while an approval request is open. A waiting approval does NOT
+   * change the Task state (the Worker is still `running`), so without this field
+   * the panel reported "needs you: 0" while a Worker sat blocked on a tool the
+   * user had not approved yet.
+   */
+  pendingApprovalTool?: string
   needsHuman: boolean; stoppedByHuman: boolean
   /**
    * The original request behind the task (its source ref + text). Present so

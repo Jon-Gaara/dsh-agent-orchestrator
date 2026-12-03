@@ -18,6 +18,7 @@
   "task.selectTargetUnavailable": "已停止，不能追问",
   "task.selectTargetHint": "发送消息会直接追加到这个任务的 Worker，不新建任务",
   "task.selected": "已设为追问目标",
+  "task.awaitingApproval": "等待你批准",
   "task.stop": "停止",
   "task.delete": "移除",
   "task.deleteUnavailable": "请先停止",

@@ -327,6 +327,39 @@ describe('Panel render', () => {
     expect(container.textContent).toContain('运行中: 0 / 2')
     await act(async () => root.unmount())
   })
+  // A Worker blocked on an unapproved tool is still `running`, so the state
+  // badge cannot show it and the header said "needs you: 0". The projection now
+  // carries the tool name, which must both count as needing a human and say
+  // what it is waiting for.
+  it('counts a task waiting on an approval as needing a human', async () => {
+    const waiting = task({ id: 't-approve', state: 'running', needsHuman: true, pendingApprovalTool: 'write' })
+    const { container, root } = await mount(
+      { running: 1, maxWorkers: 2, queued: 0, needsHuman: 1, tasks: [waiting] } as never,
+    )
+
+    expect(container.textContent).toContain('待人工决定: 1')
+    expect(container.textContent).toContain('等待你批准: write')
+    await act(async () => root.unmount())
+  })
+  // The projection is where the approval becomes a panel fact.
+  it('projects an open approval onto its task as needsHuman', () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    store.transition(t.id, 'running', 'router')
+    const cfg = { maxWorkers: 2 } as never
+    const approvals = new Map([[t.id, 'write']])
+
+    const withApproval = makeSnapshot(store, cfg, undefined, undefined, () => approvals)
+    expect(withApproval.tasks[0].pendingApprovalTool).toBe('write')
+    expect(withApproval.tasks[0].needsHuman).toBe(true)
+    expect(withApproval.needsHuman).toBe(1)
+
+    // Settled: the task stops claiming a human is needed.
+    approvals.clear()
+    const settled = makeSnapshot(store, cfg, undefined, undefined, () => approvals)
+    expect(settled.tasks[0].pendingApprovalTool).toBeUndefined()
+    expect(settled.tasks[0].needsHuman).toBe(false)
+  })
   it('renders the honest empty state when there are no tasks', async () => {
     const { container, root } = await mount(baseSnapshot([]))
     expect(container.textContent).toContain('还没有任务。')

@@ -19,7 +19,7 @@
  * Client inspect provider was unreachable for the whole task). Both plausible
  * shapes are attempted, in order, and the first that answers wins.
  */
-import type { PanelSnapshot } from '../types.ts'
+import type { PanelSnapshot } from '../types.ts'
 /**
  * The plugin's own HTTP route (see src/host/panel-route.ts).
  *
@@ -56,7 +56,7 @@ export const REMOTE_NAMESPACE = 'routerWorkerPanel'
 
 /** The endpoint suffix of each Remote method. */
 export type RemoteMethod =
-  | 'snapshot' | 'selectTarget' | 'stopTask' | 'openWorker' | 'viewSource' | 'viewReport'
+  | 'snapshot' | 'selectTarget' | 'stopTask' | 'openWorker' | 'viewSource' | 'viewReport'
   | 'deleteTask' | 'pruneUnopenable'
 
 /**
