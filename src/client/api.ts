@@ -56,7 +56,8 @@ export const REMOTE_NAMESPACE = 'routerWorkerPanel'
 
 /** The endpoint suffix of each Remote method. */
 export type RemoteMethod =
-  | 'snapshot' | 'selectTarget' | 'stopTask' | 'openWorker' | 'viewSource' | 'viewReport'
+  | 'snapshot' | 'selectTarget' | 'stopTask' | 'openWorker' | 'viewSource' | 'viewReport'
+  | 'deleteTask' | 'pruneUnopenable'
 
 /**
  * MINOR: log a transport failure once per method, so a wire-format mismatch is
@@ -277,4 +278,28 @@ export async function viewReport(ctx: RemoteContext, taskId: string): Promise<st
   const record = value as { summary?: unknown }
   if (typeof record.summary !== 'string') return null
   return record.summary
+}
+
+/**
+ * Remove one finished task from the panel.
+ *
+ * @param ctx - the Client context.
+ * @param taskId - the task to remove.
+ * @returns true when the Host removed it (false when it is still in flight).
+ */
+export async function deleteTask(ctx: RemoteContext, taskId: string): Promise<boolean> {
+  return (await callRemote(ctx, 'deleteTask', { taskId })) !== null
+}
+
+/**
+ * Remove every finished task whose Worker session the GUI cannot open.
+ *
+ * @param ctx - the Client context.
+ * @returns how many were removed, or null when the Host could not be reached.
+ */
+export async function pruneUnopenable(ctx: RemoteContext): Promise<number | null> {
+  const value = await callRemote(ctx, 'pruneUnopenable')
+  if (value === null || typeof value !== 'object') return null
+  const removed = (value as { removed?: unknown }).removed
+  return typeof removed === 'number' ? removed : null
 }

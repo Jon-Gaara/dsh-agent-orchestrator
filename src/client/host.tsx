@@ -58,6 +58,10 @@ export interface PanelContainerProps {
    * silently doing nothing in production.
    */
   openWorkerSession?: (sessionId: string) => void
+  /** Remove one finished task (history cleanup); returns whether it happened. */
+  deleteTask?: (taskId: string) => Promise<boolean> | boolean
+  /** Remove every finished task whose Worker session cannot be opened. */
+  pruneUnopenable?: () => Promise<number | null> | number | null
 }
 
 /**
@@ -125,6 +129,13 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
       setSelectedTaskId(taskId)
       props.actions.selectTarget(taskId)
     },
+    deleteTask: (taskId: string) => {
+      // Clear the local target marker if it pointed at the removed row, then
+      // ask the Host; a refusal (still in flight) changes nothing locally.
+      if (selectedTaskId === taskId) setSelectedTaskId(undefined)
+      void props.deleteTask?.(taskId)
+    },
+    pruneUnopenable: () => { void props.pruneUnopenable?.() },
     // The original request is READ-ONLY: it is fetched, never aliased to a
     // mutating action (the review's IMPORTANT #2).
     viewSource: (taskId: string) => {

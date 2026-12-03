@@ -43,7 +43,16 @@
 import { PanelContainer, type HostActions } from './client/host.tsx'
 import { setReact } from './client/panel.tsx'
 import { LOCALE_NS, en, zh, type PanelKey } from './client/locale.ts'
-import { openWorker, selectTarget, snapshot, stopTask, viewReport, viewSource } from './client/api.ts'
+import {
+  deleteTask,
+  openWorker,
+  pruneUnopenable,
+  selectTarget,
+  snapshot,
+  stopTask,
+  viewReport,
+  viewSource,
+} from './client/api.ts'
 import type { ClientContext } from './client/types-client.ts'
 import { PANEL_CSS, STYLE_ELEMENT_ID } from './client/styles.ts'
 
@@ -111,6 +120,8 @@ function PanelHost(): unknown {
   return h(PanelContainer, {
     load: () => snapshot(ctx),
     openWorkerSession: (sessionId: string) => { openSessionTranscript(ctx, sessionId) },
+    deleteTask: (taskId: string) => deleteTask(ctx, taskId),
+    pruneUnopenable: () => pruneUnopenable(ctx),
     // The original request is READ-ONLY — a genuine Host read, never an
     // alias of a mutating action.
     loadSource: (taskId: string) => viewSource(ctx, taskId),

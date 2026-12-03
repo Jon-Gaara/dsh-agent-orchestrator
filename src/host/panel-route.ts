@@ -102,6 +102,41 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
           if (summary === undefined) return json(404, { error: 'no report' })
           return json(200, { taskId, summary })
         }
+        case 'deleteTask': {
+          const taskId = url.searchParams.get('taskId') ?? ''
+          if (taskId.length === 0) return json(400, { error: 'taskId is required' })
+          try {
+            deps.store.removeTask(taskId)
+          } catch (error) {
+            // Still in flight: the panel must say so instead of pretending.
+            return json(409, { error: String(error) })
+          }
+          return json(200, { deleted: taskId })
+        }
+        case 'pruneUnopenable': {
+          // Bulk cleanup of the rows the GUI can never open (a session whose
+          // cwd sits outside every workspace) — the leftover of the earlier
+          // mis-placed task directories. In-flight rows are skipped, not
+          // forced: `removeTask` refuses them and the loop keeps going.
+          const storedSessions = await deps.listStoredSessions?.().catch(() => undefined)
+          let removed = 0
+          const skipped: string[] = []
+          for (const task of deps.store.listTasks()) {
+            const sessionId = task.assignments[0]?.workerSessionId
+            const openable = storedSessions === undefined || sessionId === undefined
+              ? true
+              : storedSessions.has(sessionId)
+            if (openable) continue
+            try {
+              deps.store.removeTask(task.id)
+              removed++
+            } catch {
+              skipped.push(task.id)
+            }
+          }
+          debugLog('route: pruned unopenable tasks', { removed, skipped: skipped.length })
+          return json(200, { removed, skipped })
+        }
         default:
           return json(400, { error: `unknown action ${action}` })
       }

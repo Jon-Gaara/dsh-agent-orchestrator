@@ -55,6 +55,14 @@ const REPORT_STATE: Partial<Record<ReportKind, TaskState>> = {
 
 const TERMINAL: readonly TaskState[] = ['stopped']
 
+/**
+ * States in which a Task still owns live work.
+ *
+ * Removing one would drop a Worker whose session is still running, so removal
+ * is refused for these; `stop` is the way out.
+ */
+const IN_FLIGHT: readonly TaskState[] = ['pending', 'running', 'waiting']
+
 export class TaskStore {
   private readonly tasks = new Map<string, Task>()
   private readonly dispositions = new Map<string, Disposition>()
@@ -221,6 +229,33 @@ export class TaskStore {
     if (!input) throw new Error(`unknown input ${inputId} for task ${taskId}`)
     if (input.readAt === undefined) input.readAt = Date.now()
     t.updatedAt = Date.now()
+    this.persist()
+  }
+
+  /**
+   * Remove a finished Task from the store, together with the dispositions that
+   * name it.
+   *
+   * Cleaning up history is a real operation (a crash can leave rows that can
+   * never be re-opened), but it must never race a live Worker: an in-flight
+   * Task (`pending` / `running` / `waiting`) is refused, and `stop` is the
+   * documented way to end one first. The dispositions are dropped with it — a
+   * stale `accept` row would claim its source message was routed to a Task that
+   * no longer exists, so re-sending that message would be silently swallowed.
+   *
+   * @param taskId - the Task to remove; unknown ids are a no-op.
+   * @throws when the Task is still in flight.
+   */
+  removeTask(taskId: string): void {
+    const task = this.tasks.get(taskId)
+    if (task === undefined) return
+    if (IN_FLIGHT.includes(task.state)) {
+      throw new Error(`cannot remove task ${taskId}: it is in flight (${task.state}); stop it first`)
+    }
+    this.tasks.delete(taskId)
+    for (const [sourceRef, disposition] of [...this.dispositions]) {
+      if (disposition.taskId === taskId) this.dispositions.delete(sourceRef)
+    }
     this.persist()
   }
 

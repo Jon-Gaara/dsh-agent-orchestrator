@@ -75,6 +75,38 @@ describe('TaskStore state machine', () => {
     expect(s.getTask(t.id)!.state).toBe('stopped')
   })
 
+  // Cleaning up history: a finished Task can be REMOVED, and removing it must
+  // also drop the dispositions that point at it — a stale `accept` row would
+  // keep claiming that source message was routed to a Task that no longer
+  // exists, so re-sending it would be silently swallowed.
+  it('removes a finished task together with the dispositions that name it', () => {
+    const s = new TaskStore()
+    const t = s.createTask(source, 'general')
+    s.transition(t.id, 'running', 'router')
+    s.setReport(t.id, { kind: 'ready', summary: 'done', producedAt: 1 })
+    expect(s.listDispositions().length).toBeGreaterThan(0)
+
+    s.removeTask(t.id)
+
+    expect(s.getTask(t.id)).toBeUndefined()
+    expect(s.listTasks()).toHaveLength(0)
+    expect(s.listDispositions().filter(d => d.taskId === t.id)).toHaveLength(0)
+  })
+
+  it('refuses to remove a task that is still in flight', () => {
+    const s = new TaskStore()
+    const running = s.createTask({ text: 'a', ref: 'r1' }, 'general')
+    s.transition(running.id, 'running', 'router')
+    expect(() => s.removeTask(running.id)).toThrow(/in flight|cannot remove/i)
+
+    const pending = s.createTask({ text: 'b', ref: 'r2' }, 'general')
+    expect(() => s.removeTask(pending.id)).toThrow(/in flight|cannot remove/i)
+  })
+
+  it('removing an unknown task is a no-op', () => {
+    const s = new TaskStore()
+    expect(() => s.removeTask('task-nope')).not.toThrow()
+  })
   it('records each input once and marks it read', () => {
     const s = new TaskStore()
     const t = s.createTask(source, 'general')

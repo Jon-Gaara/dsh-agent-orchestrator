@@ -48,6 +48,10 @@ export interface PanelActions {
   selectTarget: (taskId: string) => void | Promise<void>
   /** Stop the task. */
   stopTask: (taskId: string) => void | Promise<void>
+  /** Remove a finished task from the panel (history cleanup). */
+  deleteTask: (taskId: string) => void | Promise<void>
+  /** Remove every finished task whose Worker session cannot be opened. */
+  pruneUnopenable: () => void | Promise<void>
   /** Show the original request behind the task. */
   viewSource: (taskId: string) => void | Promise<void>
   /**
@@ -186,6 +190,12 @@ export function Panel(props: PanelProps): ReactElement {
       t(label),
     )
 
+  // Rows the GUI can never open and that are finished enough to remove.
+  const unopenableCount = tasks.filter((task) =>
+    task.state !== 'running' && task.state !== 'pending' && task.state !== 'waiting'
+    && task.workerSessionId !== undefined
+    && task.workerSessionOpenable === false).length
+
   const rows = tasks.map((task) => {
     const needsHuman = deriveNeedsHuman(task)
     const state = String(task.state)
@@ -196,6 +206,8 @@ export function Panel(props: PanelProps): ReactElement {
     // Stop is only meaningful while the Task can still run.
     const stoppable = state !== 'stopped'
     const openable = task.workerSessionId !== undefined && task.workerSessionOpenable !== false
+    // Mirrors TaskStore.removeTask: the store refuses an in-flight Task.
+    const deletable = state !== 'running' && state !== 'pending' && state !== 'waiting'
     const children: unknown[] = [
       h(
         'div',
@@ -303,6 +315,14 @@ export function Panel(props: PanelProps): ReactElement {
           !stoppable,
           stoppable ? undefined : t('task.stopUnavailable'),
         ),
+        // Removing is safe only once the Task no longer owns live work; an
+        // in-flight row says so instead of offering a refused action.
+        button(
+          'task.delete',
+          () => { void actions.deleteTask(task.id) },
+          !deletable,
+          deletable ? undefined : t('task.deleteUnavailable'),
+        ),
         button('task.viewSource', () => { void actions.viewSource(task.id) }),
       ),
     ]
@@ -345,6 +365,20 @@ export function Panel(props: PanelProps): ReactElement {
         // transport: both render the empty panel.
         h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b2')),
     ),
+    // A row whose Worker session can never be opened is dead weight: offer the
+    // bulk cleanup exactly when such a row exists.
+    unopenableCount > 0
+      ? h(
+          'div',
+          { key: 'prune', className: 'dsrw-prune' },
+          h('button', {
+            type: 'button',
+            className: 'dsrw-action',
+            title: t('panel.pruneHint'),
+            onClick: () => { void actions.pruneUnopenable() },
+          }, `${t('panel.prune')} (${unopenableCount})`),
+        )
+      : null,
     h(
       'div',
       { key: 'stats', className: 'dsrw-stats' },

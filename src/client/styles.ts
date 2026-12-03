@@ -409,4 +409,11 @@ export const PANEL_CSS = `/*
   border-color: var(--dsw-alias-border-l1);
   color: var(--dsw-alias-label-secondary);
 }
+
+/* Bulk cleanup sits between the title and the metric strip: a quiet row that
+   only exists while there is a dead task to remove. */
+.dsrw-prune {
+  display: flex;
+  justify-content: flex-end;
+}
 `

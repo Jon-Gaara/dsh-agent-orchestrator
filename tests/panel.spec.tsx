@@ -73,6 +73,8 @@ describe('Panel render', () => {
       stopTask: vi.fn(async () => undefined),
       viewSource: vi.fn(async () => undefined),
       viewReport: vi.fn(async () => undefined),
+      deleteTask: vi.fn(async () => undefined),
+      pruneUnopenable: vi.fn(async () => undefined),
     }
     await act(async () => {
       root.render(React.createElement(Panel, { snapshot, actions, t: (key: string) => zh[key as never] ?? key }))
@@ -232,6 +234,59 @@ describe('Panel render', () => {
     await act(async () => root.unmount())
   })
 
+  // History cleanup: a finished row can be removed, an in-flight row cannot
+  // (the store refuses it), and the bulk cleanup only appears when there is a
+  // row the GUI can never open.
+  it('offers removal on finished rows and never on in-flight ones', async () => {
+    const done = task({ id: 't-done', state: 'ready', workerSessionId: 's-1', workerSessionOpenable: true })
+    const dead = task({ id: 't-dead', state: 'stopped', workerSessionId: 's-2', workerSessionOpenable: false })
+    const live = task({ id: 't-live', state: 'running', workerSessionId: 's-3', workerSessionOpenable: true })
+    const { container, actions, root } = await mount(baseSnapshot([done, dead, live]))
+
+    const removeIn = (taskId: string): HTMLButtonElement => {
+      const row = Array.from(container.querySelectorAll('li[data-task-id]'))
+        .find((li) => li.getAttribute('data-task-id') === taskId)!
+      return Array.from(row.querySelectorAll('button'))
+        .find((b) => b.textContent === '移除') as HTMLButtonElement
+    }
+    expect(removeIn('t-done').disabled).toBe(false)
+    expect(removeIn('t-dead').disabled).toBe(false)
+    expect(removeIn('t-live').disabled, 'an in-flight task cannot be removed').toBe(true)
+
+    removeIn('t-done').click()
+    expect(actions.deleteTask).toHaveBeenCalledWith('t-done')
+
+    // The bulk cleanup is offered because `t-dead` can never be opened.
+    const prune = Array.from(container.querySelectorAll('button'))
+      .find((b) => b.textContent?.includes('清理无效任务')) as HTMLButtonElement
+    expect(prune, 'the cleanup action appears when a row is unopenable').toBeTruthy()
+    prune.click()
+    expect(actions.pruneUnopenable).toHaveBeenCalled()
+    await act(async () => root.unmount())
+  })
+
+  it('hides the bulk cleanup when every row can be opened', async () => {
+    const done = task({ id: 't-ok', state: 'ready', workerSessionId: 's-1', workerSessionOpenable: true })
+    const { container, root } = await mount(baseSnapshot([done]))
+    const prune = Array.from(container.querySelectorAll('button'))
+      .find((b) => b.textContent?.includes('清理无效任务'))
+    expect(prune).toBeUndefined()
+    await act(async () => root.unmount())
+  })
+  // The Host refuses an in-flight removal with 409 and the Client turns that
+  // into `false`, so the panel can tell "removed" from "not allowed".
+  it('refuses to remove an in-flight task through the route contract', () => {
+    const store = new TaskStore()
+    const running = store.createTask({ text: 'a', ref: 'r1' }, 'general')
+    store.transition(running.id, 'running', 'router')
+    expect(() => store.removeTask(running.id)).toThrow(/in flight/i)
+
+    const done = store.createTask({ text: 'b', ref: 'r2' }, 'general')
+    store.transition(done.id, 'running', 'router')
+    store.setReport(done.id, { kind: 'ready', summary: 'ok', producedAt: 1 })
+    expect(() => store.removeTask(done.id)).not.toThrow()
+    expect(store.getTask(done.id)).toBeUndefined()
+  })
   it('renders the honest empty state when there are no tasks', async () => {
     const { container, root } = await mount(baseSnapshot([]))
     expect(container.textContent).toContain('还没有任务。')
