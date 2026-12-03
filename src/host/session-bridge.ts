@@ -185,69 +185,7 @@ export class SessionBridge {
     }
   }
 
-  /**
-   * Register an EXISTING session with the workspace that owns `root`.
-   *
-   * Used by the startup backfill: sessions created before this plugin knew
-   * about workspace membership have to be adopted, or the panel keeps offering
-   * an "open" action the GUI cannot honour.
-   *
-   * @param sessionId - the session to adopt.
-   * @param root - the owning workspace directory.
-   */
-  async adoptIntoWorkspace(sessionId: string, root: string): Promise<void> {
-    await this.attachToWorkspace(sessionId, root)
-  }
 
-  private async attachToWorkspace(sessionId: string, hint: string): Promise<void> {
-    try {
-      // Declared in the plugin's `inject`, so this reads directly. Cordis
-      // rejects reading an undeclared service ('cannot get property ...
-      // without inject').
-      const service = (this.ctx as unknown as {
-        workspaceRegistry?: {
-          resolveByPath?: (path: string) => Promise<unknown>
-          list?: () => { path?: string; attachSession?: (id: string) => Promise<void>; sessionIds?: readonly string[] }[]
-        }
-      }).workspaceRegistry
-      if (service === undefined) {
-        debugLog('workspace: no registry service', { sessionId })
-        return
-      }
-      // Prefer the SESSION's own cwd: the caller's hint may be the process
-      // default (the profile directory), which is registered as no workspace.
-      const cwd = (await this.sessionCwd(sessionId)) ?? hint
-      let workspace = (typeof service.resolveByPath === 'function'
-        ? (await service.resolveByPath(cwd).catch(() => undefined))
-        : undefined) as
-        | { attachSession?: (id: string) => Promise<void>; sessionIds?: readonly string[] }
-        | undefined
-      if (workspace === undefined && typeof service.list === 'function') {
-        // The per-task directory is a CHILD of the workspace root, so an exact
-        // path lookup misses it; pick the longest registered path that is a
-        // prefix of the session cwd.
-        const candidates = service.list().filter((w) => {
-          const path = typeof w.path === 'string' ? w.path.replace(/[\\/]+$/, '') : ''
-          if (path.length === 0) return false
-          return cwd === path || cwd.startsWith(path + '\\') || cwd.startsWith(path + '/')
-        })
-        candidates.sort((a, b) => String(b.path).length - String(a.path).length)
-        workspace = candidates[0]
-      }
-      if (workspace === undefined) {
-        debugLog('workspace: no workspace owns the session cwd', { sessionId, cwd })
-        return
-      }
-      await workspace.attachSession?.(sessionId)
-      debugLog('workspace: session attached', {
-        sessionId,
-        cwd,
-        listed: workspace.sessionIds?.includes(sessionId) === true,
-      })
-    } catch (error) {
-      debugLog('workspace: attach failed', { sessionId, message: String(error) })
-    }
-  }
   async inject(
     sessionId: SessionId,
     content: string,

@@ -730,6 +730,7 @@ export async function apply(
       sweepMs: cfg.watchdog.sweepMs,
       silenceMs: cfg.watchdog.silenceMs,
       queueRemindMs: cfg.watchdog.queueRemindMs,
+      noResponseMs: cfg.watchdog.noResponseMs,
     })
     return stop
   })
@@ -825,30 +826,6 @@ export async function apply(
    * confirmed alive becomes `blocked` (visible in the panel). No resume, no
    * replay — the spec's simple implementation.
    */
-  // Startup backfill: adopt every task's Worker session into the owning
-  // workspace. Sessions created before this plugin registered membership are
-  // invisible to the GUI sidebar, so the panel's "open Worker session" could
-  // not display them at all (it landed on a blank conversation).
-  const workspaceRoot = (() => {
-    const service = (ctx as unknown as { get?: (name: string) => unknown }).get?.('workingDirectory') as
-      | { defaultDirectory?: unknown }
-      | undefined
-    return typeof service?.defaultDirectory === 'string' ? service.defaultDirectory : ''
-  })()
-  if (workspaceRoot.length > 0) {
-    for (const task of store.listTasks()) {
-      const workerSessionId = task.assignments[0]?.workerSessionId
-      if (workerSessionId === undefined) continue
-      try {
-        await bridge.adoptIntoWorkspace(workerSessionId, workspaceRoot)
-      } catch (error) {
-        // Adoption is best-effort: an unregistered root or a registry failure
-        // must not stop the plugin from starting.
-        recordError(error)
-      }
-    }
-  }
-
   for (const task of store.listTasks()) {
     if (task.state !== 'running') continue
     const sessionId = task.assignments[0]?.workerSessionId
