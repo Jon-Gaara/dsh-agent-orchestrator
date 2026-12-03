@@ -7,7 +7,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { deriveNeedsHuman, formatElapsed, orderTasks, Panel } from '../src/client/panel.tsx'
 import { makeSnapshot } from '../src/host/remote.ts'
-import { createStoredSessionIndex } from '../src/host/session-index.ts'
+import { createOpenableSessionIndex } from '../src/host/session-index.ts'
 import { TaskStore } from '../src/core/store.ts'
 import { setReact } from '../src/client/react.ts'
 import { PanelContainer } from '../src/client/host.tsx'
@@ -428,19 +428,27 @@ describe('api', () => {
     expect('workerSessionOpenable' in unknown.tasks[0]).toBe(false)
   })
 
-  // The panel asked "is this session openable?" and got "no" for EVERY row: the
-  // predicate used `agents.get()`, and an idle Worker's Agent is unloaded while
-  // its transcript stays readable. The stored session table is the right source.
-  it('builds the stored-session index from sessionPersistence.list', async () => {
+  // The panel needs "can this session be OPENED", which is stricter than "is it
+  // stored": a Session reaches the GUI only through a Workspace, so a session
+  // whose cwd is outside every registered workspace cannot be shown at all. The
+  // earlier bug put task directories under the profile directory, and those
+  // sessions are unopenable forever — the panel must grey them instead of
+  // promising a blank page.
+  it('indexes a session as openable only when its cwd is inside a workspace', async () => {
     const list = vi.fn(async () => [
-      { header: { id: 'sess-a' } },
-      { header: { id: 'sess-b' } },
+      { header: { id: 'sess-inside', cwd: 'C:/ws/tasks/t1' } },
+      { header: { id: 'sess-root', cwd: 'C:/ws' } },
+      { header: { id: 'sess-outside', cwd: 'C:/Users/me/.dsh/profiles/desktop/tasks/t2' } },
+      { header: { id: '' } },
     ])
-    const ctx = { sessionPersistence: { list } } as never
-    const index = createStoredSessionIndex(ctx)
+    const workspaces = { list: () => [{ path: 'C:/ws' }, { path: 'C:/other' }] }
+    const ctx = { sessionPersistence: { list }, workspaceRegistry: workspaces } as never
+    const index = createOpenableSessionIndex(ctx)
 
     const first = await index()
-    expect([...first].sort()).toEqual(['sess-a', 'sess-b'])
+    // A child of the workspace and the workspace itself are openable; the
+    // profile-placed session is not.
+    expect([...first].sort()).toEqual(['sess-inside', 'sess-root'])
     // Cached inside the TTL: one list() call, not one per panel poll.
     await index()
     expect(list).toHaveBeenCalledTimes(1)
@@ -448,10 +456,10 @@ describe('api', () => {
     // A failing refresh must not report every session as closed.
     list.mockRejectedValueOnce(new Error('boom'))
     const afterFailure = await index()
-    expect([...afterFailure].sort()).toEqual(['sess-a', 'sess-b'])
+    expect([...afterFailure].sort()).toEqual(['sess-inside', 'sess-root'])
 
-    // No persistence service at all: an empty set, never a throw.
-    const bare = await createStoredSessionIndex({} as never)()
+    // No services at all: an empty set, never a throw.
+    const bare = await createOpenableSessionIndex({} as never)()
     expect(bare.size).toBe(0)
   })
 })

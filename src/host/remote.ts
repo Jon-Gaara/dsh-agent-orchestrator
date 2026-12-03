@@ -102,11 +102,13 @@ export function makeSnapshot(
   cfg: PluginConfig,
   liveCounts?: () => { running: number; queued: number },
   /**
-   * Ids of sessions whose transcript is still STORED.
+   * Ids of sessions the GUI can actually OPEN.
    *
-   * This is the honest "can be opened" fact: `agents.get()` answers whether an
-   * Agent is currently loaded, and an idle Worker's Agent is unloaded while its
-   * log remains readable — using liveness disabled every row in practice.
+   * Not merely "stored": a Session reaches the GUI through a Workspace, so a
+   * session whose cwd is outside every registered workspace cannot be shown at
+   * all (the mis-placed task directories under the profile produced exactly
+   * that). `agents.get()` is a different question again — an idle Worker's
+   * Agent is unloaded while its log stays readable.
    * Omitted when the index is unavailable, which the panel treats as unknown.
    */
   storedSessions?: ReadonlySet<string>,

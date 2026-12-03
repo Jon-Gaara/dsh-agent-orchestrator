@@ -1,48 +1,108 @@
-/** Does a Worker session's transcript still exist?
+/**
+ * Which Worker sessions can the panel actually OPEN?
  *
- * The panel's "open Worker session" action needs to know whether there is a
- * transcript to open. `ctx.agents.get()` answers a DIFFERENT question — whether
- * an Agent is currently loaded — and an idle Worker's Agent is unloaded while
- * its log stays readable, so keying the panel off liveness disabled every row.
- * `sessionPersistence.list()` enumerates stored sessions, which is the honest
- * source.
+ * "Stored" is not enough. A Session reaches the GUI through a Workspace: the
+ * sidebar groups by workspace and `uiWorkspace.openSession` can only show a
+ * session that belongs to one. A session whose cwd lives OUTSIDE every
+ * registered workspace is therefore unopenable no matter how complete its log
+ * is — that is exactly what the earlier bug produced (task directories under
+ * the profile directory), and what the panel must not offer.
+ *
+ * So the honest predicate is: the session is stored AND its recorded cwd is the
+ * workspace root or inside one. `ctx.agents.get()` is a different question
+ * (whether an Agent is currently loaded — an idle Worker's is not, while its log
+ * stays readable) and must not be used here.
+ *
+ * The old, already-misplaced sessions stay unopenable forever: their cwd is not
+ * translatable, so the panel greys the action instead of promising a blank page.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { debugLog } from '../core/debug.ts'
 
+/** One registered workspace, as far as this module needs it. */
+interface WorkspaceLike {
+  path?: unknown
+}
+
+/** One stored session, as far as this module needs it. */
+interface StoredSessionLike {
+  header?: { id?: unknown; cwd?: unknown }
+}
+
+/** Normalise a directory for prefix comparison: no trailing separator. */
+const normalize = (path: string): string => path.replace(/[\\/]+$/, '')
+
+/** Whether `cwd` is `root` itself or a descendant of it. */
+const isUnder = (cwd: string, root: string): boolean => {
+  const dir = normalize(cwd)
+  const base = normalize(root)
+  if (base.length === 0) return false
+  return dir === base || dir.startsWith(`${base}\\`) || dir.startsWith(`${base}/`)
+}
+
 /**
- * Read the set of session ids whose transcript is still stored.
+ * Build an accessor for the ids of sessions the panel can open.
  *
- * This is the honest "can the panel open it" fact. `ctx.agents.get()` answers a
- * different question — whether an Agent is CURRENTLY loaded — and an idle
- * Worker's Agent is unloaded while its log remains readable, so keying the
- * panel off liveness disabled every row.
+ * Cached briefly: the panel polls every couple of seconds while both the session
+ * table and the workspace list change slowly, so one sweep per window is enough.
+ * A failed refresh keeps the previous answer rather than reporting every session
+ * as unopenable.
  *
- * Cached briefly: the panel polls every couple of seconds and the session table
- * changes slowly. A short TTL keeps the cost to one `list()` per window without
- * making the UI noticeably stale.
+ * @param ctx - Host context with `sessionPersistence` and `workspaceRegistry`
+ *   declared in the plugin's `inject`.
+ * @returns an accessor resolving to the openable session ids.
  */
-export const createStoredSessionIndex = (ctx: Context): (() => Promise<ReadonlySet<string>>) => {
+export const createOpenableSessionIndex = (ctx: Context): (() => Promise<ReadonlySet<string>>) => {
   let cached: ReadonlySet<string> | undefined
   let cachedAt = 0
   const TTL_MS = 4000
+
   return async () => {
     const now = Date.now()
     if (cached !== undefined && now - cachedAt < TTL_MS) return cached
-    const persistence = (ctx as unknown as {
-      sessionPersistence?: { list?: () => Promise<readonly { header?: { id?: unknown } }[]> }
-    }).sessionPersistence
-    if (typeof persistence?.list !== 'function') return cached ?? new Set<string>()
+
+    const services = ctx as unknown as {
+      sessionPersistence?: { list?: () => Promise<readonly StoredSessionLike[]> }
+      workspaceRegistry?: { list?: () => readonly WorkspaceLike[] }
+    }
+    if (typeof services.sessionPersistence?.list !== 'function') {
+      return cached ?? new Set<string>()
+    }
+
     try {
-      const snapshots = await persistence.list()
-      cached = new Set(snapshots.map(s => String(s?.header?.id ?? '')).filter(id => id.length > 0))
+      const sessions = await services.sessionPersistence.list()
+      const roots = (services.workspaceRegistry?.list?.() ?? [])
+        .map((workspace) => (typeof workspace?.path === 'string' ? workspace.path : ''))
+        .filter((path) => path.length > 0)
+
+      const openable = new Set<string>()
+      let outsideWorkspace = 0
+      for (const session of sessions) {
+        const id = String(session?.header?.id ?? '')
+        if (id.length === 0) continue
+        const cwd = session?.header?.cwd
+        if (typeof cwd === 'string' && roots.some((root) => isUnder(cwd, root))) {
+          openable.add(id)
+        } else {
+          outsideWorkspace++
+        }
+      }
+      cached = openable
       cachedAt = now
-      debugLog('sessions: stored index refreshed', { count: cached.size })
+      debugLog('sessions: openable index refreshed', {
+        stored: sessions.length,
+        openable: openable.size,
+        // The count the panel greys out: sessions whose directory is outside
+        // every workspace (e.g. the earlier mis-placed task directories).
+        outsideWorkspace,
+      })
       return cached
     } catch (error) {
-      debugLog('sessions: index refresh failed', { message: String(error) })
-      // Keep the previous answer rather than reporting every session as closed.
+      debugLog('sessions: openable index refresh failed', { message: String(error) })
       return cached ?? new Set<string>()
     }
   }
 }
+
+/** @deprecated Use {@link createOpenableSessionIndex}; kept for the older tests. */
+export const createStoredSessionIndex = createOpenableSessionIndex

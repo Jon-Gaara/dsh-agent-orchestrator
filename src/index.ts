@@ -37,7 +37,7 @@ import { registerRemote } from './host/remote.ts'
 import { registerPanelRoute } from './host/panel-route.ts'
 import { TaskStore } from './core/store.ts'
 import { decideFastPath } from './core/routing.ts'
-import { createStoredSessionIndex } from './host/session-index.ts'
+import { createOpenableSessionIndex } from './host/session-index.ts'
 import { debugLog } from './core/debug.ts'
 import { appendFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -192,7 +192,7 @@ export async function apply(
   // IMPORTANT #5: a Router-preset agent that never appears is diagnosed once.
   let routerWarned = false
 
-  const listStoredSessions = createStoredSessionIndex(ctx)
+  const listStoredSessions = createOpenableSessionIndex(ctx)
 
   const routerDeps: ToolDeps = {
     store,
