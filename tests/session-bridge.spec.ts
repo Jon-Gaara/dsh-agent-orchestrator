@@ -278,17 +278,36 @@ describe('SessionBridge.rename (title, since create has no title field)', () => 
   //
   // So the bridge does not attempt it. The panel opens transcripts by session id
   // instead, which works for any stored session.
-  it('creates a worker session without touching the workspace registry', async () => {
-    const resolveByPath = vi.fn()
+  // The GUI lists a session under a workspace only through the workspace's own
+  // session list — the cwd alone is not membership. Creating a Worker session
+  // must therefore JOIN the workspace, which now succeeds because the session's
+  // cwd is the workspace root.
+  it('adds a new worker session to the workspace that owns its cwd', async () => {
+    const attachSession = vi.fn(async () => {})
+    const resolveByPath = vi.fn(async () => ({ id: 'ws-1', attachSession }))
     const ctx = {
-      sessionController: { create: vi.fn(async () => ({ sessionId: 'sess-plain' })) },
+      sessionController: { create: vi.fn(async () => ({ sessionId: 'sess-joined' })) },
       workspaceRegistry: { resolveByPath },
     } as never
 
-    const id = await new SessionBridge(ctx).createWorkerSession('task-1', 'preset-w', 'C:/ws/tasks/task-1')
-    expect(id).toBe('sess-plain')
-    // No attach attempt: it always fails for a child cwd, so calling it would
-    // only add noise (and a misleading error in the log).
-    expect(resolveByPath).not.toHaveBeenCalled()
+    const id = await new SessionBridge(ctx).createWorkerSession('task-1', 'preset-w', 'C:/ws')
+    expect(id).toBe('sess-joined')
+    expect(resolveByPath).toHaveBeenCalledWith('C:/ws')
+    expect(attachSession).toHaveBeenCalledWith('sess-joined')
   })
+
+  it('does not fail the launch when no workspace owns the cwd', async () => {
+    const resolveByPath = vi.fn(async () => undefined)
+    const ctx = {
+      sessionController: { create: vi.fn(async () => ({ sessionId: 'sess-loose' })) },
+      workspaceRegistry: { resolveByPath },
+    } as never
+
+    // Best-effort: an unregistered root must not abort the Task.
+    await expect(
+      new SessionBridge(ctx).createWorkerSession('task-2', 'preset-w', 'C:/elsewhere'),
+    ).resolves.toBe('sess-loose')
+    expect(resolveByPath).toHaveBeenCalledWith('C:/elsewhere')
+  })
+
 })

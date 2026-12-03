@@ -145,7 +145,48 @@ export class SessionBridge {
         `SessionBridge.createWorkerSession: host returned no sessionId for task "${taskId}"`,
       )
     }
-    return value.sessionId
+    const sessionId = value.sessionId as SessionId
+    // Join the owning workspace, or the GUI shows the session as "ungrouped":
+    // membership comes from the workspace's own session list, not from the cwd.
+    // This now succeeds because the session's cwd IS the workspace root — the
+    // earlier attempts failed precisely because it was `<root>/tasks/<taskId>`.
+    await this.attachToOwningWorkspace(sessionId, cwd)
+    return sessionId
+  }
+
+  /**
+   * Add a Session to the Workspace whose root IS its cwd.
+   *
+   * Best-effort: a launch must not fail because the workspace bookkeeping did.
+   * A child cwd (the old per-task layout) resolves to no workspace, which is
+   * reported and skipped rather than thrown.
+   *
+   * @param sessionId - the session to register.
+   * @param cwd - the session's working directory (the workspace root).
+   */
+  private async attachToOwningWorkspace(sessionId: SessionId, cwd: string): Promise<void> {
+    const registry = (this.ctx as unknown as {
+      workspaceRegistry?: {
+        resolveByPath?: (path: string) => Promise<unknown> | unknown
+      }
+    }).workspaceRegistry
+    if (typeof registry?.resolveByPath !== 'function') return
+    try {
+      const workspace = (await registry.resolveByPath(cwd)) as
+        | { attachSession?: (id: SessionId) => Promise<void> | void; id?: unknown }
+        | undefined
+      if (workspace === undefined || workspace === null) {
+        debugLog('workspace: no workspace owns the session cwd', { sessionId, cwd })
+        return
+      }
+      if (typeof workspace.attachSession !== 'function') return
+      await workspace.attachSession(sessionId)
+      debugLog('workspace: session attached', { sessionId, cwd, workspace: workspace.id ?? null })
+    } catch (error) {
+      // Surfaced, never fatal: the Task can still run, it just will not be
+      // listed in the sidebar group.
+      debugLog('workspace: attach failed', { sessionId, message: String(error) })
+    }
   }
 
   /**
