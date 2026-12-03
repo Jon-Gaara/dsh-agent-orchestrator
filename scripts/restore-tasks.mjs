@@ -201,10 +201,17 @@ const main = () => {
     return
   }
   const raw = JSON.parse(fs.readFileSync(STORAGE_FILE, 'utf8'))
-  const existing = raw.tables?.[KEY]
-  const snapshot = typeof existing === 'string'
-    ? JSON.parse(existing)
-    : { tasks: [], dispositions: [] }
+  // The single-layout unit nests its table under `tables.<table>`, so the
+  // records live at `tables.kv[KEY]` — NOT `tables[KEY]`. Writing at the wrong
+  // depth left the real table untouched and added a bogus one.
+  const table = raw.tables?.kv
+  const existing = table?.[KEY]
+  if (typeof existing !== 'string') {
+    console.error(`unexpected storage layout: tables.kv[${JSON.stringify(KEY)}] is not a string`)
+    process.exitCode = 1
+    return
+  }
+  const snapshot = JSON.parse(existing)
   const known = new Set(snapshot.tasks.map((t) => t.id))
   let added = 0
   for (const task of byId.values()) {
@@ -212,8 +219,7 @@ const main = () => {
     snapshot.tasks.push(task)
     added++
   }
-  raw.tables = raw.tables ?? {}
-  raw.tables[KEY] = JSON.stringify(snapshot)
+  table[KEY] = JSON.stringify(snapshot)
   fs.writeFileSync(STORAGE_FILE, `${JSON.stringify(raw, null, 2)}\n`, 'utf8')
   console.log(`\nmerged ${added} recovered task(s) into ${STORAGE_FILE} (${snapshot.tasks.length} total)`)
 }
