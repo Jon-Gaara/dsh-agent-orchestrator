@@ -19,6 +19,8 @@
   "task.selectTargetHint": "Send a message to deliver it straight into this task worker",
   "task.selected": "Follow-up target set",
   "task.awaitingApproval": "Waiting for your approval",
+  "task.approve": "Approve",
+  "task.reject": "Reject",
   "task.stop": "Stop",
   "task.delete": "Remove",
   "task.deleteUnavailable": "Stop it first",

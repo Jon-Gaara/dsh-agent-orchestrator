@@ -250,30 +250,81 @@ export async function apply(
   // --- Pending approvals --------------------------------------------------
   //
   // A Worker blocked on a tool the user has not approved is still `running`, so
-  // the Task state cannot show it: the panel said "needs you: 0" while a Worker
-  // sat waiting. `approval/request` runs AROUND the decision (a waterfall), so
-  // the entry is removed when the decision settles, whatever it was.
+  // the Task state cannot show it, and the shipped approval UI lives INSIDE the
+  // conversation composer — which a Worker session whose transcript cannot be
+  // opened never reaches. This ledger is therefore also an ANSWER channel: the
+  // panel can decide the request itself.
+  //
+  // `approval/request` is a waterfall run AROUND the decision. We start the
+  // native path with `next()` and race it against the panel's answer, so both
+  // remain usable and whoever decides first wins.
+  type ApprovalOutcome = 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'
+  interface PendingApproval {
+    taskId: string
+    toolName: string
+    /** Resolves the request from the panel. */
+    answer: (outcome: ApprovalOutcome) => void
+  }
   const pendingApprovals = new Map<string, string>()
+  const pendingApprovalRequests = new Map<string, PendingApproval>()
   const pendingApprovalsFor = (): ReadonlyMap<string, string> => pendingApprovals
+
+  /** Decide one pending approval from the panel (or report that none is open). */
+  const answerApproval = (taskId: string, decision: 'allow' | 'deny'): boolean => {
+    const pending = pendingApprovalRequests.get(taskId)
+    if (pending === undefined) {
+      debugLog('approval: answer for a request that is no longer open', { taskId })
+      return false
+    }
+    const outcome: ApprovalOutcome = decision === 'allow' ? 'allowed-once' : 'rejected'
+    debugLog('approval: answered from the panel', { taskId, tool: pending.toolName, outcome })
+    pending.answer(outcome)
+    return true
+  }
+
   ;(ctx as unknown as {
     on: (event: string, listener: (...args: unknown[]) => unknown, options?: { global?: boolean }) => () => void
   }).on('approval/request', async (request: unknown, next: unknown) => {
     const req = request as { agent?: { id?: unknown }; toolName?: unknown } | undefined
     const sessionId = String(req?.agent?.id ?? '')
     const toolName = typeof req?.toolName === 'string' ? req.toolName : 'a tool'
-    // Only a Worker session maps to a Task; a Router approval has no task row.
+    // Only a Worker session maps to a Task; a Router approval has no task row
+    // and keeps the shipped behaviour untouched.
     const taskId = sessionId.length > 0 ? store.findByWorkerSession(sessionId) : undefined
-    if (taskId !== undefined) {
-      pendingApprovals.set(taskId, toolName)
-      debugLog('approval: waiting on a human', { taskId, toolName })
-    }
+    const callNext = next as () => Promise<ApprovalOutcome>
+    if (taskId === undefined) return callNext()
+
+    let resolvePanel: (outcome: ApprovalOutcome) => void = () => {}
+    const fromPanel = new Promise<ApprovalOutcome>((resolve) => { resolvePanel = resolve })
+    pendingApprovals.set(taskId, toolName)
+    pendingApprovalRequests.set(taskId, { taskId, toolName, answer: resolvePanel })
+    debugLog('approval: waiting on a human', { taskId, toolName })
+
+    // The native answerer keeps its own waiting too, but `unavailable` is NOT a
+    // decision: it means "no answerer could handle this" (the shipped UI lives
+    // in the conversation composer, which an unopenable Worker session never
+    // reaches). Treating it as final would close the request before the panel
+    // could answer — the exact case this channel exists for. So a real native
+    // outcome wins, `unavailable` is ignored, and the panel keeps the request
+    // open until it answers or the timeout below fires.
+    const native = callNext()
+      .catch((): ApprovalOutcome => 'unavailable')
+      .then((outcome): Promise<ApprovalOutcome> =>
+        outcome === 'unavailable' ? new Promise<ApprovalOutcome>(() => {}) : Promise.resolve(outcome))
+    const timeoutMs = 10 * 60 * 1000
+    const timedOut = new Promise<ApprovalOutcome>((resolve) => {
+      const schedule = (ctx as unknown as {
+        setTimeout?: (fn: () => void, ms: number) => () => void
+      }).setTimeout
+      if (typeof schedule !== 'function') return
+      schedule(() => resolve('unavailable'), timeoutMs)
+    })
     try {
-      return await (next as () => Promise<unknown>)()
+      return await Promise.race([fromPanel, native, timedOut])
     } finally {
-      if (taskId !== undefined) {
-        pendingApprovals.delete(taskId)
-        debugLog('approval: settled', { taskId })
-      }
+      pendingApprovals.delete(taskId)
+      pendingApprovalRequests.delete(taskId)
+      debugLog('approval: settled', { taskId })
     }
   }, GLOBAL)
   // IMPORTANT #7: handed-back messages that arrive before Router
@@ -358,6 +409,7 @@ export async function apply(
     listStoredSessions,
     // And whether a Worker is blocked on an approval the user has not given.
     pendingApprovals: pendingApprovalsFor,
+    answerApproval,
       })
       debugLog('remote: routerWorkerPanel registered')
       // The HTTP route is what the browser actually uses (see panel-route.ts).
@@ -369,6 +421,7 @@ export async function apply(
         onStopTask: (taskId) => { workerManager.stop(taskId, 'human') },
         listStoredSessions,
         pendingApprovals: pendingApprovalsFor,
+        answerApproval,
       })
       return () => {
         try { dispose() } finally { disposeRoute() }

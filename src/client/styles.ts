@@ -473,4 +473,13 @@ export const PANEL_CSS = `/*
   font-size: 11.5px;
   color: var(--dsw-alias-state-warn-primary, #f59e0b);
 }
+
+/* Approve / reject sit beside the waiting notice, so the decision is where the
+   problem is: a Worker cannot proceed and the conversation UI may be out of
+   reach. */
+.dsrw-approval-actions {
+  display: inline-flex;
+  gap: 6px;
+  margin-left: 8px;
+}
 `

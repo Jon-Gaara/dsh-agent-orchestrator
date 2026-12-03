@@ -75,6 +75,7 @@ describe('Panel render', () => {
       viewReport: vi.fn(async () => undefined),
       deleteTask: vi.fn(async () => undefined),
       pruneUnopenable: vi.fn(async () => undefined),
+      answerApproval: vi.fn(async () => undefined),
     }
     await act(async () => {
       root.render(React.createElement(Panel, { snapshot, actions, t: (key: string) => zh[key as never] ?? key }))

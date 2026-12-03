@@ -162,6 +162,14 @@ export interface RemoteDeps {
    */
   pendingApprovals?: () => ReadonlyMap<string, string>
   /**
+   * Decide one pending approval.
+   *
+   * Returns false when no request is open for that Task (already decided, or
+   * never one), so the panel can say "no longer waiting" instead of pretending
+   * the click did something.
+   */
+  answerApproval?: (taskId: string, decision: 'allow' | 'deny') => boolean
+  /**
    * Read the ids of sessions whose transcript is stored.
    *
    * Supplied by the plugin entry through `sessionPersistence.list()`. The
@@ -243,6 +251,18 @@ class RouterWorkerPanel extends TypertRemoteService {
    * the full SUMMARY, never the ORIGINAL REQUEST (which `viewSource` returns
    * and which has its own unconditional button).
    */
+  /**
+   * Decide one pending approval on behalf of the user.
+   *
+   * @param taskId - the Task whose Worker is waiting.
+   * @param decision - `allow` (once) or `deny`.
+   * @returns whether a request was open and has now been answered.
+   */
+  async answerApproval(taskId: string, decision: string): Promise<{ answered: boolean }> {
+    const normalized = decision === 'allow' ? 'allow' : 'deny'
+    return { answered: this.deps.answerApproval?.(taskId, normalized) === true }
+  }
+
   async viewReport(taskId: string): Promise<{ taskId: string; summary: string } | null> {
     const task = this.deps.store.getTask(taskId)
     const summary = task?.latestReport?.summary
@@ -259,6 +279,7 @@ markRemoteMethod(RouterWorkerPanel.prototype, 'stopTask')
 markRemoteMethod(RouterWorkerPanel.prototype, 'openWorker')
 markRemoteMethod(RouterWorkerPanel.prototype, 'viewSource')
 markRemoteMethod(RouterWorkerPanel.prototype, 'viewReport')
+markRemoteMethod(RouterWorkerPanel.prototype, 'answerApproval')
 
 /**
  * Register the panel Remote service; returns the disposer that lifts it.

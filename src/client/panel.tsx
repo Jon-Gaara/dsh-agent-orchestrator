@@ -52,6 +52,8 @@ export interface PanelActions {
   deleteTask: (taskId: string) => void | Promise<void>
   /** Remove every finished task whose Worker session cannot be opened. */
   pruneUnopenable: () => void | Promise<void>
+  /** Decide a pending tool approval for one task. */
+  answerApproval: (taskId: string, decision: 'allow' | 'deny') => void | Promise<void>
   /** Show the original request behind the task. */
   viewSource: (taskId: string) => void | Promise<void>
   /**
@@ -231,7 +233,16 @@ export function Panel(props: PanelProps): ReactElement {
         : h(
             'div',
             { key: 'approval', className: 'dsrw-approval-note' },
-            `${t('task.awaitingApproval')}: ${task.pendingApprovalTool}`,
+            h('span', { key: 'text' }, `${t('task.awaitingApproval')}: ${task.pendingApprovalTool}`),
+            // The shipped approval UI lives inside the conversation composer,
+            // which an unopenable Worker session never reaches; deciding here
+            // is what unblocks it.
+            h(
+              'span',
+              { key: 'actions', className: 'dsrw-approval-actions' },
+              button('task.approve', () => { void actions.answerApproval(task.id, 'allow') }),
+              button('task.reject', () => { void actions.answerApproval(task.id, 'deny') }),
+            ),
           ),
       props.selectedTaskId === task.id
         ? h('div', { key: 'selected', className: 'dsrw-selected-note' }, t('task.selected'))

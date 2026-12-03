@@ -47,6 +47,7 @@ import {
   deleteTask,
   openWorker,
   pruneUnopenable,
+  answerApproval,
   selectTarget,
   snapshot,
   stopTask,
@@ -133,6 +134,11 @@ function PanelHost(): unknown {
         if (!window.confirm(message)) return
       }
       void pruneUnopenable(ctx)
+    },
+    // Deciding an approval from the panel: the shipped approval UI lives in the
+    // conversation composer, which an unopenable Worker session never reaches.
+    answerApproval: (taskId: string, decision: 'allow' | 'deny') => {
+      void answerApproval(ctx, taskId, decision)
     },
     // The original request is READ-ONLY — a genuine Host read, never an
     // alias of a mutating action.

@@ -62,6 +62,8 @@ export interface PanelContainerProps {
   deleteTask?: (taskId: string) => Promise<boolean> | boolean
   /** Remove every finished task whose Worker session cannot be opened. */
   pruneUnopenable?: () => Promise<number | null> | number | null
+  /** Decide a pending approval for a task. */
+  answerApproval?: (taskId: string, decision: 'allow' | 'deny') => void | Promise<void>
 }
 
 /**
@@ -136,6 +138,9 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
       void props.deleteTask?.(taskId)
     },
     pruneUnopenable: () => { void props.pruneUnopenable?.() },
+    answerApproval: (taskId: string, decision: 'allow' | 'deny') => {
+      void props.answerApproval?.(taskId, decision)
+    },
     // The original request is READ-ONLY: it is fetched, never aliased to a
     // mutating action (the review's IMPORTANT #2).
     viewSource: (taskId: string) => {

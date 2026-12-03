@@ -57,7 +57,7 @@ export const REMOTE_NAMESPACE = 'routerWorkerPanel'
 /** The endpoint suffix of each Remote method. */
 export type RemoteMethod =
   | 'snapshot' | 'selectTarget' | 'stopTask' | 'openWorker' | 'viewSource' | 'viewReport'
-  | 'deleteTask' | 'pruneUnopenable'
+  | 'deleteTask' | 'pruneUnopenable' | 'answerApproval'
 
 /**
  * MINOR: log a transport failure once per method, so a wire-format mismatch is
@@ -302,4 +302,24 @@ export async function pruneUnopenable(ctx: RemoteContext): Promise<number | null
   if (value === null || typeof value !== 'object') return null
   const removed = (value as { removed?: unknown }).removed
   return typeof removed === 'number' ? removed : null
+}
+
+/**
+ * Decide one pending approval from the panel.
+ *
+ * The shipped approval UI lives in the conversation composer, which a Worker
+ * session whose transcript cannot be opened never reaches — this is the only
+ * way to unblock such a Worker.
+ *
+ * @param ctx - the Client context.
+ * @param taskId - the Task whose Worker is waiting.
+ * @param decision - `allow` (once) or `deny`.
+ * @returns true when the Host answered an open request; false when none was open.
+ */
+export async function answerApproval(
+  ctx: RemoteContext,
+  taskId: string,
+  decision: 'allow' | 'deny',
+): Promise<boolean> {
+  return (await callRemote(ctx, 'answerApproval', { taskId, decision })) !== null
 }

@@ -113,6 +113,19 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
           }
           return json(200, { deleted: taskId })
         }
+        case 'answerApproval': {
+          const taskId = url.searchParams.get('taskId') ?? ''
+          const decision = url.searchParams.get('decision')
+          if (taskId.length === 0 || (decision !== 'allow' && decision !== 'deny')) {
+            return json(400, { error: 'taskId and decision=allow|deny are required' })
+          }
+          const answered = deps.answerApproval?.(taskId, decision) === true
+          return answered
+            ? json(200, { taskId, decision })
+            // 409: the request is gone (decided in the conversation UI, or the
+            // Worker moved on). The panel refreshes instead of retrying.
+            : json(409, { error: 'no approval is open for that task' })
+        }
         case 'pruneUnopenable': {
           // Bulk cleanup of the rows the GUI can never open (a session whose
           // cwd sits outside every workspace) — the leftover of the earlier
