@@ -132,9 +132,25 @@ export function buildAssignment(
   role: RoleConfig | undefined,
   workDir?: string,
 ): string {
-  const lines = [
-    '# 任务交接',
-    '',
+  const lines: string[] = ['# 任务交接', '']
+  // The work directory comes FIRST and is mandatory: the session's cwd is the
+  // workspace root, so a relative path resolves to the root and two Workers
+  // collide there. A trailing hint was not enough — a live run wrote
+  // `smoke19.txt` into the workspace root despite it.
+  if (workDir !== undefined) {
+    lines.push(
+      '## 工作目录（必须遵守）',
+      '',
+      `本任务的工作目录是：\`${workDir}\``,
+      '',
+      '- 所有文件读写都必须使用该目录内的**绝对路径**。',
+      '- 会话的当前目录是工作区根目录，因此**相对路径会落到错误的位置**。',
+      '- 不要在工作区根目录或其他任务目录创建、覆盖或删除文件；',
+      '  只有原始请求明确给出别的路径时才例外。',
+      '',
+    )
+  }
+  lines.push(
     '以下内容只含原始请求、来源引用与任务元信息。请按原始请求执行，不要自行扩充范围。',
     '',
     '## 原始请求',
@@ -151,15 +167,13 @@ export function buildAssignment(
     `- 类型: ${task.type}`,
     ...(task.routingNote ? [`- 路由备注: ${task.routingNote}`] : []),
     `- 创建时间: ${new Date(task.createdAt).toISOString()}`,
-    ...(workDir === undefined ? [] : [`- 工作目录: ${workDir}`]),
-  ]
+  )
   if (workDir !== undefined) {
     lines.push(
       '',
-      '## 工作目录',
+      '## 工作目录（再强调一次）',
       '',
-      `本任务的工作目录是 ${workDir}。新建文件请放在这里，不要写到工作区根目录`,
-      '或其他任务目录，除非原始请求明确要求别的路径。',
+      `新建或修改的文件一律放在 \`${workDir}\` 下，使用绝对路径。`,
     )
   }
   if (role && role.promptFragment.trim().length > 0) {

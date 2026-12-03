@@ -39,6 +39,8 @@ import { buildAssignment } from './prompts.ts'
 
 /** The exact dependency bag Tasks 7/8 and `router-tools` construct. */
 export interface WorkerManagerDeps {
+  /** Receives the absolute directory a Task works in (for path enforcement). */
+  onTaskDirectory?: (taskId: string, dir: string) => void
   ctx: Context
   store: TaskStore
   slots: WorkerSlots
@@ -532,6 +534,14 @@ export class WorkerManager {
   private async ensureTaskDirectory(taskId: string): Promise<string> {
     const dir = join(await this.resolveWorkspaceRoot(), 'tasks', taskId)
     mkdirSync(dir, { recursive: true })
+    // Reported so the plugin can ENFORCE it: the file tools a Worker sees are
+    // wrapped to resolve relative paths here, because the session cwd is the
+    // workspace root.
+    try {
+      this.deps.onTaskDirectory?.(taskId, dir)
+    } catch {
+      // Reporting is advisory; a failure must not abort the launch.
+    }
     return dir
   }
 

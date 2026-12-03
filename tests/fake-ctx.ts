@@ -55,10 +55,12 @@ export const makeTestCtx = (opts: {
    * (`router-*` → router preset, everything else → worker preset) only applies
    * when `presets` is omitted, which the older tests rely on.
    */
-  const agentCtxs = new Map<string, { tools: { restrict: ReturnType<typeof vi.fn> } } & { systemPrompt?: { section: ReturnType<typeof vi.fn> } }>()
+  const agentCtxs = new Map<string, {
+    tools: { restrict: ReturnType<typeof vi.fn>; register: ReturnType<typeof vi.fn> }
+  } & { systemPrompt?: { section: ReturnType<typeof vi.fn> } }>()
   const agentCtxFor = (sessionId: string | undefined) => {
     const id = sessionId ?? 'anonymous'
-    if (!agentCtxs.has(id)) agentCtxs.set(id, { tools: { restrict: vi.fn(() => () => {}) }, systemPrompt: { section: vi.fn(() => () => {}) } })
+    if (!agentCtxs.has(id)) agentCtxs.set(id, { tools: { restrict: vi.fn(() => () => {}), register: vi.fn(() => () => {}) }, systemPrompt: { section: vi.fn(() => () => {}) } })
     return agentCtxs.get(id)!
   }
   const presetForSession = (session: { id?: string } | undefined): string | undefined => {
@@ -150,6 +152,8 @@ export const makeTestCtx = (opts: {
       store: TaskStore
       /** Exposed so a test can assert the Watchdog was installed/enabled. */
       watchdog: { enabled: boolean; touch: (sessionId: string, at?: number) => void }
+      /** Task id → the directory the manager created for it. */
+      workDirs: Map<string, string>
       /** Exposed so a test can assert deferred notifications were queued/flushed. */
       relay: {
         pendingCount: number

@@ -40,6 +40,8 @@ import { decideFastPath } from './core/routing.ts'
 import { createOpenableSessionIndex } from './host/session-index.ts'
 import { Watchdog } from './host/watchdog.ts'
 import { debugLog } from './core/debug.ts'
+import { guardFileTools } from './host/tool-path-guard.ts'
+import type { ToolRegistryLike } from './host/tool-path-guard.ts'
 import { appendFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
@@ -90,6 +92,15 @@ export interface Runtime {
   routerSessionId: string
   /** Mutable: filled when the panel selects a task (Fast Path target). */
   selectedTaskId: string | undefined
+  /**
+   * Task id → the absolute directory its Worker works in.
+   *
+   * Recorded by WorkerManager when it creates the directory, and read by the
+   * file-tool guard so a Worker's relative paths land there instead of in the
+   * workspace root. Guessing it from `workingDirectory.defaultDirectory` would
+   * be wrong: that value is the PROFILE directory.
+   */
+  workDirs: Map<string, string>
   /** Optional injectable persistence medium for tests. */
   kv?: InjectableKv
 }
@@ -156,6 +167,7 @@ export async function buildRuntime(
     cfg,
     routerSessionId: '',
     selectedTaskId: undefined,
+    workDirs: new Map<string, string>(),
     ...(opts.kv ? { kv: opts.kv } : {}),
   }
   // ReportRelay takes the Router session id by value; the holder is re-read
@@ -193,6 +205,7 @@ export async function buildRuntime(
     // Late-bound: the Router session is identified after this object is built,
     // and its cwd is the workspace every per-task directory belongs to.
     routerSessionId: () => runtime.routerSessionId,
+    onTaskDirectory: (taskId: string, dir: string) => { runtime.workDirs.set(taskId, dir) },
   })
   runtime.relay = relay
   runtime.workerManager = workerManager
@@ -577,6 +590,23 @@ export async function apply(
    * @returns the allow list, or undefined when the type imposes none (an empty
    *   list means "no restriction", matching the config default).
    */
+  /**
+   * The Task directory of the Task that owns this Worker session.
+   *
+   * Mirrors `WorkerManager.ensureTaskDirectory`; a path is all this needs, so
+   * creating the directory here would only risk a race.
+   *
+   * @param sessionId - the Worker session.
+   * @returns the absolute task directory, or undefined when unknown.
+   */
+  const workerTaskDirectory = (sessionId: string): string | undefined => {
+    const taskId = store.findByWorkerSession(sessionId)
+    if (taskId === undefined) return undefined
+    // The directory WorkerManager actually created. Guessing it from
+    // `workingDirectory.defaultDirectory` would be WRONG: that is the profile
+    // directory, not the workspace.
+    return runtime.workDirs.get(taskId)
+  }
   const workerAllowedTools = (sessionId: string): string[] | undefined => {
     const taskId = store.findByWorkerSession(sessionId)
     if (taskId === undefined) return undefined
@@ -635,7 +665,9 @@ export async function apply(
     //    service is read through, so it must be the AGENT's own scoped context
     //    — a plugin-global read is rejected ("requires a scoped context").
     if (!done.scoped) {
-      const agentTools = (agent.ctx as unknown as { tools?: { restrict?: (f: unknown) => unknown } }).tools
+      const agentTools = (agent.ctx as unknown as {
+        tools?: { restrict?: (f: unknown) => unknown; register?: (d: unknown) => unknown }
+      }).tools
       const deny = preset === cfg.routerPreset
         ? [...WORKER_TOOLS]
         : preset === cfg.workerPreset ? [...ROUTER_TOOLS] : undefined
@@ -652,6 +684,28 @@ export async function apply(
             : { deny })
           done.scoped = true
           debugLog('classify: scoped', { sessionId, preset, deny })
+          // A Worker's relative paths must land in ITS OWN task directory: the
+          // session cwd is the workspace root (for sidebar grouping), so plain
+          // relative writes collide between concurrent Workers. The assignment
+          // states the directory; these scoped tools enforce it.
+          if (preset === cfg.workerPreset) {
+            const workDir = workerTaskDirectory(sessionId)
+            if (workDir !== undefined) {
+              for (const definition of guardFileTools(
+                (ctx as unknown as { tools?: ToolRegistryLike }).tools,
+                workDir,
+              )) {
+                try {
+                  agentTools.register?.(definition)
+                } catch (error) {
+                  debugLog('classify: path guard registration failed', {
+                    sessionId, tool: (definition as { name?: string }).name, message: String(error),
+                  })
+                }
+              }
+              debugLog('classify: file paths guarded', { sessionId, workDir })
+            }
+          }
         } catch (error) {
           // A preset whose agent context exposes no scope (or an already-torn-down
           // agent) must not fail the announcement; the next trigger retries.

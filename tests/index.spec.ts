@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { describe, it, expect, vi } from 'vitest'
 import * as plugin from '../src/index.ts'
 import { TaskStore } from '../src/core/store.ts'
@@ -498,6 +499,42 @@ describe('plugin entry', () => {
 
     const restored = fake.runtime()!.store.getTask(orphan.id)!
     expect(restored.assignments[0].workerSessionId).toBe('sess-recovered')
+  })
+  // A Worker's relative paths must land in its own task directory. The session
+  // cwd is the workspace root (for sidebar grouping), so a real run wrote
+  // `smoke19.txt` into the root and concurrent Workers would collide there.
+  it('guards a worker session file tools with its task directory', async () => {
+    const fake = makeTestCtx()
+    await plugin.apply(fake.ctx, {}, { onRuntime: (r) => { fake.ctx.__runtime = r } })
+    const runtime = fake.runtime()!
+
+    const task = runtime.store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    runtime.store.transition(task.id, 'running', 'router')
+    task.assignments.length = 0
+    task.assignments.push({ id: 'a1', taskId: task.id, state: 'running', workerSessionId: 'worker-g' } as never)
+
+    // The manager reports where the Task works; the guard reads it from there.
+    const workDir = 'E:\\ws\\tasks\\' + task.id
+    runtime.workDirs.set(task.id, workDir)
+
+    // A shipped file tool the Worker can shadow.
+    const execute = vi.fn(async () => 'ok')
+    ;(fake.ctx as any).tools = {
+      get: (name: string) => name === 'write'
+        ? { name: 'write', description: '', inputSchema: { type: 'object' }, execute }
+        : undefined,
+    }
+
+    fireAgentCreated(fake, 'worker-g')
+    const scope = fake.agentCtxFor('worker-g')
+
+    // The scoped registration is the wrapper; run it and check the rewrite.
+    const registered = (scope.tools.register as any).mock.calls
+      .map(([def]: [any]) => def)
+      .find((def: any) => def?.name === 'write')
+    expect(registered, 'write is shadowed for this worker').toBeTruthy()
+    await registered.execute({ path: 'smoke19.txt', content: 'hi' })
+    expect(execute).toHaveBeenCalledWith({ path: join(workDir, 'smoke19.txt'), content: 'hi' })
   })
   it('the panel selection becomes the Fast Path target', async () => {
     const fake = await boot()

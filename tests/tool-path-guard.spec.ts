@@ -1,0 +1,71 @@
+import { describe, it, expect, vi } from 'vitest'
+import { join } from 'node:path'
+import { resolveRelativePaths, guardFileTools } from '../src/host/tool-path-guard.ts'
+
+/**
+ * A Worker session starts in the WORKSPACE ROOT (so the GUI groups it with the
+ * Router), which means a relative path resolves to the root — two Workers would
+ * write into the same place. A real run did exactly that (`smoke19.txt` in the
+ * root) even though the assignment named the task directory.
+ *
+ * The assignment states the directory; this is the enforcement.
+ */
+const ROOT = 'E:\\ws\\tasks\\task-1'
+
+describe('worker file path guard', () => {
+  it('resolves a relative path into the task directory', () => {
+    // Compared through `join` so the assertion is about the DESTINATION, not
+    // about which separator the host happens to use.
+    expect(resolveRelativePaths({ path: 'smoke19.txt' }, ROOT)).toEqual({
+      path: join(ROOT, 'smoke19.txt'),
+    })
+    expect(resolveRelativePaths({ path: 'out/a.txt' }, ROOT)).toEqual({
+      path: join(ROOT, 'out', 'a.txt'),
+    })
+  })
+
+  it('never touches an absolute path — an explicit destination wins', () => {
+    const absolute = 'E:\\AIWork\\Deepseek\\SuperAgent\\smoke19.txt'
+    expect(resolveRelativePaths({ path: absolute }, ROOT)).toEqual({ path: absolute })
+  })
+
+  it('handles every path argument name the shipped tools use', () => {
+    for (const key of ['path', 'file_path', 'filePath', 'filename']) {
+      expect(resolveRelativePaths({ [key]: 'x.txt' }, ROOT)).toEqual({ [key]: join(ROOT, 'x.txt') })
+    }
+  })
+
+  it('leaves unrelated arguments and odd shapes untouched', () => {
+    const args = { path: 'a.txt', content: 'hello', dryRun: true }
+    expect(resolveRelativePaths(args, ROOT)).toEqual({ ...args, path: join(ROOT, 'a.txt') })
+    // Non-objects pass straight through (a tool that takes a string still runs).
+    expect(resolveRelativePaths('plain', ROOT)).toBe('plain')
+    expect(resolveRelativePaths(null, ROOT)).toBe(null)
+    // Empty strings are not paths worth rewriting.
+    expect(resolveRelativePaths({ path: '' }, ROOT)).toEqual({ path: '' })
+  })
+
+  it('wraps each readable file tool so its execute sees the resolved path', async () => {
+    const execute = vi.fn(async () => ({ ok: true }))
+    const register = vi.fn()
+    const tools = {
+      get: (name: string) => (name === 'write' || name === 'edit'
+        ? ({ name, description: '', inputSchema: { type: 'object' }, execute } as never)
+        : undefined),
+      register,
+    }
+
+    const guarded = guardFileTools(tools, ROOT)
+    expect(guarded.map((d) => (d as { name?: string }).name)).toEqual(['write', 'edit'])
+
+    // The wrapper resolves before the real tool runs.
+    await (guarded[0] as unknown as { execute: (a: unknown) => Promise<unknown> })
+      .execute({ path: 'smoke19.txt', content: 'hi' })
+    expect(execute).toHaveBeenCalledWith({ path: join(ROOT, 'smoke19.txt'), content: 'hi' })
+  })
+
+  it('returns nothing when the registry cannot be read', () => {
+    expect(guardFileTools(undefined, ROOT)).toEqual([])
+    expect(guardFileTools({} as never, ROOT)).toEqual([])
+  })
+})
