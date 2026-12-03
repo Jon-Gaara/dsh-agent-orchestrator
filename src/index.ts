@@ -64,6 +64,9 @@ export const inject = [
   // through `ctx.get()`, so a Worker session could never be adopted into a
   // workspace and the GUI had nothing to open.
   'workspaceRegistry',
+  // `ctx.setInterval` is the timer service: the Watchdog's sweep is registered
+  // through it, and reading it undeclared fails activation outright.
+  'timer',
 ]
 
 export { Config }
