@@ -303,15 +303,18 @@ export class WorkerManager {
         // A revived Task (ready/failed -> running by the Fast Path) is already
         // `running`; running -> running is illegal and unnecessary.
         if (task.state !== 'running') this.store.transition(taskId, 'running', 'router')
-        const cwd = await this.ensureTaskDirectory(taskId)
+        // The Task's OWN directory: created here, and named in the assignment.
+        const workDir = await this.ensureTaskDirectory(taskId)
         if (!sessionId) {
-          // The workspace root is passed ALONGSIDE the per-task cwd: the session
-          // works in its own directory but must belong to a Workspace, or the
-          // GUI cannot list it and the panel cannot open its transcript.
+          // The SESSION's cwd is the WORKSPACE ROOT, not the task directory. The
+          // GUI groups sessions by workspace, so a child cwd is shown as
+          // "ungrouped" — its transcript and its approval UI (which lives in the
+          // conversation composer) become hard to reach. Isolation comes from the
+          // assignment naming `workDir` instead of from the cwd.
           const created = await this.bridge.createWorkerSession(
             taskId,
             this.config.workerPreset,
-            cwd,
+            await this.resolveWorkspaceRoot(),
           )
           // A stop may land while the Host is creating the Session; the
           // assignment link does not exist yet, so cancel the fresh one here.
@@ -322,7 +325,7 @@ export class WorkerManager {
           sessionId = created
           this.attachSession(task, sessionId)
         }
-        await this.bridge.inject(sessionId, buildAssignment(task, this.config.roleMap[task.type]))
+        await this.bridge.inject(sessionId, buildAssignment(task, this.config.roleMap[task.type], workDir))
         return { kind: 'launched' }
       } catch (error) {
         lastError = error

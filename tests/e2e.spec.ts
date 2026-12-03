@@ -158,7 +158,9 @@ describe('end-to-end in-memory flow', () => {
     expect(controller.create).toHaveBeenCalledTimes(1)
     const [createReq] = controller.create.mock.calls[0] as [SessionCreateRequest]
     expect(createReq.agentPreset).toBe(config.workerPreset)
-    expect(createReq.cwd).toBe(join(root, 'tasks', taskId))
+    // The SESSION starts in the workspace root so the GUI groups it with the
+    // Router; the per-task directory is named in the assignment instead.
+    expect(createReq.cwd).toBe(root)
     const workerSessionId = task.assignments[0].workerSessionId!
 
     // Observable: the Worker received its assignment (original words + role

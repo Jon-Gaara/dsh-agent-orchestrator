@@ -91,9 +91,9 @@ describe('WorkerManager.launch', () => {
     const [taskArg, presetArg, cwdArg] = h.bridge.createWorkerSession.mock.calls[0]
     expect(taskArg).toBe(t.id)
     expect(presetArg).toBe('dsh-router-worker-worker')
-    // One directory per Task, named after the Task, under the workspace root.
-    expect(cwdArg).toBe(join(root, 'tasks', t.id))
-    expect(existsSync(cwdArg)).toBe(true)
+    // The session starts in the WORKSPACE ROOT (sidebar grouping), while the
+    // Task keeps its own directory, named in the assignment.
+    expect(cwdArg).toBe(root)
 
     expect(h.store.getTask(t.id)!.state).toBe('running')
     expect(h.store.getTask(t.id)!.assignments[0].workerSessionId).toBe(`sess-${t.id}`)
@@ -127,13 +127,17 @@ describe('WorkerManager.launch', () => {
     await h.manager.launch(a.id)
     await h.manager.launch(b.id)
 
-    const dirA = h.bridge.createWorkerSession.mock.calls[0][2]
-    const dirB = h.bridge.createWorkerSession.mock.calls[1][2]
+    // Sessions share the workspace cwd (grouping), but each Task still gets its
+    // OWN directory, and that directory is what the assignment names — the
+    // isolation moved from the session cwd into the handed-over work dir.
+    const dirA = join(root, 'tasks', a.id)
+    const dirB = join(root, 'tasks', b.id)
     expect(dirA).not.toBe(dirB)
-    expect(dirA).toBe(join(root, 'tasks', a.id))
-    expect(dirB).toBe(join(root, 'tasks', b.id))
     expect(existsSync(dirA)).toBe(true)
     expect(existsSync(dirB)).toBe(true)
+    const assignments = h.bridge.inject.mock.calls.map(([, content]) => String(content))
+    expect(assignments.some((text) => text.includes(dirA))).toBe(true)
+    expect(assignments.some((text) => text.includes(dirB))).toBe(true)
   })
 
   it('does not exceed maxWorkers and leaves the queued task pending', async () => {
@@ -214,13 +218,12 @@ describe('WorkerManager.launch', () => {
 
     await manager.launch(t.id)
 
-    // Three arguments: the per-task directory is the session cwd. No workspace
-    // attach is attempted — DSH refuses a session whose cwd is a child of the
-    // workspace, and the panel opens transcripts by session id instead.
+    // Three arguments, and the cwd is the WORKSPACE ROOT: DSH groups sessions by
+    // workspace, and the task directory is delivered inside the assignment.
     expect(bridge.createWorkerSession).toHaveBeenCalledWith(
       t.id,
       'dsh-router-worker-worker',
-      join(root, 'tasks', t.id),
+      root,
     )
   })
 

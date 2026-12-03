@@ -115,7 +115,23 @@ export function registerPrompts(ctx: Context, cfg: PluginConfig): () => void {
  * source reference, task metadata and the role fragment. Deliberately NOTHING
  * else — no plan, no acceptance or test checklist, no rewritten requirement.
  */
-export function buildAssignment(task: Task, role: RoleConfig | undefined): string {
+/**
+ * Render the assignment a Worker receives.
+ *
+ * @param task - the Task being handed over.
+ * @param role - the type's role config, if any.
+ * @param workDir - the Task's own directory. The Worker session's cwd is the
+ *   WORKSPACE root (so it is listed in the same sidebar group as the Router and
+ *   its transcript and approval UI stay reachable), so the per-task directory is
+ *   no longer the implicit working directory: it has to be stated, or the
+ *   isolation it exists for evaporates.
+ * @returns the assignment text.
+ */
+export function buildAssignment(
+  task: Task,
+  role: RoleConfig | undefined,
+  workDir?: string,
+): string {
   const lines = [
     '# 任务交接',
     '',
@@ -135,7 +151,17 @@ export function buildAssignment(task: Task, role: RoleConfig | undefined): strin
     `- 类型: ${task.type}`,
     ...(task.routingNote ? [`- 路由备注: ${task.routingNote}`] : []),
     `- 创建时间: ${new Date(task.createdAt).toISOString()}`,
+    ...(workDir === undefined ? [] : [`- 工作目录: ${workDir}`]),
   ]
+  if (workDir !== undefined) {
+    lines.push(
+      '',
+      '## 工作目录',
+      '',
+      `本任务的工作目录是 ${workDir}。新建文件请放在这里，不要写到工作区根目录`,
+      '或其他任务目录，除非原始请求明确要求别的路径。',
+    )
+  }
   if (role && role.promptFragment.trim().length > 0) {
     lines.push('', '## 角色配置', '', role.promptFragment)
   }
