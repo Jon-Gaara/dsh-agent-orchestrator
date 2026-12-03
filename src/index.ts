@@ -472,6 +472,25 @@ export async function apply(
     agentPresets?: { presetForSession?: (session: unknown) => string | null }
   }).agentPresets
 
+  /**
+   * The global-tool allow list for one Worker session's Task type.
+   *
+   * The Worker never receives its Task id through a channel this module can
+   * read at classification time, so the assignment is the lookup: the Task that
+   * owns this Worker session carries the type that selects the role.
+   *
+   * @param sessionId - the Worker session being classified.
+   * @returns the allow list, or undefined when the type imposes none (an empty
+   *   list means "no restriction", matching the config default).
+   */
+  const workerAllowedTools = (sessionId: string): string[] | undefined => {
+    const taskId = store.findByWorkerSession(sessionId)
+    if (taskId === undefined) return undefined
+    const type = store.getTask(taskId)?.type
+    if (type === undefined) return undefined
+    const allow = cfg.roleMap[type]?.toolAllowList
+    return allow !== undefined && allow.length > 0 ? [...allow] : undefined
+  }
   const classifyAgent = (
     agent: { session?: { id?: unknown }; ctx?: Context } | null | undefined,
     presetHint?: string,
@@ -526,9 +545,17 @@ export async function apply(
       const deny = preset === cfg.routerPreset
         ? [...WORKER_TOOLS]
         : preset === cfg.workerPreset ? [...ROUTER_TOOLS] : undefined
+      // `roleMap[type].toolAllowList` is the per-task-type capability mask: a
+      // Worker only ever runs its own Task, so the Task's type decides which
+      // global tools it may see. `restrict` intersects allow and deny, so the
+      // preset-level mask above still applies (a stray router tool can never
+      // be re-enabled by an allow list).
+      const allow = preset === cfg.workerPreset ? workerAllowedTools(sessionId) : undefined
       if (deny && agentTools?.restrict) {
         try {
-          agentTools.restrict({ deny })
+          agentTools.restrict(allow !== undefined && allow.length > 0
+            ? { allow, deny }
+            : { deny })
           done.scoped = true
           debugLog('classify: scoped', { sessionId, preset, deny })
         } catch (error) {

@@ -418,6 +418,46 @@ describe('plugin entry', () => {
       expect((ctx.sessionController.prompt as any).mock.calls.length).toBeGreaterThan(0)
     })
   })
+  // `roleMap[type].toolAllowList` decides which GLOBAL tools a Worker may see,
+  // on top of the preset mask. The two intersect: an allow list can never
+  // re-enable a tool the preset denied.
+  it('applies the task type tool allow list to a worker session', async () => {
+    const fake = makeTestCtx()
+    // The plugin's Config comes from `apply`, not from the fake context.
+    await plugin.apply(
+      fake.ctx,
+      {
+        roleMap: {
+          research: { promptFragment: '', toolAllowList: ['read', 'grep'], modelTier: 'light' },
+          plain: { promptFragment: '', toolAllowList: [], modelTier: 'strong' },
+        },
+      },
+      { onRuntime: (r) => { fake.ctx.__runtime = r } },
+    )
+    const ctx = fake.ctx
+    const runtime = fake.runtime()!
+
+    // A Task of type `research` owns the worker session 'worker-research'.
+    const task = runtime.store.createTask({ text: 'x', ref: 'r1' }, 'research')
+    task.assignments.length = 0
+    task.assignments.push({ id: 'a1', taskId: task.id, state: 'running', workerSessionId: 'worker-research' } as never)
+
+    fireAgentCreated(fake, 'worker-research')
+    const scope = fake.agentCtxFor('worker-research')
+    expect(scope.tools.restrict).toHaveBeenCalledWith({
+      allow: ['read', 'grep'],
+      // The preset mask still applies alongside the allow list.
+      deny: ['router_route', 'router_read', 'router_reply'],
+    })
+
+    // A type with no allow list keeps the preset-only mask.
+    const plainTask = runtime.store.createTask({ text: 'y', ref: 'r2' }, 'plain')
+    plainTask.assignments.length = 0
+    plainTask.assignments.push({ id: 'a2', taskId: plainTask.id, state: 'running', workerSessionId: 'worker-plain' } as never)
+    fireAgentCreated(fake, 'worker-plain')
+    expect(fake.agentCtxFor('worker-plain').tools.restrict)
+      .toHaveBeenCalledWith({ deny: ['router_route', 'router_read', 'router_reply'] })
+  })
   it('the panel selection becomes the Fast Path target', async () => {
     const fake = await boot()
     const ctx = fake.ctx

@@ -46,7 +46,6 @@ const cfg = (): PluginConfig => ({
   roleMap: {
     general: { promptFragment: '你是通用执行者。', toolAllowList: [], modelTier: 'strong' },
   },
-  assessmentTimeoutMs: 120_000,
   // Realistic schedule shape but instant, so the (never-exercised) retry path
   // cannot slow the suite down if a future change hits it.
   retry: { baseMs: 0, maxMs: 0, attempts: 0 },

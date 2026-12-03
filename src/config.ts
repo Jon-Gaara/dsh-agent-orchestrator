@@ -31,7 +31,20 @@ export interface RelaySettings {
 }
 export interface RoleConfig {
   promptFragment: string
+  /**
+   * Global tools this task type may see, intersected with the preset mask.
+   * Empty means "no per-type restriction".
+   */
   toolAllowList: string[]
+  /**
+   * RESERVED — recorded, not applied.
+   *
+   * A Worker session is created with `sessionController.create({ agentPreset,
+   * cwd })`, which has no model field, and the plugin owns no provider/model
+   * mapping to translate a tier into one. Pretending to honour this would be
+   * worse than saying so: change the Worker preset's model instead, which the
+   * Session honours.
+   */
   modelTier: 'light' | 'strong'
 }
 export interface PluginConfig {
@@ -39,7 +52,6 @@ export interface PluginConfig {
   routerPreset: string
   workerPreset: string
   roleMap: Record<string, RoleConfig>
-  assessmentTimeoutMs: number
   retry: RetryConfig
   watchdog: WatchdogSettings
   relay: RelaySettings
@@ -56,7 +68,6 @@ const configSchema = Schema.object({
   routerPreset: Schema.string().default('dsh-router-worker-router'),
   workerPreset: Schema.string().default('dsh-router-worker-worker'),
   roleMap: roleMapSchema,
-  assessmentTimeoutMs: Schema.number().default(120000),
   retry: Schema.object({
     baseMs: Schema.number().default(5000),
     maxMs: Schema.number().default(300000),
