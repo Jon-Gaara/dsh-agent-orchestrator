@@ -822,6 +822,61 @@ export async function apply(
 
 
   /**
+   * Repair Worker-session links that were lost.
+   *
+   * A Task's link is cleared by `detachSession` on stop (so a relaunch mints a
+   * fresh Session) and never written at all when a crash lands between creating
+   * the Session and recording it. The Session survives either way, and each one
+   * lives in `<workspace>/tasks/<taskId>` — its cwd names the Task it serves. So
+   * the link is recoverable from the session table, without reading any log.
+   *
+   * Without this, such a Task's row can never open its transcript (the panel has
+   * no id to navigate to) and the Watchdog would treat it as never launched.
+   */
+  const relinkWorkerSessions = async (): Promise<void> => {
+    const persistence = (ctx as unknown as {
+      sessionPersistence?: {
+        list?: () => Promise<readonly { header?: { id?: unknown; cwd?: unknown; createdAt?: unknown } }[]>
+      }
+    }).sessionPersistence
+    if (typeof persistence?.list !== 'function') return
+    const byTask = new Map<string, { sessionId: string; createdAt: number }>()
+    try {
+      for (const snapshot of await persistence.list()) {
+        const header = snapshot?.header
+        const id = String(header?.id ?? '')
+        const cwd = header?.cwd
+        if (id.length === 0 || typeof cwd !== 'string') continue
+        // `<root>/tasks/<taskId>` — the directory IS the Task identity.
+        const match = /[\\/]tasks[\\/](task-[A-Za-z0-9]+)$/.exec(cwd)
+        if (match === null) continue
+        const createdAt = typeof header?.createdAt === 'number' ? header.createdAt : 0
+        const known = byTask.get(match[1])
+        // A retried Task may have several Sessions; the newest one is the live
+        // attempt.
+        if (known === undefined || createdAt > known.createdAt) {
+          byTask.set(match[1], { sessionId: id, createdAt })
+        }
+      }
+    } catch (error) {
+      recordError(error)
+      return
+    }
+    let repaired = 0
+    for (const task of store.listTasks()) {
+      if (task.assignments[0]?.workerSessionId !== undefined) continue
+      const found = byTask.get(task.id)
+      if (found === undefined) continue
+      try {
+        if (store.relinkWorkerSession(task.id, found.sessionId)) repaired++
+      } catch (error) {
+        recordError(error)
+      }
+    }
+    if (repaired > 0) debugLog('recovery: relinked worker sessions', { repaired })
+  }
+  await relinkWorkerSessions()
+  /**
    * Restart recovery: a Task that was `running` whose Worker session cannot be
    * confirmed alive becomes `blocked` (visible in the panel). No resume, no
    * replay — the spec's simple implementation.

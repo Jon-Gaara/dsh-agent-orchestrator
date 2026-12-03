@@ -107,6 +107,25 @@ describe('TaskStore state machine', () => {
     const s = new TaskStore()
     expect(() => s.removeTask('task-nope')).not.toThrow()
   })
+  // A Worker session that already exists can be re-attached: the link is cleared
+  // by `detachSession` on stop and never written when a crash lands between
+  // creating the Session and recording it, but the Session itself survives.
+  it('relinks an existing worker session, never overwriting a live link', () => {
+    const s = new TaskStore()
+    const t = s.createTask({ text: 'x', ref: 'r1' }, 'general')
+    s.transition(t.id, 'running', 'router')
+
+    expect(s.relinkWorkerSession(t.id, 'sess-found')).toBe(true)
+    expect(s.getTask(t.id)!.assignments[0].workerSessionId).toBe('sess-found')
+
+    // A second relink must not steal a link that already exists.
+    expect(s.relinkWorkerSession(t.id, 'sess-other')).toBe(false)
+    expect(s.getTask(t.id)!.assignments[0].workerSessionId).toBe('sess-found')
+
+    // Unknown tasks and empty ids are refused, not thrown.
+    expect(s.relinkWorkerSession('task-nope', 'sess-x')).toBe(false)
+    expect(s.relinkWorkerSession(t.id, '')).toBe(false)
+  })
   it('records each input once and marks it read', () => {
     const s = new TaskStore()
     const t = s.createTask(source, 'general')

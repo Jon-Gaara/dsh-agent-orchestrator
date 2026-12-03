@@ -260,6 +260,33 @@ export class TaskStore {
     this.persist()
   }
 
+  /**
+   * Re-attach a Worker session that already belongs to this Task.
+   *
+   * The link is lost when a Task is stopped (`detachSession` clears it so a
+   * relaunch mints a fresh Session) and by a crash between creating the Session
+   * and recording it. The Session itself survives, and its directory name
+   * carries the Task id, so the link can be restored instead of leaving the row
+   * permanently un-openable. Never overwrites an existing link.
+   *
+   * @param taskId - the Task to relink.
+   * @param workerSessionId - the Session that serves it.
+   * @returns true when the link was written.
+   */
+  relinkWorkerSession(taskId: string, workerSessionId: string): boolean {
+    const task = this.tasks.get(taskId)
+    if (task === undefined || workerSessionId.length === 0) return false
+    const assignment = task.assignments[0]
+    if (assignment === undefined) return false
+    if (assignment.workerSessionId !== undefined) return false
+    assignment.workerSessionId = workerSessionId
+    assignment.state = 'running'
+    assignment.startedAt ??= Date.now()
+    task.updatedAt = Date.now()
+    this.persist()
+    return true
+  }
+
   findByThread(threadId: string): string | undefined {
     for (const t of this.tasks.values()) if (t.threadId === threadId) return t.id
     return undefined

@@ -306,7 +306,14 @@ export function Panel(props: PanelProps): ReactElement {
           'task.openWorker',
           () => { void actions.openWorker(task.id, task.workerSessionId) },
           !openable,
-          openable ? undefined : t('task.openWorkerUnavailable'),
+          // Name the REAL reason: "no session is linked to this task" is a
+          // different situation from "the session is closed", and the fix
+          // differs (a restart can relink the former).
+          openable
+            ? undefined
+            : task.workerSessionId === undefined
+              ? t('task.openWorkerUnlinked')
+              : t('task.openWorkerUnavailable'),
         ),
         // Disabled on a stopped Task, with the reason as its tooltip: the
         // button must never promise a delivery the Host will refuse.

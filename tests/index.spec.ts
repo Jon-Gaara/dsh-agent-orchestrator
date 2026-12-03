@@ -468,6 +468,37 @@ describe('plugin entry', () => {
     const options = fake.listenerOptions.get('approval/request')
     expect(options).toEqual({ global: true, prepend: true })
   })
+  // The startup repair: a Task whose link was lost gets it back from the session
+  // table, because each Worker session lives in `<workspace>/tasks/<taskId>`.
+  // Without it the panel can never open that transcript and the Watchdog thinks
+  // the task was never launched.
+  it('relinks a task from the session whose cwd names it', async () => {
+    const store = new TaskStore()
+    const orphan = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    store.transition(orphan.id, 'running', 'router')
+
+    const fake = makeTestCtx()
+    // A stored session whose cwd is this task's directory.
+    ;(fake.ctx as any).sessionPersistence = {
+      list: async () => [{
+        header: {
+          id: 'sess-recovered',
+          cwd: `C:/ws/tasks/${orphan.id}`,
+          createdAt: 1,
+        },
+      }],
+    }
+    await plugin.apply(fake.ctx, {}, {
+      kv: {
+        get: () => JSON.stringify({ tasks: store.listTasks(), dispositions: [] }),
+        set: () => {},
+      },
+      onRuntime: (r) => { fake.ctx.__runtime = r },
+    })
+
+    const restored = fake.runtime()!.store.getTask(orphan.id)!
+    expect(restored.assignments[0].workerSessionId).toBe('sess-recovered')
+  })
   it('the panel selection becomes the Fast Path target', async () => {
     const fake = await boot()
     const ctx = fake.ctx

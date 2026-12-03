@@ -14,6 +14,7 @@
   "panel.maxWorkers": "Max workers",
   "task.openWorker": "Open Worker session",
   "task.openWorkerUnavailable": "Session closed (archived)",
+  "task.openWorkerUnlinked": "This task has no linked Worker session",
   "task.selectTarget": "Set as follow-up target",
   "task.selectTargetUnavailable": "Stopped: cannot take a follow-up",
   "task.selectTargetHint": "Send a message to deliver it straight into this task worker",

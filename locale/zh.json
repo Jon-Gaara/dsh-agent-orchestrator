@@ -14,6 +14,7 @@
   "panel.maxWorkers": "最大并发",
   "task.openWorker": "打开 Worker 会话",
   "task.openWorkerUnavailable": "会话已结束，无法打开",
+  "task.openWorkerUnlinked": "该任务没有关联的 Worker 会话",
   "task.selectTarget": "设为追问目标",
   "task.selectTargetUnavailable": "已停止，不能追问",
   "task.selectTargetHint": "发送消息会直接追加到这个任务的 Worker，不新建任务",
