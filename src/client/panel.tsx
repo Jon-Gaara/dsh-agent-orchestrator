@@ -385,12 +385,15 @@ export function Panel(props: PanelProps): ReactElement {
       // IMPORTANT #8: the Host supplies LIVE counts (running/queued from
       // WorkerSlots/WorkerManager); when maxWorkers is 0 the counts are
       // genuinely unavailable and the panel says so instead of pretending.
+      // "running" is the SLOT count (Workers currently working), which reads as
+      // "number of tasks" to anyone looking at the list below it. The tooltip
+      // says what it actually is; the task total is shown separately.
       metric(
         'running',
         t('panel.running'),
         snapshot.maxWorkers > 0 ? `${snapshot.running} / ${snapshot.maxWorkers}` : `— / ${snapshot.maxWorkers}`,
         undefined,
-        t('panel.slotsUnavailable'),
+        `${t('panel.slotsLabel')} — ${t('panel.running')} ${snapshot.running} / ${snapshot.maxWorkers}`,
       ),
       metric(
         'queued',
@@ -408,6 +411,15 @@ export function Panel(props: PanelProps): ReactElement {
     ),
   )
 
+  // The count the metrics above do NOT show: how many tasks exist at all.
+  const summary = rows.length === 0
+    ? null
+    : h(
+        'p',
+        { key: 'summary', className: 'dsrw-summary' },
+        `${t('panel.taskTotal')}: ${tasks.length}`,
+      )
+
   const list =
     rows.length === 0
       ? h(
@@ -417,5 +429,5 @@ export function Panel(props: PanelProps): ReactElement {
         )
       : h('ul', { className: 'dsrw-tasks' }, ...rows)
 
-  return h('section', { className: 'dsrw-panel' }, header, list) as ReactElement
+  return h('section', { className: 'dsrw-panel' }, header, summary, list) as ReactElement
 }

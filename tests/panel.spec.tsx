@@ -313,6 +313,20 @@ describe('Panel render', () => {
     // The task is untouched by any of this.
     expect(store.getTask(done.id)!.state).toBe('ready')
   })
+  // The header metrics are SLOTS, not tasks: a user with seven finished tasks
+  // and zero running Workers saw "0 / 3" and read it as "no tasks". The panel
+  // now also states how many tasks exist.
+  it('states the task total, which the slot metrics do not carry', async () => {
+    const a = task({ id: 't-a', state: 'ready' })
+    const b = task({ id: 't-b', state: 'stopped' })
+    const c = task({ id: 't-c', state: 'running' })
+    const { container, root } = await mount(baseSnapshot([a, b, c]))
+
+    expect(container.textContent).toContain('任务总数: 3')
+    // The slot line still reports slots (0 running of 2 available here).
+    expect(container.textContent).toContain('运行中: 0 / 2')
+    await act(async () => root.unmount())
+  })
   it('renders the honest empty state when there are no tasks', async () => {
     const { container, root } = await mount(baseSnapshot([]))
     expect(container.textContent).toContain('还没有任务。')

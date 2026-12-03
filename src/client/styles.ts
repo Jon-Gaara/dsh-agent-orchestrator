@@ -458,4 +458,12 @@ export const PANEL_CSS = `/*
   outline: 2px solid var(--dsw-alias-brand-primary);
   outline-offset: 1px;
 }
+
+/* Says how many tasks exist — the number the slot metrics do not carry. */
+.dsrw-summary {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
+  font-variant-numeric: tabular-nums;
+}
 `
