@@ -246,6 +246,12 @@ export async function apply(
   }
 
   const GLOBAL = { global: true as const }
+  // `approval/request` is a WATERFALL: listeners chain through `next()`, so a
+  // listener that awaits the user WITHOUT calling `next()` (the shipped approval
+  // UI does exactly that) hides every listener registered after it. Registering
+  // with `prepend` puts this one first, where it can observe the request, start
+  // the native path with `next()`, and race the panel's answer against it.
+  const APPROVAL_LISTENER = { global: true as const, prepend: true as const }
 
   // --- Pending approvals --------------------------------------------------
   //
@@ -265,6 +271,7 @@ export async function apply(
     /** Resolves the request from the panel. */
     answer: (outcome: ApprovalOutcome) => void
   }
+  debugLog('approval: listener installed')
   const pendingApprovals = new Map<string, string>()
   const pendingApprovalRequests = new Map<string, PendingApproval>()
   const pendingApprovalsFor = (): ReadonlyMap<string, string> => pendingApprovals
@@ -326,7 +333,7 @@ export async function apply(
       pendingApprovalRequests.delete(taskId)
       debugLog('approval: settled', { taskId })
     }
-  }, GLOBAL)
+  }, APPROVAL_LISTENER)
   // IMPORTANT #7: handed-back messages that arrive before Router
   // identification are queued (never dropped) and flushed once the session is
   // known. Declared BEFORE `workerDeps` (whose `onSlowPath` closes over it).

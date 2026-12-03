@@ -458,6 +458,16 @@ describe('plugin entry', () => {
     expect(fake.agentCtxFor('worker-plain').tools.restrict)
       .toHaveBeenCalledWith({ deny: ['router_route', 'router_read', 'router_reply'] })
   })
+  // `approval/request` is a waterfall: a listener that awaits the user without
+  // calling `next()` hides every listener after it, and the shipped approval UI
+  // does exactly that. Without `prepend` this plugin never saw a single request
+  // in a live session (two hours, zero log lines), so the panel had nothing to
+  // show and no way to answer.
+  it('registers the approval listener ahead of the shipped answerer', async () => {
+    const fake = await boot()
+    const options = fake.listenerOptions.get('approval/request')
+    expect(options).toEqual({ global: true, prepend: true })
+  })
   it('the panel selection becomes the Fast Path target', async () => {
     const fake = await boot()
     const ctx = fake.ctx
