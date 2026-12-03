@@ -10,7 +10,7 @@ export const testCfg = (over: Partial<PluginConfig> = {}): PluginConfig => ({
   workerPreset: 'dsh-router-worker-worker',
   roleMap: { general: { promptFragment: '', toolAllowList: [], modelTier: 'strong' } },
   retry: { baseMs: 5000, maxMs: 300000, attempts: 3 },
-  watchdog: { enabled: false, sweepMs: 60000, silenceMs: 900000, queueRemindMs: 1800000 },
+  watchdog: { enabled: false, sweepMs: 60000, silenceMs: 900000, queueRemindMs: 1800000, noResponseMs: 300000 },
   relay: { enabled: false, delaysMs: [1000, 5000, 30000, 300000], maxAttempts: 10 },
   ...over,
 })

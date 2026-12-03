@@ -9,7 +9,7 @@ import { TaskStore } from '../src/core/store.ts'
  * (activity vs silence), the action (cancel + release + blocked), and the
  * refusals (no heartbeat requirement inversion, no touching other tasks).
  */
-const makeHarness = (opts: { silenceMs?: number; queueRemindMs?: number } = {}) => {
+const makeHarness = (opts: { silenceMs?: number; queueRemindMs?: number; noResponseMs?: number } = {}) => {
   const store = new TaskStore()
   const cancel = vi.fn()
   const complete = vi.fn()
@@ -33,6 +33,7 @@ const makeHarness = (opts: { silenceMs?: number; queueRemindMs?: number } = {}) 
       sweepMs: 60_000,
       silenceMs: opts.silenceMs ?? 900_000,
       queueRemindMs: opts.queueRemindMs ?? 1_800_000,
+      noResponseMs: opts.noResponseMs ?? 300_000,
     },
   )
 
@@ -57,8 +58,9 @@ describe('Watchdog: silent Worker recovery', () => {
     const h = makeHarness({ silenceMs: 900_000 })
     const taskId = h.runningTask()
 
-    // Silent for longer than the limit: the Task must be recovered, not left
-    // running forever.
+    // It DID work once (a heartbeat), then went quiet: this is the silence case,
+    // distinct from a session that never spoke at all.
+    h.watchdog.touch('sess-1')
     h.advance(910_000)
     const actions = h.watchdog.sweep()
 
@@ -120,8 +122,32 @@ describe('Watchdog: silent Worker recovery', () => {
     expect(h.store.getTask(noSession.id)!.latestReport?.summary).toMatch(/no Worker session/i)
   })
 
+  // A Task that was (re)delivered but whose session NEVER spoke is a different
+  // failure from silence: nothing started, so waiting the full silence window
+  // only delays a recovery the user is already staring at.
+  it('recovers a delivered task whose session never produced anything, sooner', () => {
+    const h = makeHarness({ silenceMs: 900_000, noResponseMs: 300_000 })
+    const taskId = h.runningTask('a', 'sess-mute')
+
+    // Five minutes, no heartbeat at all.
+    h.advance(310_000)
+    const actions = h.watchdog.sweep()
+
+    expect(actions).toHaveLength(1)
+    expect(actions[0]).toMatchObject({ kind: 'silenced', taskId })
+    expect(h.store.getTask(taskId)!.state).toBe('blocked')
+    // The report names the real problem instead of calling it silence.
+    expect(h.store.getTask(taskId)!.latestReport?.summary).toMatch(/no activity/i)
+
+    // Under the short window nothing happens yet.
+    const other = makeHarness({ silenceMs: 900_000, noResponseMs: 300_000 })
+    const fresh = other.runningTask('b', 'sess-fresh')
+    other.advance(120_000)
+    expect(other.watchdog.sweep()).toHaveLength(0)
+    expect(other.store.getTask(fresh)!.state).toBe('running')
+  })
   it('reclaims the slot so a queued task can start', () => {
-    const h = makeHarness({ silenceMs: 900_000, queueRemindMs: 60_000 })
+    const h = makeHarness({ silenceMs: 900_000, queueRemindMs: 60_000, noResponseMs: 300_000 })
     const a = h.runningTask('a', 'sess-a')
     const b = h.store.createTask({ text: 'b', ref: 'r-b' }, 'general')
 
@@ -137,7 +163,7 @@ describe('Watchdog: silent Worker recovery', () => {
   })
 
   it('reminds an over-long queue once per Task', () => {
-    const h = makeHarness({ queueRemindMs: 300_000 })
+    const h = makeHarness({ queueRemindMs: 300_000, noResponseMs: 300_000 })
     const queued = h.store.createTask({ text: 'q', ref: 'r-q' }, 'general')
 
     h.advance(300_001)
@@ -154,7 +180,7 @@ describe('Watchdog: silent Worker recovery', () => {
     const taskId = h.runningTask()
     const disabled = new Watchdog(
       { store: h.store, bridge: { cancel: h.cancel }, workerManager: { complete: h.complete }, now: h.now },
-      { enabled: false, sweepMs: 60_000, silenceMs: 1, queueRemindMs: 1 },
+      { enabled: false, sweepMs: 60_000, silenceMs: 1, queueRemindMs: 1, noResponseMs: 1 },
     )
 
     h.advance(10_000_000)

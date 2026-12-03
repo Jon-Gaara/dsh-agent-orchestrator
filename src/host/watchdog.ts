@@ -32,6 +32,11 @@ export interface WatchdogConfig {
   sweepMs: number
   silenceMs: number
   queueRemindMs: number
+  /**
+   * Window for a session that has never produced a single event since the Task
+   * was (re)delivered — see `PluginConfig.watchdog.noResponseMs`.
+   */
+  noResponseMs: number
 }
 
 /** What one sweep did, in order — returned so callers and tests can observe it. */
@@ -181,15 +186,19 @@ export class Watchdog {
     // baseline, or the very first sweep would kill work that just began.
     const baseline = Math.max(lastActivity ?? 0, task.updatedAt)
     const silentMs = now - baseline
-    if (silentMs < this.config.silenceMs) return undefined
+    // A session that has NEVER spoken is a different failure from one that went
+    // quiet: a delivery went in and nothing came back, so waiting the full
+    // silence window only delays a recovery the user is already noticing.
+    const limit = lastActivity === undefined ? this.config.noResponseMs : this.config.silenceMs
+    if (silentMs < limit) return undefined
 
     debugLog('watchdog: worker silent', { taskId: task.id, sessionId, silentMs })
-    this.silence(task, sessionId, silentMs, now)
+    this.silence(task, sessionId, silentMs, now, lastActivity === undefined)
     return { kind: 'silenced', taskId: task.id, silentMs }
   }
 
   /** Interrupt the Worker, record why, and give the slot back. */
-  private silence(task: Task, sessionId: string, silentMs: number, now: number): void {
+  private silence(task: Task, sessionId: string, silentMs: number, now: number, neverSpoke = false): void {
     // Cancel first: a broken cancel must not keep a turn running, and it is
     // surfaced rather than swallowed.
     try {
@@ -205,9 +214,12 @@ export class Watchdog {
     try {
       this.deps.store.setReport(task.id, {
         kind: 'blocked',
-        summary:
-          `Worker silent for ${Math.round(silentMs / 60000)} min; the Watchdog cancelled its turn ` +
-          'and released the slot. Attach to revive it, or stop the task.',
+        summary: neverSpoke
+          ? ('The Worker session produced no activity at all in the ' +
+            `${Math.round(silentMs / 60000)} min since this task was (re)delivered, so it ` +
+            'is not working on the request. Attach to retry it, or stop the task.')
+          : (`Worker silent for ${Math.round(silentMs / 60000)} min; the Watchdog cancelled its turn ` +
+            'and released the slot. Attach to revive it, or stop the task.'),
         producedAt: now,
       })
     } catch (error) {

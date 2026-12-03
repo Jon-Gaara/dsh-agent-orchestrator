@@ -34,7 +34,7 @@ const makeConfig = (overrides: Partial<PluginConfig> = {}): PluginConfig => ({
     general: { promptFragment: '你是通用执行者，只做被要求的改动。', toolAllowList: [], modelTier: 'strong' },
   },
   retry: { baseMs: 1, maxMs: 2, attempts: 3 },
-  watchdog: { enabled: false, sweepMs: 60000, silenceMs: 900000, queueRemindMs: 1800000 },
+  watchdog: { enabled: false, sweepMs: 60000, silenceMs: 900000, queueRemindMs: 1800000, noResponseMs: 300000 },
   relay: { enabled: false, delaysMs: [1000, 5000, 30000, 300000], maxAttempts: 10 },
   ...overrides,
 })

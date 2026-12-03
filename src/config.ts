@@ -16,6 +16,13 @@ export interface WatchdogSettings {
   sweepMs: number
   silenceMs: number
   queueRemindMs: number
+  /**
+   * Window for a Task that owns a Worker session but has NEVER produced an
+   * event since it was revived (a Fast Path / attach delivery went in and
+   * nothing came back). Much shorter than `silenceMs`: silence means "it was
+   * working and stopped", while this means "it never started".
+   */
+  noResponseMs: number
 }
 /**
  * Report delivery retry.
@@ -81,7 +88,14 @@ const configSchema = Schema.object({
     sweepMs: Schema.number().min(1000).default(60000),
     silenceMs: Schema.number().min(60000).default(900000),
     queueRemindMs: Schema.number().min(60000).default(1800000),
-  }).default({ enabled: true, sweepMs: 60000, silenceMs: 900000, queueRemindMs: 1800000 }),
+    noResponseMs: Schema.number().min(30000).default(300000),
+  }).default({
+    enabled: true,
+    sweepMs: 60000,
+    silenceMs: 900000,
+    queueRemindMs: 1800000,
+    noResponseMs: 300000,
+  }),
   // 1 s, 5 s, 30 s, then every 5 min; ten attempts before giving up. Long
   // enough to outlast a Router restart, short enough to stop writing a dead
   // notification forever.
