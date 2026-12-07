@@ -599,7 +599,13 @@ export async function apply(
    * agent context yet) is therefore repaired by the next trigger, not
    * abandoned.
    */
-  const classified = new Map<string, { scoped?: boolean; prompted?: boolean }>()
+  // `scoped` / `prompted` are one-shot; `pathGuarded` / `listed` are RETRIED,
+  // because both depend on the Task->Session link which is written AFTER the
+  // Host has already announced the Agent (see the retry block below).
+  const classified = new Map<
+    string,
+    { scoped?: boolean; prompted?: boolean; pathGuarded?: boolean; listed?: boolean }
+  >()
   const presetsOf = (ctx as unknown as {
     agentPresets?: { presetForSession?: (session: unknown) => string | null }
   }).agentPresets
@@ -696,41 +702,14 @@ export async function apply(
       const deny = preset === cfg.routerPreset
         ? [...WORKER_TOOLS]
         : preset === cfg.workerPreset ? [...ROUTER_TOOLS] : undefined
-      // `roleMap[type].toolAllowList` is the per-task-type capability mask: a
-      // Worker only ever runs its own Task, so the Task's type decides which
-      // global tools it may see. `restrict` intersects allow and deny, so the
-      // preset-level mask above still applies (a stray router tool can never
-      // be re-enabled by an allow list).
-      const allow = preset === cfg.workerPreset ? workerAllowedTools(sessionId) : undefined
       if (deny && agentTools?.restrict) {
         try {
-          agentTools.restrict(allow !== undefined && allow.length > 0
-            ? { allow, deny }
-            : { deny })
+          // The preset mask ONLY. The per-task allow list is applied by the
+          // retry block below: it needs the Task link, which does not exist yet
+          // when `agent/created` fires during Session creation.
+          agentTools.restrict({ deny })
           done.scoped = true
           debugLog('classify: scoped', { sessionId, preset, deny })
-          // A Worker's relative paths must land in ITS OWN task directory: the
-          // session cwd is the workspace root (for sidebar grouping), so plain
-          // relative writes collide between concurrent Workers. The assignment
-          // states the directory; these scoped tools enforce it.
-          if (preset === cfg.workerPreset) {
-            const workDir = workerTaskDirectory(sessionId)
-            if (workDir !== undefined) {
-              for (const definition of guardFileTools(
-                (ctx as unknown as { tools?: ToolRegistryLike }).tools,
-                workDir,
-              )) {
-                try {
-                  agentTools.register?.(definition)
-                } catch (error) {
-                  debugLog('classify: path guard registration failed', {
-                    sessionId, tool: (definition as { name?: string }).name, message: String(error),
-                  })
-                }
-              }
-              debugLog('classify: file paths guarded', { sessionId, workDir })
-            }
-          }
         } catch (error) {
           // A preset whose agent context exposes no scope (or an already-torn-down
           // agent) must not fail the announcement; the next trigger retries.
@@ -739,6 +718,55 @@ export async function apply(
         }
       } else {
         debugLog('classify: no restrict service', { sessionId, hasTools: !!agentTools })
+      }
+    }
+
+    // 2b. Per-Task masks, RETRIED on every classification.
+    //
+    // Both need the Task -> Session link (`store.findByWorkerSession`), and the
+    // Host announces the Agent DURING `createWorkerSession`, i.e. BEFORE
+    // `attachSession` writes that link. Doing this inside the one-shot `scoped`
+    // block meant it never ran in a real launch: the Worker kept its relative
+    // paths landing in the workspace root (the bug `c1ebf78` meant to fix) and
+    // ignored `toolAllowList`. `agent/pre-step` re-classifies, so leaving these
+    // bits false retries once the link exists.
+    if (preset === cfg.workerPreset) {
+      const workerTools = (agent.ctx as unknown as {
+        tools?: { restrict?: (f: unknown) => unknown; register?: (d: unknown) => unknown }
+      }).tools
+      if (!done.listed && workerTools?.restrict) {
+        const allow = workerAllowedTools(sessionId)
+        if (allow !== undefined && allow.length > 0) {
+          try {
+            // `restrict` intersects, so this narrows the preset mask further.
+            workerTools.restrict({ allow })
+            done.listed = true
+            debugLog('classify: allow list applied', { sessionId, allow })
+          } catch (error) {
+            debugLog('classify: allow list threw', { sessionId, message: String(error) })
+          }
+        }
+      }
+      if (!done.pathGuarded && workerTools?.register) {
+        const workDir = workerTaskDirectory(sessionId)
+        if (workDir !== undefined) {
+          let guarded = 0
+          for (const definition of guardFileTools(
+            (ctx as unknown as { tools?: ToolRegistryLike }).tools,
+            workDir,
+          )) {
+            try {
+              workerTools.register(definition)
+              guarded++
+            } catch (error) {
+              debugLog('classify: path guard registration failed', {
+                sessionId, message: String(error),
+              })
+            }
+          }
+          done.pathGuarded = true
+          debugLog('classify: file paths guarded', { sessionId, workDir, guarded })
+        }
       }
     }
 

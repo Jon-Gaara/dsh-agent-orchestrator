@@ -445,11 +445,14 @@ describe('plugin entry', () => {
 
     fireAgentCreated(fake, 'worker-research')
     const scope = fake.agentCtxFor('worker-research')
+    // Two restrictions, not one: the preset mask is applied at creation, the
+    // per-type allow list once the Task link exists (it does not at
+    // `agent/created` — the session is created, then attached). `restrict`
+    // intersects, so the preset mask still holds.
     expect(scope.tools.restrict).toHaveBeenCalledWith({
-      allow: ['read', 'grep'],
-      // The preset mask still applies alongside the allow list.
       deny: ['router_route', 'router_read', 'router_reply'],
     })
+    expect(scope.tools.restrict).toHaveBeenCalledWith({ allow: ['read', 'grep'] })
 
     // A type with no allow list keeps the preset-only mask.
     const plainTask = runtime.store.createTask({ text: 'y', ref: 'r2' }, 'plain')
@@ -723,5 +726,50 @@ describe('watchdog wiring', () => {
     // With ONE instance the heartbeat was seen, so the short "never spoke"
     // window does not apply and the task keeps running.
     expect(runtime.store.getTask(task.id)!.state).toBe('running')
+  })
+})
+
+describe('per-task masks retry', () => {
+  // The Host announces the Agent DURING `createWorkerSession`, i.e. BEFORE
+  // `attachSession` writes the Task→Session link. Doing the path guard (and the
+  // per-type allow list) inside the one-shot `scoped` block meant they never
+  // ran in a real launch — which is why a Worker still wrote into the workspace
+  // root, and why `toolAllowList` looked applied but was not.
+  it('applies the path guard on the classification AFTER the session is linked', async () => {
+    const fake = makeTestCtx()
+    await plugin.apply(fake.ctx, {}, { onRuntime: (r) => { fake.ctx.__runtime = r } })
+    const runtime = fake.runtime()!
+    const execute = vi.fn(async () => 'ok')
+    ;(fake.ctx as any).tools = {
+      get: (name: string) => name === 'write'
+        ? { name: 'write', description: '', inputSchema: { type: 'object' }, execute }
+        : undefined,
+    }
+
+    // 1. The Agent appears while the session is still being created: no link yet.
+    fireAgentCreated(fake, 'worker-late')
+    const scope = fake.agentCtxFor('worker-late')
+    expect(
+      (scope.tools.register as any).mock.calls.length,
+      'nothing to guard yet: the Task link does not exist',
+    ).toBe(0)
+
+    // 2. `attachSession` runs, then a step begins — pre-step re-classifies.
+    const task = runtime.store.createTask({ text: 'x', ref: 'r-late' }, 'general')
+    runtime.store.transition(task.id, 'running', 'router')
+    task.assignments.length = 0
+    task.assignments.push({ id: 'a', taskId: task.id, state: 'running', workerSessionId: 'worker-late' } as never)
+    const workDir = 'E:\\ws\\tasks\\' + task.id
+    runtime.workDirs.set(task.id, workDir)
+
+    firePreStep(fake, { session: { id: 'worker-late' }, ctx: fake.agentCtxFor('worker-late') })
+
+    // 3. Now the guard registers, and the wrapper rewrites a relative path.
+    const registered = (scope.tools.register as any).mock.calls
+      .map(([def]: [any]) => def)
+      .find((def: any) => def?.name === 'write')
+    expect(registered, 'the guard is applied on the retried classification').toBeTruthy()
+    await registered.execute({ path: 'smoke19.txt', content: 'hi' })
+    expect(execute).toHaveBeenCalledWith({ path: join(workDir, 'smoke19.txt'), content: 'hi' })
   })
 })
