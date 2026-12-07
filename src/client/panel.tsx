@@ -272,7 +272,7 @@ export function Panel(props: PanelProps): ReactElement {
                     // REPORT SUMMARY (viewReport), never the original request.
                     onClick: () => { void actions.viewReport(task.id) },
                   },
-                  `${t('task.viewSource')} (${t('task.truncated')})`,
+                  `${t('task.fullReport')} (${t('task.truncated')})`,
                 )
               : null,
           ),

@@ -61,6 +61,8 @@ const makeHarness = (opts: { maxWorkers?: number; config?: Partial<PluginConfig>
     // The real bridge reads the session header for its cwd; the harness has no
     // persistence, so the manager falls back to the configured root.
     sessionCwd: vi.fn(async (_sessionId: string) => undefined),
+    // The manager titles the new session from the original request.
+    rename: vi.fn(async (_sessionId: string, _title: string) => {}),
   }
   const config = makeConfig({ maxWorkers, ...opts.config })
   // The fake Context only answers the one optional-service read WorkerManager
@@ -750,5 +752,28 @@ describe('retry policy', () => {
     expect(isTransientFailure(new Error('socket hang up'))).toBe(true)
     expect(isTransientFailure(new Error('unknown agent preset'))).toBe(false)
     expect(isTransientFailure(undefined)).toBe(false)
+  })
+})
+
+describe('worker session title', () => {
+  // `SessionBridge.rename` existed and nothing called it, so every Worker showed
+  // up in the sidebar as an untitled row.
+  it('names the session after the original request', async () => {
+    const h = makeHarness()
+    const t = h.store.createTask({ text: '创建 smoke20.txt，内容写 hello', ref: 'r1' }, 'general')
+    await h.manager.launch(t.id)
+    await vi.waitFor(() => {
+      expect(h.bridge.rename).toHaveBeenCalledWith(`sess-${t.id}`, '创建 smoke20.txt，内容写 hello')
+    })
+  })
+
+  it('truncates a long request to a readable title', async () => {
+    const h = makeHarness()
+    const long = '这是一个很长很长的任务描述'.repeat(6)
+    const t = h.store.createTask({ text: long, ref: 'r2' }, 'general')
+    await h.manager.launch(t.id)
+    const call = (h.bridge.rename as any).mock.calls[0]
+    expect(call[1].length).toBeLessThanOrEqual(40)
+    expect(call[1].endsWith('…')).toBe(true)
   })
 })

@@ -49,11 +49,13 @@ export interface PanelTask {
   pendingApprovalTool?: string
   needsHuman: boolean; stoppedByHuman: boolean
   /**
-   * The original request behind the task (its source ref + text). Present so
-   * the panel can point at the original request instead of aliasing a
-   * read-only action to a mutating one.
+   * The original request's REF only.
+   *
+   * The text is deliberately NOT shipped: the panel never renders it from the
+   * snapshot (it fetches it on demand through `viewSource`), and including it
+   * made every poll carry the full original request of every task.
    */
-  source?: { ref: string; text: string }
+  source?: { ref: string }
   /**
    * Whether the Worker session's transcript still EXISTS and can be opened.
    *

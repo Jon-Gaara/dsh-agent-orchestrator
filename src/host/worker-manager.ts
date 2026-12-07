@@ -31,6 +31,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { RoleConfig, PluginConfig, RetryConfig } from '../config.ts'
 import { makeAssignmentId } from '../ids.ts'
+import { debugLog } from '../core/debug.ts'
 import type { Assignment, Task } from '../types.ts'
 import { TaskStore, TaskTerminalError } from '../core/store.ts'
 import type { WorkerSlots } from '../core/slots.ts'
@@ -336,6 +337,22 @@ export class WorkerManager {
           }
           sessionId = created
           this.attachSession(task, sessionId)
+          // Give the Session a title: `rename` existed but nobody called it, so
+          // every Worker appeared as an untitled row in the sidebar. Derived
+          // from the original request, which is what a person recognises.
+          try {
+            void this.bridge
+              .rename(sessionId, this.sessionTitleFor(task))
+              .catch((error: unknown) => {
+                // A deployment without `sessionController.rename` must not fail
+                // the launch over a cosmetic title.
+                debugLog('worker: title not set', { taskId, message: String(error) })
+              })
+          } catch (error) {
+            // A synchronous throw (a stub bridge in a test, or a Host that
+            // removed the method) must be contained the same way.
+            debugLog('worker: title not set', { taskId, message: String(error) })
+          }
         }
         await this.bridge.inject(sessionId, buildAssignment(task, this.config.roleMap[task.type], workDir))
         return { kind: 'launched' }
@@ -543,6 +560,20 @@ export class WorkerManager {
     )
   }
 
+  /**
+   * A short, recognisable title for a Worker session.
+   *
+   * Built from the ORIGINAL request (never from a Router summary) so the
+   * sidebar row reads like what the user asked for.
+   *
+   * @param task - the Task the session serves.
+   * @returns at most 40 characters, single line.
+   */
+  private sessionTitleFor(task: Task): string {
+    const firstLine = task.source.text.split(/\r?\n/).find(line => line.trim().length > 0) ?? task.id
+    const trimmed = firstLine.trim()
+    return trimmed.length <= 40 ? trimmed : `${trimmed.slice(0, 39)}…`
+  }
   private async ensureTaskDirectory(taskId: string): Promise<string> {
     const dir = join(await this.resolveWorkspaceRoot(), 'tasks', taskId)
     mkdirSync(dir, { recursive: true })

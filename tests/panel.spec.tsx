@@ -115,9 +115,10 @@ describe('Panel render', () => {
     const truncated = task({ id: 't3', state: 'ready', summary: 'head of a very long report', truncated: true })
     const { container, root, actions } = await mount(baseSnapshot([truncated]))
     expect(container.textContent).toContain('已截断')
-    // IMPORTANT #11: the truncated button shows the FULL REPORT SUMMARY
-    // (viewReport), never the original request (viewSource).
-    clickButton(container, '查看原始请求')
+    // The pointer must NAME what it does: it opens the full report. It used to
+    // read 'view original request' while calling viewReport — and this test
+    // asserted that wording, freezing the defect.
+    clickButton(container, '完整报告')
     expect(actions.viewReport).toHaveBeenCalledWith('t3')
     expect(actions.viewSource).not.toHaveBeenCalled()
     await act(async () => root.unmount())

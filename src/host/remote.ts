@@ -79,7 +79,10 @@ const panelTask = (
     type: task.type,
     state: task.state,
     ...(task.routerSessionId === undefined ? {} : { routerSessionId: task.routerSessionId }),
-    elapsedMs: Math.max(0, now - task.createdAt),
+    // Measured to the END, not to "now": a finished Task's elapsed time used
+    // to grow forever, and the panel sorts by it, so week-old tasks were pinned
+    // to the top of the list.
+    elapsedMs: Math.max(0, (task.ended?.at ?? now) - task.createdAt),
     ...(task.assignments[0]?.workerSessionId !== undefined
       ? {
           workerSessionId: task.assignments[0].workerSessionId,
@@ -92,7 +95,10 @@ const panelTask = (
       : {}),
     ...(raw !== undefined ? { summary: truncated ? raw.slice(0, SUMMARY_LIMIT) : raw } : {}),
     ...(truncated ? { truncated: true } : {}),
-    ...(task.source !== undefined ? { source: { ref: task.source.ref, text: task.source.text } } : {}),
+    // The REF only. The panel never renders the request text from the snapshot
+    // (it fetches it on demand with `viewSource`), and shipping it meant every
+    // poll carried the full original request of every task.
+    ...(task.source !== undefined ? { source: { ref: task.source.ref } } : {}),
     // An open approval request means a human must act before the Worker can
     // continue, even though the Task itself is still `running`.
     ...(pendingApprovals?.get(task.id) === undefined
@@ -263,6 +269,50 @@ class RouterWorkerPanel extends TypertRemoteService {
     return { answered: this.deps.answerApproval?.(taskId, normalized) === true }
   }
 
+  /**
+   * Remove one finished Task (the Client's `deleteTask` action).
+   *
+   * Without this the Client's fallback chain found no method and reported a
+   * failure on every call, even though the HTTP route supports it.
+   *
+   * @param taskId - the Task to remove.
+   * @returns whether the store removed it.
+   */
+  async deleteTask(taskId: string): Promise<{ deleted: boolean }> {
+    try {
+      this.deps.store.removeTask(taskId)
+      return { deleted: true }
+    } catch {
+      // Refused (still in flight) is a normal outcome, not a transport error.
+      return { deleted: false }
+    }
+  }
+
+  /**
+   * Remove every finished Task whose Worker session cannot be opened.
+   *
+   * @returns how many were removed, and how many were skipped as in-flight.
+   */
+  async pruneUnopenable(): Promise<{ removed: number; skipped: string[] }> {
+    const storedSessions = await this.deps.listStoredSessions?.()
+    const removed: string[] = []
+    const skipped: string[] = []
+    for (const task of this.deps.store.listTasks()) {
+      const sessionId = task.assignments[0]?.workerSessionId
+      const openable = storedSessions === undefined || sessionId === undefined
+        ? true
+        : storedSessions.has(sessionId)
+      if (openable) continue
+      try {
+        this.deps.store.removeTask(task.id)
+        removed.push(task.id)
+      } catch {
+        skipped.push(task.id)
+      }
+    }
+    return { removed: removed.length, skipped }
+  }
+
   async viewReport(taskId: string): Promise<{ taskId: string; summary: string } | null> {
     const task = this.deps.store.getTask(taskId)
     const summary = task?.latestReport?.summary
@@ -280,6 +330,8 @@ markRemoteMethod(RouterWorkerPanel.prototype, 'openWorker')
 markRemoteMethod(RouterWorkerPanel.prototype, 'viewSource')
 markRemoteMethod(RouterWorkerPanel.prototype, 'viewReport')
 markRemoteMethod(RouterWorkerPanel.prototype, 'answerApproval')
+markRemoteMethod(RouterWorkerPanel.prototype, 'deleteTask')
+markRemoteMethod(RouterWorkerPanel.prototype, 'pruneUnopenable')
 
 /**
  * Register the panel Remote service; returns the disposer that lifts it.
