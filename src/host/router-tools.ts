@@ -394,14 +394,15 @@ export async function handleFastPath(
     // A human-routed message (explicit @reference or panel selection) borrows a
     // `human` slot for the duration of the delivery — the extra-slot rule
     // (spec §7 槽位满: a human message may take ONE slot past maxWorkers), so
-    // it is never starved behind a full pool. `tryAcquire('human')` prefers a
-    // free normal slot; `release()` returns extra-first, so the pair balances.
+    // it is never starved behind a full pool. The borrow is TYPED: taking a
+    // normal slot and releasing "extra first" is what left the pool one short.
     const borrowed = deps.slots.tryAcquire('human')
     try {
       // `deliver` injects ONLY — it must not record a second Input (IMPORTANT #6).
       await deps.workerManager.deliver(taskId, text)
     } finally {
-      if (borrowed) deps.slots.release()
+      // Return the SAME pool that was taken.
+      if (borrowed) deps.slots.release(borrowed)
     }
   } else {
     // Still no session (slot-full queue): the message must not be lost. Queue a
@@ -413,5 +414,18 @@ export async function handleFastPath(
   // and the fan-out Disposition, keeping the accept-idempotency invariant.
   const sourceRef = parseReference(text) ?? taskId
   recordFanOut(sourceRef, taskId, text, deps.store)
+  // A revived Task must go back to `running`. `recordFanOut` only records the
+  // Input, and `worker_ack` only promotes `pending`, so a `ready`/`blocked` Task
+  // that just received work kept its finished state: the Watchdog scans running
+  // work only, so nothing would ever notice it stalling (observed live: a
+  // follow-up delivered at 15:04, state still `ready`, silently stuck).
+  const revived = deps.store.getTask(taskId)
+  if (revived !== undefined && revived.state !== 'running' && !deps.store.isTerminal(taskId)) {
+    try {
+      deps.store.transition(taskId, 'running', 'router')
+    } catch (error) {
+      deps.onError?.(error)
+    }
+  }
   return 'fan-out'
 }

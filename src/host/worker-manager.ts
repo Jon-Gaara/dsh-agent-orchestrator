@@ -189,7 +189,14 @@ export class WorkerManager {
    * `complete`/`stop`/failure-cleanup mutually idempotent — a Task can release
    * its slot exactly once no matter how many of them run.
    */
-  private readonly held = new Set<string>()
+  /**
+   * Task id → the slot pool it borrowed from.
+   *
+   * A Set was enough while `release()` guessed which pool to return; now that
+   * the borrow is typed, the release must return the SAME pool, or a human
+   * delivery that took a normal slot leaks it.
+   */
+  private readonly held = new Map<string, 'normal' | 'human'>()
   /** Tasks with a launch in flight, so a duplicate `launch` cannot mint two sessions. */
   private readonly launching = new Set<string>()
 
@@ -228,11 +235,14 @@ export class WorkerManager {
 
     this.launching.add(taskId)
     try {
-      if (!this.slots.tryAcquire('launch')) {
+      const borrowed = this.slots.tryAcquire('launch')
+      if (!borrowed) {
         this.slots.enqueue(taskId)
         return
       }
-      this.held.add(taskId)
+      // Remember the pool: a human delivery borrows the extra one, and the
+      // release must return the same.
+      this.held.set(taskId, borrowed)
       await this.startWorker(task)
     } finally {
       this.launching.delete(taskId)
@@ -486,8 +496,10 @@ export class WorkerManager {
    * pending Task gets its chance.
    */
   private releaseSlot(taskId: string): void {
-    if (!this.held.delete(taskId)) return
-    this.slots.release()
+    const borrowed = this.held.get(taskId)
+    if (borrowed === undefined) return
+    this.held.delete(taskId)
+    this.slots.release(borrowed)
     // Drain before notifying so a listener already sees the free slot taken by
     // the next queued Task rather than racing the internal drain.
     this.drainQueue()

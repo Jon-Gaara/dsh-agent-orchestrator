@@ -32,23 +32,45 @@ export class WorkerSlots {
 
   constructor(private readonly maxWorkers: number) {}
 
-  tryAcquire(kind: SlotKind): boolean {
+  /**
+   * Take a slot, reporting WHICH one was taken.
+   *
+   * The kind matters to the caller: `release` must return the same pool it
+   * borrowed from. The old release-implicitly returned the extra slot first,
+   * so when a human delivery took a NORMAL slot (the pool had room) and a
+   * Worker then finished, the normal slot was never returned and `maxWorkers`
+   * stayed one lower for the rest of the run.
+   *
+   * @param kind - `launch` for a Task, `human` for a human-delivery borrow.
+   * @returns the taken slot kind, or false when the pool refuses.
+   */
+  tryAcquire(kind: SlotKind): 'normal' | 'human' | false {
     // A free normal slot is taken first, whatever the kind: a human request only
     // needs the extra slot when the pool is already full.
     if (this.running < this.maxWorkers) {
       this.running++
-      return true
+      return 'normal'
     }
     if (kind === 'human' && this.humanExtra < HUMAN_EXTRA_SLOTS) {
       this.humanExtra++
-      return true
+      return 'human'
     }
     return false
   }
 
-  release(): void {
-    if (this.humanExtra > 0) this.humanExtra--
-    else if (this.running > 0) this.running--
+  /**
+   * Return a slot to the pool it came from.
+   *
+   * @param kind - the value `tryAcquire` reported for this borrow.
+   */
+  release(kind: 'normal' | 'human' = 'normal'): void {
+    if (kind === 'human') {
+      if (this.humanExtra > 0) { this.humanExtra--; return }
+      // Defensive: a caller that says `human` without holding one must not
+      // corrupt the normal count.
+      return
+    }
+    if (this.running > 0) this.running--
   }
 
   enqueue(taskId: string): void {
