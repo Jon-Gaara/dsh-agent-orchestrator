@@ -5,3 +5,6 @@ lib/
 
 test-results.json
 smoke*.txt
+# Per-task working directories created at runtime (Worker scratch space and
+# review artefacts) — never part of the package.
+tasks/

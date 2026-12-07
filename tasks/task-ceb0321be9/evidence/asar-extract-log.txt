@@ -1,2 +1,0 @@
-Extracted dsh/package.json (20684 bytes) -> E:\AIWork\Deepseek\SuperAgent\tasks\task-ceb0321be9\dsh-package.json
-Extracted dsh/node_modules/@deepseek-ai/dsh/package.json (8988 bytes) -> E:\AIWork\Deepseek\SuperAgent\tasks\task-ceb0321be9\dsh-core-package.json
