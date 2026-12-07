@@ -173,6 +173,12 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
       kind: 'exact',
       path: PANEL_ROUTE_PATH,
       resource,
+      // REQUIRED, not anonymous: the WebServer source checks reject cross-site
+      // pages, but an anonymous route stays callable by ANY process on this
+      // machine — and these actions delete tasks and answer approvals.
+      // `required` answers 401 without the owner credentials, which the GUI
+      // already presents on every same-origin fetch.
+      auth: 'required',
     })
     debugLog('route: panel route registered', { path: PANEL_ROUTE_PATH })
     return dispose

@@ -9,6 +9,7 @@ import { deriveNeedsHuman, formatElapsed, orderTasks, Panel } from '../src/clien
 import { makeSnapshot } from '../src/host/remote.ts'
 import { createOpenableSessionIndex } from '../src/host/session-index.ts'
 import { TaskStore } from '../src/core/store.ts'
+import { registerPanelRoute } from '../src/host/panel-route.ts'
 import { setReact } from '../src/client/react.ts'
 import { PanelContainer } from '../src/client/host.tsx'
 import { en, zh } from '../src/client/locale.ts'
@@ -594,5 +595,34 @@ describe('api', () => {
     // openable", which once caused a bulk cleanup to delete every task).
     const bare = await createOpenableSessionIndex({} as never)()
     expect(bare).toBeUndefined()
+  })
+})
+
+describe('panel route security', () => {
+  // The route can delete tasks and answer approvals, so it must not be
+  // anonymous: DSH's source checks reject cross-site pages, but any local
+  // process can still call an anonymous route.
+  it('registers the route with a required auth policy', () => {
+    const registered: Array<{ auth?: string; path?: string }> = []
+    const ctx = {
+      debug: () => {},
+      get: () => undefined,
+      webServer: {
+        register: (route: { auth?: string; path?: string }) => {
+          registered.push(route)
+          return () => {}
+        },
+        getOrigin: () => 'http://127.0.0.1:1',
+      },
+    } as never
+
+    registerPanelRoute(ctx, {
+      store: new TaskStore(),
+      cfg: { maxWorkers: 2 } as never,
+    } as never)
+
+    expect(registered).toHaveLength(1)
+    expect(registered[0].auth).toBe('required')
+    expect(registered[0].path).toBe('/api/dsh-router-worker/panel')
   })
 })
