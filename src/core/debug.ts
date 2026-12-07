@@ -6,10 +6,15 @@
  * the Client never makes. Each of them makes the plugin look idle rather than
  * broken, so every decision that matters is written to a small capped log.
  *
- * Enabled by default (a plugin that silently does nothing is undebuggable);
- * `DSH_ROUTER_WORKER_DEBUG=0` disables it, or set a path to relocate the file.
+ * Enabled by default (a plugin that silently does nothing is undebuggable),
+ * but written under the DSH home — NOT `process.cwd()`, which for the Host is
+ * the user's working directory: a plugin must not leave a 1 MiB file in
+ * someone's project.
+ *
+ * `DSH_ROUTER_WORKER_DEBUG=0` disables it; a non-empty value is the file path.
  */
 import { appendFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 const CAP_BYTES = 1 << 20
@@ -23,7 +28,9 @@ const CAP_BYTES = 1 << 20
 export function debugLog(message: string, data?: Record<string, unknown>): void {
   const setting = process.env.DSH_ROUTER_WORKER_DEBUG ?? ''
   if (setting === '0' || setting === 'false') return
-  const target = setting.length > 0 ? setting : join(process.cwd(), 'router-worker-debug.log')
+  const target = setting.length > 0
+    ? setting
+    : join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'router-worker-debug.log')
   try {
     mkdirSync(dirname(target), { recursive: true })
     // Cap by truncating once: the newest lines are the useful ones, and a

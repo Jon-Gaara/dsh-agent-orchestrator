@@ -206,7 +206,7 @@ cannot attach session … : its cwd resolves to …/tasks/task-xxx
 
 ## 故障排查
 
-日志：`<profile 目录>/router-worker-debug.log`（默认 `~/.dsh/profiles/desktop/`，1 MiB 滚动上限）。
+日志：`~/.dsh/router-worker-debug.log`（1 MiB 滚动上限；`DSH_HOME` 存在时用它）。设置环境变量 `DSH_ROUTER_WORKER_DEBUG=0` 关闭，或设成一个路径来改位置。
 设置环境变量 `DSH_ROUTER_WORKER_DEBUG=0` 可关闭。
 
 常见日志行：

@@ -155,6 +155,13 @@ export async function buildRuntime(
   // schemastery's generic return to this plugin's named alias.
   const cfg = Config(config as never) as PluginConfig
   const store = await restoreStore(ctx, opts.kv)
+  // A failing persist used to be completely silent: the store exposed
+  // `onPersistError` and nobody registered it, so a disk/QUOTA problem looked
+  // like normal operation until a restart lost the work.
+  store.onPersistError((error) => {
+    debugLog('store: persist failed', { message: String(error) })
+    console.error('[dsh-router-worker] task state could not be persisted:', error)
+  })
   opts.onRestore?.(store)
   const slots = new WorkerSlots(cfg.maxWorkers)
   const bridge = new SessionBridge(ctx)
