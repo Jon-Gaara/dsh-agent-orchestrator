@@ -102,21 +102,119 @@ npm pack --dry-run
 
 ## 4. 发布到 npm
 
-```bash
-npm login                     # 或把 token 写进 ~/.npmrc
-npm publish --access public
-```
+### 4.0 先确认 registry
 
-Token 权限：Classic token 选 **Automation**（CI/发布用），或 **Publish**。
-
-发布后验证：
+本机 `~/.npmrc` 的 `registry` 指向 **淘宝镜像** `registry.npmmirror.com`，它**只读、不能发布**。
+所有发布命令都必须显式指定官方 registry：
 
 ```bash
-npm view dsh-agent-orchestrator version
-npm view dsh-agent-orchestrator dist-tags
+npm publish --registry=https://registry.npmjs.org/
 ```
 
-**注意**：`private: true` 会直接让 `npm publish` 失败。发布前确认它已被移除。
+不要为此改全局 registry —— 那会让日常安装变慢。
+
+### 4.1 npm 12 走 staged publishing（关键）
+
+npm ≥ 12 的 `npm publish` **不会直接上线**，而是：
+
+```
+npm stage publish .        → 上传，状态 validating（约 2-5 分钟自动审核）
+npm stage list             → 等 status 变成 staged
+npm stage approve <id>     → 批准（这一步才要求 2FA）
+```
+
+**第一步不需要 2FA**，所以可以把"发布"和"证明身份"分开做：
+
+```bash
+cd <repo>
+npm stage publish . --registry=https://registry.npmjs.org/
+npm stage list --registry=https://registry.npmjs.org/    # 记下 id
+```
+
+等 `status: staged`（不是 `validating`）后再批准：
+
+```bash
+npm stage approve <stage-id> --registry=https://registry.npmjs.org/
+```
+
+> 早批准会得到
+> `409 ... can't be approved yet because automated review hasn't finished`。
+> 这不是配置问题，等几分钟重试即可（实测约 4 分钟）。
+
+### 4.2 没有 OTP 时怎么过 2FA
+
+approve 要求 2FA。若手上没有验证器，npm 提供**浏览器认证**：
+
+```
+npm error code EOTP
+npm error Open this URL in your browser to authenticate:
+npm error   https://www.npmjs.com/auth/cli/…
+```
+
+在**自己的终端**运行 approve 会打印完整链接（在别人那里会被脱敏成 `***`）。
+按回车打开，用已登录的 npm 会话确认，命令会自动继续 —— **不需要手输 6 位码**。
+
+为什么不能把 OTP 转给别人代发：OTP 只有 30 秒，消息往返通常就过期了（`EOTP`）。
+
+### 4.3 版本号被卡死时只能 bump
+
+如果之前有一次发布在中途失败（例如卡在 2FA），npm 会**记住这个版本号**：
+
+```
+npm error 409 Conflict - Cannot stage previously published version "1.0.0"
+```
+
+但 registry 上又查不到该版本（`npm view pkg@1.0.0` → 404）。这种情况下**无法重发同一个版本号**，
+只能升版本（本项目就是因此从 1.0.0 改为 1.0.1 发布的）。
+
+判断依据：
+
+```bash
+npm view <pkg> versions --registry=https://registry.npmjs.org/
+npm view <pkg>@<version> version --registry=https://registry.npmjs.org/   # 404 = 不存在
+```
+
+两者矛盾的组合（registry 没有、却拒绝 stage）就是"版本号已被提交过"。
+
+### 4.4 token 与 2FA 的关系
+
+| 做法 | 能否发布 |
+|---|---|
+| Classic token（Publish / Read-only） | ❌ `403 ... Two-factor authentication ... required` |
+| Classic token（**Automation**） | ⚠️ 正在被 npm 限制 |
+| Granular token + **Bypass 2FA** | ⚠️ 同上，但眼下通常可用 |
+| 一次 OTP，或浏览器认证 approve | ✅ 推荐 |
+
+npm 正在收紧 bypass-2FA token 对**直接发布**的授权（见 npm 的 *gat-bypass2fa-deprecation*），
+所以首选路径是：**staged publish（无需 2FA）→ 浏览器认证 approve（实时 2FA）**。
+
+### 4.5 发布后验证
+
+```bash
+npm view dsh-agent-orchestrator version   --registry=https://registry.npmjs.org/
+npm view dsh-agent-orchestrator dist-tags --registry=https://registry.npmjs.org/
+```
+
+**不要只看 `npm view` 就放心** —— 从 registry 下载真实包并检查：
+
+```bash
+mkdir -p /tmp/v && cd /tmp/v
+npm pack dsh-agent-orchestrator@<version> --registry=https://registry.npmjs.org/
+tar -xzf *.tgz
+node -e "
+const p=require('./package/package.json');
+const fs=require('fs');
+console.log(p.name, p.version);
+console.log('patch :', fs.existsSync('package/cordis.patch.yml'));
+console.log('host  :', fs.existsSync('package/lib/index.mjs'));
+console.log('client:', fs.existsSync('package/lib/client.js'));
+"
+```
+
+第一次发布时 `dist-tags.latest` 可能是 `0.0.0-stage`（staged 流程的占位），
+approve 之后才指向真实版本 —— 看到 `0.0.0-stage` 就说明还没批准完。
+
+**注意**：`private: true` 会让 `npm publish` 直接失败，发布前确认它已被移除。
 
 ---
 
