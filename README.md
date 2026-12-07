@@ -1,137 +1,251 @@
 # dsh-router-worker
 
-**Super Agent** — a DSH bundle that splits one conversation into a **Router**
-session and dynamically created **Worker** sessions, so a long task runs in its
-own context and its result comes back as a report instead of a wall of text.
+在 DeepSeek Harness 里实现 **Router / Worker 超级代理架构**：一个主 Session 只做路由，把请求分派给独立的 Worker Session 执行，Worker 用结构化报告回传结果。
 
-The split is *structural*, not a prompt instruction. The Router session holds
-no file-writing tool and never investigates the code itself; the Worker session
-holds no way to talk to you. Each request that the Router accepts becomes a
-Task, and each Task gets exactly one Worker session with its own directory.
+- 主 Session（Router）**不写代码**：看请求、决定接/转/停/忽略，然后交给 Worker
+- Worker 是**隔离会话**：只拿原始请求，不知道计划、不看历史
+- 复用优先（Fast Path）：已经在做同一件事的 Worker，直接追加消息，不重开
+- 报告是唯一回传通道，且**先落库再通知**，崩溃不丢状态
 
 ---
 
-## What it does
-
-| | Router (主 Session) | Worker (执行器) |
-|---|---|---|
-| Purpose | evaluate the request, route it, report back | do the actual work |
-| Tools | `router_route`, `router_read`, `router_reply` | `worker_ack`, `worker_report`, `worker_handback` |
-| File writes | none (the preset's file tool has `write: false`, `edit: false`) | yes |
-| Sessions | one, the one you type in | one per Task, created on demand |
-
-- **Slow Path** — the Router model reads your message and calls `router_route`
-  with `accept` / `attach` / `stop` / `ignore`. An `accept` creates the Task and
-  starts a Worker.
-- **Fast Path** — a message that carries an explicit `@<taskId>` reference (or
-  targets the task selected in the panel) goes **straight to that Worker's
-  inbox**. The Router model is not invoked at all.
-- **Reports** — a Worker calls `worker_report`; the report is written to the
-  Task and a single structured message is injected into the Router session, so
-  the Router "finds out by itself" instead of polling.
-- **The panel** — the sidebar gains a **Super Agent** entry listing every Task
-  with its state, elapsed time, latest summary and the Worker session id, plus
-  the actions *open Worker session*, *set as follow-up target*, *stop* and
-  *view original request*.
-
----
-
-## Install
-
-The bundle is a normal DSH bundle (`dsh.bundle.patch` → `cordis.patch.yml`).
-It must be installed into the profile that runs your sessions, because it
-registers the two agent presets as well as the plugin.
+## 安装
 
 ```bash
-# from the profile's plugin manager (the Harness UI), or:
-plugin_manager install_bundle target=<this directory>
-plugin_manager set_bundle target=dsh-router-worker enabled=true
+# 从本地目录安装到当前 profile
+dsh plugin install file:/path/to/dsh-router-worker
 ```
 
-Requirements:
+或在该目录下：
 
-- DSH `^0.2.1-alpha.2` (see `engines.dsh`). The bundle deliberately does not
-  request a version exemption.
-- The client half is a web-platform module (`dsh.client.platform: "web"`); it
-  needs a browser build of the Harness, not a terminal-only one.
-
-Nothing else is needed: no GitHub/IM account, no second profile, no database.
-
----
-
-## Use
-
-1. Start (or select) a session that runs the **Router preset**
-   (`dsh-router-worker-router`). The preset is marked as internal, so it is
-   usually selected by the bundle rather than by hand.
-2. Type a request, e.g. `帮我给这个仓库加一个 README`.
-3. The Router accepts it; a Worker session starts and works in
-   `<workspace>/tasks/<taskId>`.
-4. Open the **Super Agent** panel in the sidebar to watch the Task list. Click
-   *open Worker session* to watch the Worker live.
-5. When the Worker reports, the Router replies in the session.
-6. To add a follow-up to that Worker without re-inferring anything, type
-   `@<taskId> 再把按钮也改一下` (the task id is shown in the panel). It is
-   delivered straight to the Worker's inbox.
-
----
-
-## Configuration
-
-All keys live under the plugin's own config row; the defaults below are the
-ones shipped in `src/config.ts`.
-
-| Key | Type | Default | Meaning |
-|---|---|---|---|
-| `maxWorkers` | number (1–16) | `3` | How many Worker sessions may run at once. A Task accepted while all slots are busy stays `pending` and starts when a slot frees. |
-| `routerPreset` | string | `dsh-router-worker-router` | The preset the Router session runs. |
-| `workerPreset` | string | `dsh-router-worker-worker` | The preset every Worker session runs. |
-| `roleMap` | record | `{ general: { promptFragment: '', toolAllowList: [], modelTier: 'strong' } }` | Per task-type role settings. `promptFragment` is appended to the Worker's system prompt; `toolAllowList` and `modelTier` are recorded only (see limitations). |
-| `assessmentTimeoutMs` | number | `120000` | How long the Router may spend evaluating a batch of messages. |
-| `retry` | object | `{ baseMs: 5000, maxMs: 300000, attempts: 3 }` | Backoff for transient (model/network) failures when creating a Worker session: 5 s, doubling, capped at 300 s, at most 3 retries. |
-
-Example:
-
-```json
-{
-  "maxWorkers": 5,
-  "roleMap": {
-    "general": { "promptFragment": "你是通用执行者，只做被要求的改动。", "toolAllowList": [], "modelTier": "strong" },
-    "research": { "promptFragment": "先读后写，给出可核查的来源。", "toolAllowList": [], "modelTier": "strong" }
-  }
-}
+```bash
+pnpm build
+dsh plugin install .
 ```
 
+安装后**完全重启** DeepSeek Harness（插件从 `node_modules` 加载，HMR 不监听它）。
+
+> ⚠️ **改了 `prompts/*.md` 必须重新安装**。`file:` 依赖是拷贝，不是软链 —— 只重启不会生效。
+
+## 使用
+
+1. 新建会话，选择 **`dsh-router-worker 主 Session`** 预设
+2. 直接说需求。Router 会判断并派发给 Worker
+3. 打开侧栏的 **Super Agent 面板**看任务
+
+面板（每个任务一行）：
+
+| 操作 | 作用 |
+|---|---|
+| 设为追问目标 | 后续消息直接进该 Worker（不新建任务） |
+| 打开 Worker 会话 | 跳到该 Worker 的记录 |
+| 查看原始请求 | 只读，看用户原话 |
+| 查看报告 | 最新一次 `worker_report` |
+| 停止 | 取消 Worker 的 turn，释放槽位 |
+| 移除 | 删除任务记录（只允许已结束的任务） |
+| 批准 / 拒绝 | 当 Worker 卡在工具审批时直接决定 |
+
+侧栏的会话行还会显示**任务数徽章**（有任务才出现；琥珀色 = 有人等你处理），点击进入面板。
+
 ---
 
-## Known limitations (v1)
+## 架构
 
-- **`roleMap[*].toolAllowList` and `modelTier` are configuration-only.** They
-  are parsed and stored, but nothing enforces the tool allow-list and no model
-  tiering is applied per task type. Do not rely on them for isolation.
-- **`roleMap` per-type model tiering is not applied** — every Worker runs with
-  the model the Worker preset chooses.
-- **The panel's `running` / `queued` counters are not live yet.** They are
-  placeholders in the snapshot; the task rows themselves are real.
-- **The `Watchdog` is not implemented.** Nothing monitors a silent Worker; a
-  Worker that never reports leaves its Task `running` until you stop it.
-- **The panel snapshot re-ships each task's full `source.text` on every 2 s
-  poll** — the wire payload grows with the size of the original requests. It is
-  reported, not redesigned, in this version.
-- **The Client's Remote call channel (`/api` Connection RPC wire format) has
-  never been verified against a running Host.** This is the single highest
-  risk of the bundle and the first thing to check in a real GUI.
+```
+                     ┌──────────────────────────────┐
+   用户消息 ────────►│ Router Session               │
+                     │  router_route  →  决策        │
+                     └──────────┬───────────────────┘
+                                │ accept / attach / stop / ignore
+                ┌───────────────┼────────────────┐
+                ▼               ▼                ▼
+        ┌──────────────┐ ┌──────────────┐ ┌──────────────┐
+        │ Worker A     │ │ Worker B     │ │ Worker C     │
+        │ worker_ack   │ │              │ │              │
+        │ worker_report│ │              │ │              │
+        │ worker_hand… │ │              │ │              │
+        └──────┬───────┘ └──────────────┘ └──────────────┘
+               │ ReportRelay（退避重试）
+               ▼
+        ┌──────────────────────────────┐
+        │ Router Session 收到报告        │──► router_reply ──► 用户
+        └──────────────────────────────┘
+
+     TaskStore ── storageDomain（持久化）
+     Watchdog  ── 无响应 / 静默恢复
+     WorkerSlots ── maxWorkers 并发上限 + 排队
+```
+
+**六个工具**
+
+| 工具 | 谁用 | 作用 |
+|---|---|---|
+| `router_route` | Router | 一批路由决策（accept/attach/stop/ignore） |
+| `router_read` | Router | 读任务/报告/原始请求 |
+| `router_reply` | Router | 对用户回复 |
+| `worker_ack` | Worker | 认领任务 |
+| `worker_report` | Worker | 结构化报告（progress/waiting/ready/blocked/failed） |
+| `worker_handback` | Worker | 交回给 Router（超出范围） |
+
+Router 看不到 `worker_*`，Worker 看不到 `router_*` —— 由 agent scope 的 `tools.restrict` 保证。
 
 ---
 
-## Verification record
+## 配置
 
-The in-memory end-to-end flow is covered by `tests/e2e.spec.ts`: accept →
-launch → Fast Path follow-up → worker report → report reaches the Router →
-Router replies, over the real `TaskStore`, `WorkerSlots`, `SessionBridge`,
-`WorkerManager`, `ReportRelay` and routing helpers, with only the DSH
-`sessionController` faked.
+在 profile 的 `cordis.patch.yml` 里改（或用插件管理界面）。
 
-The real-GUI run (a live Harness session with the bundle installed) is
-performed by the maintainer after installation; its observations are recorded
-in the task report, not here.
+```yaml
+- id: dsh-router-worker
+  config:
+    maxWorkers: 3
+```
+
+### 顶层
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `maxWorkers` | `3` | 同时运行的 Worker 上限（1–16），超出排队 |
+| `routerPreset` | `dsh-router-worker-router` | 路由器使用的预设名 |
+| `workerPreset` | `dsh-router-worker-worker` | Worker 使用的预设名 |
+
+### `roleMap` —— 按任务类型定制
+
+```yaml
+roleMap:
+  research:
+    promptFragment: "只做调研，结论要给出处。"
+    toolAllowList: [read, glob, grep]
+  general: {}
+```
+
+| 键 | 说明 |
+|---|---|
+| `promptFragment` | 追加到该类型任务的角色说明 |
+| `toolAllowList` | 该类型 Worker 能看到的**全局**工具白名单（与预设屏蔽取**交集**，空 = 不额外限制） |
+| `modelTier` | **保留字段，暂不生效** —— 会话创建接口没有模型参数；要改模型请改 Worker 预设 |
+
+`router_route` 的 `type` 字段决定用哪一项，默认 `general`。
+
+### `retry` —— Worker 启动失败重试
+
+| 键 | 默认 |
+|---|---|
+| `baseMs` | `5000` |
+| `maxMs` | `300000` |
+| `attempts` | `3` |
+
+### `watchdog` —— 卡住的任务自动恢复
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `enabled` | `true` | |
+| `sweepMs` | `60000` | 巡检间隔 |
+| `silenceMs` | `900000` | **有过活动**后静默多久算卡住（15 分钟） |
+| `noResponseMs` | `300000` | **从未产生任何活动**多久算卡住（5 分钟） |
+| `queueRemindMs` | `1800000` | 排队任务多久提醒一次 Router |
+
+被判定卡住时：取消 Worker 的 turn、释放槽位、把任务标成 `blocked` 并写明原因。
+
+### `relay` —— 报告通知失败重试
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `enabled` | `true` | `false` 时退回"只尝试一次"的旧行为 |
+| `delaysMs` | `[1000, 5000, 30000, 300000]` | 重试间隔 |
+| `maxAttempts` | `10` | |
+
+报告本身**先落库**，成功与否都不影响数据；这里重试的只是"通知 Router"。Router 尚未识别时通知会**等待**，识别后立即补投。
+
+---
+
+## ⚠️ 三条 DSH 契约限制（重要）
+
+这些不是实现选择，是 DSH 的硬约束 —— **改代码前请先读这一节**。
+
+### 1. 会话只有在 cwd == workspace 根时才进分组
+
+DSH 按 workspace 给会话分组，子目录的会话显示为「未分组」。
+
+但 **`attachSession` 会明确拒绝子目录会话**：
+
+```
+cannot attach session … : its cwd resolves to …/tasks/task-xxx
+```
+
+所以 Worker 会话的 cwd 是 **workspace 根**（和 Router 同组），任务目录通过交接声明。
+
+### 2. 因此"目录隔离"只能分层实现
+
+会话 cwd 相同 ⇒ 相对路径会落到工作区根目录，多个 Worker 会撞。分三层：
+
+1. **fs 工具强制**：Worker 看到的 `write`/`edit`/`read`/… 被重新注册，相对路径自动解析到任务目录（`src/host/tool-path-guard.ts`）
+2. **提示词约束**：明确禁止用 shell 写文件（`prompts/worker.md`）
+3. **交接声明**：`## 工作目录（必须遵守）` 放在最前面
+
+> **已知缺口**：shell 类工具（`bash`/`pwsh`）不受路径保护。包装它需要改写命令文本（引号、heredoc、管道），风险高于收益，所以选择用约束而非拦截。要**强制**隔离，唯一办法是把 Worker cwd 改回任务目录——代价是会话不再进分组。
+
+### 3. 审批 UI 在会话输入框里，必须能被接管
+
+`approval/request` 是 **waterfall**：监听器链式执行，**前面的不调用 `next()`，后面就永远收不到**。原生审批 UI 正是如此。
+
+所以本插件用 `{ global: true, prepend: true }` 注册，排到链首：先记录请求、再 `next()` 启动原生路径、同时 `race` 面板的回答。`unavailable`（无人处理）**不算答案**，会继续等面板。
+
+---
+
+## 已知限制
+
+| 限制 | 原因 |
+|---|---|
+| `modelTier` 不生效 | 会话创建接口无模型参数（要改模型改 Worker 预设） |
+| shell 可绕过路径保护 | 见上方 §2 |
+| 历史任务不进分组 | 旧会话 cwd 在 `tasks/` 下，无法移动 |
+| 徽章不统计旧任务 | 旧任务无 `routerSessionId` 字段 |
+| 面板 2s / 徽章 5s 轮询 | 未改用 SSE |
+| 报告通知队列在内存 | 重启后未投递的通知丢失（报告本身已落库） |
+
+## 故障排查
+
+日志：`<profile 目录>/router-worker-debug.log`（默认 `~/.dsh/profiles/desktop/`，1 MiB 滚动上限）。
+设置环境变量 `DSH_ROUTER_WORKER_DEBUG=0` 可关闭。
+
+常见日志行：
+
+| 日志 | 含义 |
+|---|---|
+| `classify: router identified` | Router 会话已确认 |
+| `watchdog: worker silent` | 静默判定，任务被恢复 |
+| `watchdog: orphaned running task` | 任务 running 但没有 Worker 会话 |
+| `approval: waiting on a human` | 正在等审批（面板会出现按钮） |
+| `relay: delivery failed` / `relay: flushed` | 报告通知重试 / 补投 |
+| `workspace: session attached` | Worker 会话已加入分组 |
+| `recovery: relinked worker sessions` | 启动时修复了丢失的会话关联 |
+
+## 数据
+
+| 位置 | 内容 |
+|---|---|
+| `~/.dsh/storages/dsh_router_worker.json` | 任务与去重记录（storageDomain，键 `tasks-v1`） |
+| `<workspace>/tasks/<taskId>/` | 任务工作目录 |
+| `~/.dsh/sessions/…` | 会话记录（DSH 管理） |
+
+恢复误删的任务：
+
+```bash
+node scripts/restore-tasks.mjs          # 预览
+node scripts/restore-tasks.mjs --write  # 关闭应用后写入
+```
+
+## 开发
+
+```bash
+pnpm typecheck        # tsc --noEmit
+node node_modules/vitest/vitest.mjs run   # 测试
+node scripts/build.mjs                    # 构建（plain `pnpm build` 在本机 exit 126）
+```
+
+**约定**：每个真机发现的契约问题都要补一条回归测试；测试只能用 fake ctx，不碰真实 DSH 服务。
+
+## 许可
+
+私有。
