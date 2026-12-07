@@ -684,3 +684,44 @@ describe('plugin entry', () => {
     errSpy.mockRestore()
   })
 })
+
+describe('watchdog wiring', () => {
+  // A real-session review found the Watchdog constructed TWICE: `apply` started
+  // the sweep inside a `ctx.effect` (which runs synchronously) against the
+  // instance `buildRuntime` made, then replaced `runtime.watchdog` with a new
+  // one carrying the reminder hook. The heartbeat fed the REPLACEMENT, so the
+  // instance the timer scanned had an empty activity map and judged every Worker
+  // by the "never spoke" window — cancelling live work after a few minutes.
+  //
+  // The invariant: the instance the timer scans is the one `session/event` feeds.
+  it('feeds the heartbeat to the instance the sweep timer scans', async () => {
+    const fake = makeTestCtx()
+    await plugin.apply(fake.ctx, { watchdog: { sweepMs: 60000, silenceMs: 900_000, noResponseMs: 300_000 } } as never, {
+      onRuntime: (r) => { fake.ctx.__runtime = r },
+    })
+    const runtime = fake.runtime()!
+    const task = runtime.store.createTask({ text: 'slow', ref: 'r-slow' }, 'general')
+    runtime.store.transition(task.id, 'running', 'router')
+    task.assignments.length = 0
+    task.assignments.push({ id: 'a1', taskId: task.id, state: 'running', workerSessionId: 'sess-slow' } as never)
+
+    // A heartbeat arrives for that Worker (what `session/event` does).
+    runtime.watchdog.touch('sess-slow')
+
+    // Six minutes pass: past noResponseMs (5 min), inside silenceMs (15 min).
+    const original = Date.now
+    try {
+      Date.now = () => original() + 6 * 60_000
+      // The timer the plugin registered is what would fire in production.
+      const sweep = fake.intervals.find((i) => i.ms === 60000)
+      expect(sweep, 'the sweep interval is registered').toBeTruthy()
+      sweep!.fn()
+    } finally {
+      Date.now = original
+    }
+
+    // With ONE instance the heartbeat was seen, so the short "never spoke"
+    // window does not apply and the task keeps running.
+    expect(runtime.store.getTask(task.id)!.state).toBe('running')
+  })
+})

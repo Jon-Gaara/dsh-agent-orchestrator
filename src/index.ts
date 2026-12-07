@@ -212,10 +212,35 @@ export async function buildRuntime(
   // The relay releases a Task's slot on a terminal report; it needs the manager
   // that owns the slot ledger.
   relay.attachWorkerManager?.(workerManager)
-  // The Watchdog needs the manager (slot release) and the bridge (cancel); its
-  // scheduler is installed by `apply`, where the plugin ctx is available.
+  // The Watchdog is constructed EXACTLY ONCE, here. `apply` starts its sweep
+  // inside a `ctx.effect`, which runs synchronously, and the `session/event`
+  // heartbeat also reads `runtime.watchdog` — a second construction later would
+  // leave the timer bound to the abandoned instance, whose activity map stays
+  // empty forever. It would then judge every Worker by the "never spoke" window
+  // and cancel live work after a few minutes.
   runtime.watchdog = new Watchdog(
-    { store, bridge, workerManager, onError: recordError },
+    {
+      store,
+      bridge,
+      workerManager,
+      onError: recordError,
+      // A Task queued past the limit gets ONE reminder, delivered into the
+      // Router session inbox (the only channel that reaches the model).
+      onQueueRemind: (taskId, waitedMs) => {
+        const sessionId = runtime.routerSessionId
+        if (!sessionId) {
+          debugLog("watchdog: queue reminder skipped (no Router session)", { taskId })
+          return
+        }
+        void bridge
+          .inject(sessionId, JSON.stringify({
+            type: "queue-reminder",
+            taskId,
+            waitedMinutes: Math.round(waitedMs / 60000),
+          }))
+          .catch(recordError)
+      },
+    },
     cfg.watchdog,
   )
   return runtime
@@ -789,31 +814,6 @@ export async function apply(
     return stop
   })
 
-  // A Task queued past the limit gets ONE reminder, delivered into the Router
-  // session's inbox (the only channel that reaches the model's attention).
-  runtime.watchdog = new Watchdog(
-    {
-      store,
-      bridge,
-      workerManager,
-      onError: recordError,
-      onQueueRemind: (taskId, waitedMs) => {
-        const sessionId = runtime.routerSessionId
-        if (!sessionId) {
-          debugLog('watchdog: queue reminder skipped (no Router session)', { taskId })
-          return
-        }
-        void bridge
-          .inject(sessionId, JSON.stringify({
-            type: 'queue-reminder',
-            taskId,
-            waitedMinutes: Math.round(waitedMs / 60000),
-          }))
-          .catch(recordError)
-      },
-    },
-    cfg.watchdog,
-  )
   // GLOBAL listener options are load-bearing. `agent/created`, `agent/pre-step`
   // and `agent/inbox/inserted` are all dispatched with an agent scope carrier
   // as `this`; Cordis asks that carrier's filter whether a listener belongs to

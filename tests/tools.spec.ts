@@ -551,3 +551,25 @@ describe('makeSnapshot', () => {
     expect(plain.queued).toBe(0)
   })
 })
+
+describe('router stop', () => {
+  // A Router stop used to only transition the Task, leaving the Worker session
+  // running and its slot held. Enough stops emptied the pool, and the stopped
+  // Task was never swept because the Watchdog only scans running work.
+  it('hands the stop to WorkerManager so the session is cancelled and the slot freed', async () => {
+    const store = new TaskStore()
+    const task = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    store.transition(task.id, 'running', 'router')
+    const deps = makeTestDeps(store)
+    const route = defsOf(deps, makeRouterTools)['router_route']
+
+    await route.execute(
+      { items: [{ sourceRef: 'r-stop', kind: 'stop', targetTaskId: task.id }] },
+      exec,
+    )
+
+    expect(store.getTask(task.id)!.state).toBe('stopped')
+    // The transition alone is not a stop: the manager must cancel and release.
+    expect(deps.workerManager.stop).toHaveBeenCalledWith(task.id, 'router')
+  })
+})

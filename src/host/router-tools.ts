@@ -233,6 +233,17 @@ export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
         if (!result.refused && (result.kind === 'accept' || result.kind === 'attach')) {
           launchAfterDecision(result.taskId, deps)
         }
+        // A Router stop must actually STOP: transition alone left the Worker
+        // session running (still burning tokens, still writing files) and its
+        // slot held forever, so a few stops emptied the pool. Stopping is
+        // idempotent and cancels, releases the slot and drains the queue.
+        if (!result.refused && result.decision === 'stopped' && result.taskId !== undefined) {
+          try {
+            deps.workerManager.stop(result.taskId, 'router')
+          } catch (error) {
+            deps.onError?.(error)
+          }
+        }
         results.push(result)
       }
       // Normalize before returning: a refused item can carry `undefined`
