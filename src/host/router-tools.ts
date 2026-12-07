@@ -150,6 +150,23 @@ export const resolveRouterSessionId = (value: string | (() => string)): string =
  * `deps.actingTaskId` remains as an explicit override for callers that bind a
  * session themselves (and for the tests that exercise the refusal path).
  */
+/**
+ * Whether the caller is the Router session itself.
+ *
+ * Needed because `resolveActingTaskId` returns undefined BOTH for the Router
+ * (which serves no Task) and for an unidentified caller (e.g. a Worker whose
+ * Task was removed). Treating those alike is what let an orphaned Worker read
+ * every task.
+ *
+ * @param deps - the tool deps carrying the Router session id.
+ * @param exec - the tool run context.
+ * @returns true only when the calling session IS the Router.
+ */
+export const isRouterCaller = (deps: ToolDeps, exec?: unknown): boolean => {
+  const sessionId = (exec as { agent?: { session?: { id?: unknown } } } | undefined)?.agent?.session?.id
+  const router = resolveRouterSessionId(deps.routerSessionId)
+  return typeof sessionId === 'string' && router.length > 0 && sessionId === router
+}
 export const resolveActingTaskId = (
   deps: ToolDeps,
   exec?: unknown,
@@ -272,8 +289,15 @@ export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
       // task comes from the run context (the calling session), not from a
       // static dep.
       const acting = resolveActingTaskId(deps, exec)
-      if (acting !== undefined && (resource !== 'task' || id !== acting)) {
-        throw new Error(`forbidden: worker for task ${acting} may only read its own task`)
+      // FAIL CLOSED for anything that is neither the Router nor a known Worker:
+      // an unidentified caller used to see the whole task list.
+      if (!isRouterCaller(deps, exec)) {
+        if (acting === undefined) {
+          throw new Error('forbidden: caller is not the Router and serves no task')
+        }
+        if (resource !== 'task' || id !== acting) {
+          throw new Error(`forbidden: worker for task ${acting} may only read its own task`)
+        }
       }
       if (resource === 'tasks') return { tasks: store.listTasks() }
       const task = id ? store.getTask(id) : undefined

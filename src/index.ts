@@ -510,8 +510,8 @@ export async function apply(
     // pre-step can arrive first. Recording the id here guarantees the message is
     // dropped from the Router's step whichever order they run in.
     const preview = decideFastPath(text, selected, store)
+    const messageId = messageIdOf(payload?.message)
     if (preview.kind === 'fan-out') {
-      const messageId = messageIdOf(payload?.message)
       if (messageId) {
         consumedInbox.add(messageId)
         if (consumedInbox.size > CONSUMED_LIMIT) {
@@ -536,7 +536,19 @@ export async function apply(
         // task each time while the panel still showed a target.
         if (result === 'fan-out' || result === 'stopped') runtime.selectedTaskId = undefined
       })
-      .catch(recordError)
+      .catch((error: unknown) => {
+        // The delivery failed, so the message reached NEITHER the Worker NOR
+        // the Router (the claim above already hid it from the step). Give it
+        // back so the Router at least sees the user's request instead of the
+        // message vanishing silently.
+        if (messageId) consumedInbox.delete(messageId)
+        debugLog('fastpath: delivery failed; message returned to the Router', {
+          messageId: messageId ?? null,
+          taskId: preview.kind === 'fan-out' ? preview.taskId : null,
+          message: String(error),
+        })
+        recordError(error)
+      })
   }, { global: true })
 
   /**

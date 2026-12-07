@@ -60,7 +60,12 @@ export function makeWorkerTools(deps: ToolDeps): { defs: ToolDefinition[] } {
    */
   const ownTask = (taskId: string, exec?: ToolRunContext): boolean => {
     const acting = resolveActingTaskId(deps, exec)
-    return acting === undefined || acting === taskId
+    // FAIL CLOSED. An unidentifiable caller used to be allowed through, which
+    // meant that removing a Task (the panel does exactly that) unlinked its
+    // Worker session — and that still-running Worker could then submit reports
+    // for ANY taskId, rewriting other tasks. If we cannot tell which Task the
+    // caller serves, it may serve none.
+    return acting !== undefined && acting === taskId
   }
 
   const forbid = (taskId: string, exec?: ToolRunContext) => ({

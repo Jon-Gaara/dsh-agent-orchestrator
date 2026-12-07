@@ -573,3 +573,43 @@ describe('router stop', () => {
     expect(deps.workerManager.stop).toHaveBeenCalledWith(task.id, 'router')
   })
 })
+
+describe('caller scope is fail-closed', () => {
+  // A review reproduced this on the live code: removing a Task unlinks its
+  // Worker session, and the still-running Worker could then submit a report for
+  // ANY taskId (rewriting another Task's state) and read the whole task list.
+  // The old check was `acting === undefined || acting === taskId` — fail-open.
+  it('refuses an unidentifiable caller instead of letting it act on any task', async () => {
+    const store = new TaskStore()
+    const victim = store.createTask({ text: 'victim', ref: 'r-victim' }, 'general')
+    const defs = defsOf(makeTestDeps(store), makeWorkerTools)
+    const exec2 = { agent: { session: { id: 'session-orphaned' } } } as never
+
+    const report = await defs.worker_report.execute(
+      { taskId: victim.id, kind: 'ready', summary: 'hijacked' },
+      exec2,
+    ) as { refused?: boolean }
+
+    expect(report.refused).toBe(true)
+    expect(store.getTask(victim.id)!.latestReport).toBeUndefined()
+  })
+
+  it('refuses a non-Router caller that serves no task from reading every task', async () => {
+    const store = new TaskStore()
+    store.createTask({ text: 'a', ref: 'r-a' }, 'general')
+    const defs = defsOf(makeTestDeps(store), makeRouterTools)
+    const exec2 = { agent: { session: { id: 'session-unknown' } } } as never
+
+    await expect(defs.router_read.execute({ resource: 'tasks' }, exec2)).rejects.toThrow(/forbidden/i)
+  })
+
+  it('still lets the Router read everything', async () => {
+    const store = new TaskStore()
+    store.createTask({ text: 'a', ref: 'r-a' }, 'general')
+    const defs = defsOf(makeTestDeps(store), makeRouterTools)
+    const exec2 = { agent: { session: { id: 'router-session' } } } as never
+
+    const result = await defs.router_read.execute({ resource: 'tasks' }, exec2) as { tasks: unknown[] }
+    expect(result.tasks).toHaveLength(1)
+  })
+})
