@@ -68,6 +68,36 @@ export type SessionId = string
 const mintRequestId = (): SessionRequestId => `req-${randomBytes(8).toString('hex')}` as SessionRequestId
 
 /**
+ * Request ids this plugin minted for `inject`.
+ *
+ * An injected message re-enters the SAME `agent/inbox/inserted` event the Fast
+ * Path listens to, so without this ledger the plugin's own reports, replies and
+ * reminders are mistaken for human requests. A report could then be delivered
+ * into whichever Worker the panel had selected, and the Router would never see
+ * it. The Host records the requestId on the message's `source.rpcId`.
+ */
+const injectedRequestIds = new Set<string>()
+/** Cap so a long-lived process cannot grow the ledger without bound. */
+const INJECTED_LIMIT = 512
+
+/** Whether this requestId belongs to a message the plugin injected itself. */
+export const isInjectedRequest = (requestId: string): boolean =>
+  injectedRequestIds.has(requestId)
+
+/** Record a minted requestId (evicting the oldest past the cap). */
+export const rememberInjectedRequest = (requestId: string): void => {
+  injectedRequestIds.add(requestId)
+  if (injectedRequestIds.size <= INJECTED_LIMIT) return
+  const excess = injectedRequestIds.size - INJECTED_LIMIT
+  let dropped = 0
+  for (const id of injectedRequestIds) {
+    if (dropped >= excess) break
+    injectedRequestIds.delete(id)
+    dropped++
+  }
+}
+
+/**
  * Present a public plain-string id as the Host's branded `SessionId`.
  * The brand is compile-time only, so this is a no-op at runtime (it is exactly
  * what `brandString` from `@deepseek-ai/dsh-brand` does, which is not a direct
@@ -245,8 +275,10 @@ export class SessionBridge {
     }
 
     const controller = this.host()
+    const requestId = mintRequestId()
+    rememberInjectedRequest(requestId)
     const request: SessionPromptRequest = {
-      requestId: mintRequestId(),
+      requestId,
       sessionId: asHostSessionId(sessionId),
       mode,
       content: [{ type: 'text', text: content }],

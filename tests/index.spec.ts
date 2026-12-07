@@ -773,3 +773,41 @@ describe('per-task masks retry', () => {
     expect(execute).toHaveBeenCalledWith({ path: join(workDir, 'smoke19.txt'), content: 'hi' })
   })
 })
+
+describe('fast path vs injected messages', () => {
+  // A review reproduced this: an injected message re-enters
+  // `agent/inbox/inserted`, so with a task selected in the panel a Worker's
+  // report was delivered INTO that Worker and the Router never saw it. A
+  // Worker's summary containing `@task-…` could also fan out into another task.
+  it('does not treat a message the plugin injected as a human request', async () => {
+    const fake = makeTestCtx()
+    await plugin.apply(fake.ctx, {}, { onRuntime: (r) => { fake.ctx.__runtime = r } })
+    const runtime = fake.runtime()!
+    const router = runtime.store.createTask({ text: 'a', ref: 'r-a' }, 'general')
+    const victim = runtime.store.createTask({ text: 'b', ref: 'r-b' }, 'general')
+    runtime.routerSessionId = 'router-1'
+    runtime.selectedTaskId = victim.id
+
+    // The bridge mints and records the id when it injects.
+    const { rememberInjectedRequest } = await import('../src/host/session-bridge.ts')
+    const rpcId = 'req-injected-1'
+    rememberInjectedRequest(rpcId)
+
+    // Observable through the session controller: a delivery would prompt a Worker session.
+    const prompts = (): number => (fake.ctx.sessionController.prompt as any).mock.calls.length
+    // The message a report/reminder injection produces, carrying the minted id.
+    fake.ctx.__listeners.get('agent/inbox/inserted').forEach((fn: any) =>
+      fn({
+        agent: { session: { id: 'router-1' } },
+        message: {
+          role: 'user',
+          id: 'm-injected',
+          source: { kind: 'user', rpcId },
+          content: [{ type: 'text', text: '@' + router.id + ' the report is ready' }],
+        },
+      }))
+
+    // The message is NOT fan-out material, so nothing was delivered to a Worker.
+    expect(prompts(), "an injected message is not fan-out material").toBe(0)
+  })
+})

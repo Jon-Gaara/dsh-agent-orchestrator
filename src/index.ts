@@ -40,6 +40,7 @@ import { decideFastPath } from './core/routing.ts'
 import { createOpenableSessionIndex } from './host/session-index.ts'
 import { Watchdog } from './host/watchdog.ts'
 import { debugLog } from './core/debug.ts'
+import { isInjectedRequest } from './host/session-bridge.ts'
 import { guardFileTools } from './host/tool-path-guard.ts'
 import type { ToolRegistryLike } from './host/tool-path-guard.ts'
 import { appendFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
@@ -503,6 +504,17 @@ export async function apply(
     // Only the Router Session's own inbox carries human requests; a Worker
     // session's inbox must never trigger a Fan-Out.
     if (!runtime.routerSessionId || sessionId !== runtime.routerSessionId) return
+    // A message THIS PLUGIN injected re-enters the same event: worker reports,
+    // router replies, queue reminders and slow-path requeues all land here. They
+    // are not user requests — treating them as such delivered a report into
+    // whichever Worker the panel had selected (the Router never saw it) and let
+    // a Worker's own summary, containing `@task-…`, fan out into another task.
+    // The Host records the requestId we minted on `source.rpcId`.
+    const rpcId = (payload?.message as { source?: { rpcId?: unknown } } | undefined)?.source?.rpcId
+    if (typeof rpcId === 'string' && isInjectedRequest(rpcId)) {
+      debugLog('fastpath: ignored an injected message', { rpcId })
+      return
+    }
     const text = messageText(payload?.message)
     if (!text) return
     const selected = runtime.selectedTaskId
