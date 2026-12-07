@@ -1,0 +1,606 @@
+
+ RUN  v4.1.8 E:/AIWork/Deepseek/SuperAgent
+
+[vitest-pool]: Failed to terminate forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/index.spec.ts. Error: The child process was torn down or never initialized. This is a bug in Vitest.
+    at get fork (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3117:26)
+    at ForksPoolWorker.off (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3066:8)
+    at PoolRunner.stop (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2947:16)
+    at Pool.schedule (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3468:35)
+[vitest-pool]: Failed to terminate forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/worker-manager.spec.ts. Error: The child process was torn down or never initialized. This is a bug in Vitest.
+    at get fork (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3117:26)
+    at ForksPoolWorker.off (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3066:8)
+    at PoolRunner.stop (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2947:16)
+    at Pool.schedule (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3468:35)
+[vitest-pool]: Failed to terminate forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/panel.spec.tsx. Error: The child process was torn down or never initialized. This is a bug in Vitest.
+    at get fork (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3117:26)
+    at ForksPoolWorker.off (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3066:8)
+    at PoolRunner.stop (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2947:16)
+    at Pool.schedule (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3468:35)
+[vitest-pool]: Failed to terminate forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/e2e.spec.ts. Error: The child process was torn down or never initialized. This is a bug in Vitest.
+    at get fork (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3117:26)
+    at ForksPoolWorker.off (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3066:8)
+    at PoolRunner.stop (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2947:16)
+    at Pool.schedule (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3468:35)
+[vitest-pool]: Failed to terminate forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/approval-answer.spec.ts. Error: The child process was torn down or never initialized. This is a bug in Vitest.
+    at get fork (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3117:26)
+    at ForksPoolWorker.off (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3066:8)
+    at PoolRunner.stop (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2947:16)
+    at Pool.schedule (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3468:35)
+[vitest-pool]: Failed to terminate forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/tools.spec.ts. Error: The child process was torn down or never initialized. This is a bug in Vitest.
+    at get fork (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3117:26)
+    at ForksPoolWorker.off (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3066:8)
+    at PoolRunner.stop (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2947:16)
+    at Pool.schedule (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3468:35)
+[vitest-pool]: Failed to terminate forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/restart.spec.ts. Error: The child process was torn down or never initialized. This is a bug in Vitest.
+    at get fork (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3117:26)
+    at ForksPoolWorker.off (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3066:8)
+    at PoolRunner.stop (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2947:16)
+    at Pool.schedule (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3468:35)
+[vitest-pool]: Failed to terminate forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/prompts.spec.ts. Error: The child process was torn down or never initialized. This is a bug in Vitest.
+    at get fork (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3117:26)
+    at ForksPoolWorker.off (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3066:8)
+    at PoolRunner.stop (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2947:16)
+    at Pool.schedule (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3468:35)
+[vitest-pool]: Failed to terminate forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/session-bridge.spec.ts. Error: The child process was torn down or never initialized. This is a bug in Vitest.
+    at get fork (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3117:26)
+    at ForksPoolWorker.off (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3066:8)
+    at PoolRunner.stop (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2947:16)
+    at Pool.schedule (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3468:35)
+[vitest-pool]: Failed to terminate forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/watchdog.spec.ts. Error: The child process was torn down or never initialized. This is a bug in Vitest.
+    at get fork (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3117:26)
+    at ForksPoolWorker.off (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3066:8)
+    at PoolRunner.stop (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2947:16)
+    at Pool.schedule (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3468:35)
+[vitest-pool]: Failed to terminate forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/report-relay-retry.spec.ts. Error: The child process was torn down or never initialized. This is a bug in Vitest.
+    at get fork (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3117:26)
+    at ForksPoolWorker.off (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3066:8)
+    at PoolRunner.stop (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2947:16)
+    at Pool.schedule (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3468:35)
+[vitest-pool]: Failed to terminate forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/report-relay.spec.ts. Error: The child process was torn down or never initialized. This is a bug in Vitest.
+    at get fork (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3117:26)
+    at ForksPoolWorker.off (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3066:8)
+    at PoolRunner.stop (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2947:16)
+    at Pool.schedule (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3468:35)
+[vitest-pool]: Failed to terminate forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/routing.spec.ts. Error: The child process was torn down or never initialized. This is a bug in Vitest.
+    at get fork (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3117:26)
+    at ForksPoolWorker.off (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3066:8)
+    at PoolRunner.stop (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2947:16)
+    at Pool.schedule (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3468:35)
+[vitest-pool]: Failed to terminate forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/json.spec.ts. Error: The child process was torn down or never initialized. This is a bug in Vitest.
+    at get fork (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3117:26)
+    at ForksPoolWorker.off (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3066:8)
+    at PoolRunner.stop (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2947:16)
+    at Pool.schedule (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3468:35)
+[vitest-pool]: Failed to terminate forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/store.spec.ts. Error: The child process was torn down or never initialized. This is a bug in Vitest.
+    at get fork (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3117:26)
+    at ForksPoolWorker.off (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3066:8)
+    at PoolRunner.stop (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2947:16)
+    at Pool.schedule (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3468:35)
+[vitest-pool]: Failed to terminate forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/slots.spec.ts. Error: The child process was torn down or never initialized. This is a bug in Vitest.
+    at get fork (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3117:26)
+    at ForksPoolWorker.off (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3066:8)
+    at PoolRunner.stop (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2947:16)
+    at Pool.schedule (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3468:35)
+[vitest-pool]: Failed to terminate forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/tool-path-guard.spec.ts. Error: The child process was torn down or never initialized. This is a bug in Vitest.
+    at get fork (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3117:26)
+    at ForksPoolWorker.off (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3066:8)
+    at PoolRunner.stop (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2947:16)
+    at Pool.schedule (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3468:35)
+[vitest-pool]: Failed to terminate forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/config.spec.ts. Error: The child process was torn down or never initialized. This is a bug in Vitest.
+    at get fork (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3117:26)
+    at ForksPoolWorker.off (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3066:8)
+    at PoolRunner.stop (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2947:16)
+    at Pool.schedule (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3468:35)
+[vitest-pool]: Failed to terminate forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/bundle-patch.spec.ts. Error: The child process was torn down or never initialized. This is a bug in Vitest.
+    at get fork (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3117:26)
+    at ForksPoolWorker.off (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3066:8)
+    at PoolRunner.stop (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2947:16)
+    at Pool.schedule (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3468:35)
+[vitest-pool]: Failed to terminate forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/ids.spec.ts. Error: The child process was torn down or never initialized. This is a bug in Vitest.
+    at get fork (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3117:26)
+    at ForksPoolWorker.off (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3066:8)
+    at PoolRunner.stop (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2947:16)
+    at Pool.schedule (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3468:35)
+[vitest-pool]: Failed to terminate forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/store-domain.spec.ts. Error: The child process was torn down or never initialized. This is a bug in Vitest.
+    at get fork (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3117:26)
+    at ForksPoolWorker.off (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3066:8)
+    at PoolRunner.stop (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2947:16)
+    at Pool.schedule (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3468:35)
+[vitest-pool]: Failed to terminate forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/api-contract.spec.ts. Error: The child process was torn down or never initialized. This is a bug in Vitest.
+    at get fork (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3117:26)
+    at ForksPoolWorker.off (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3066:8)
+    at PoolRunner.stop (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2947:16)
+    at Pool.schedule (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3468:35)
+[vitest-pool]: Failed to terminate forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/session-badge.spec.ts. Error: The child process was torn down or never initialized. This is a bug in Vitest.
+    at get fork (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3117:26)
+    at ForksPoolWorker.off (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3066:8)
+    at PoolRunner.stop (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2947:16)
+    at Pool.schedule (file:///E:/AIWork/Deepseek/SuperAgent/node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3468:35)
+⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯
+
+Vitest caught 23 unhandled errors during the test run.
+This might cause false positive tests. Resolve unhandled errors to make sure your tests are not affected.
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Failed to start forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/index.spec.ts.
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:94
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:5
+
+Caused by: Error: spawn EPERM
+ ❯ ChildProcess.spawn node:internal/child_process:441:11
+ ❯ spawn node:child_process:796:9
+ ❯ fork node:child_process:174:10
+ ❯ ForksPoolWorker.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3072:18
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:119
+ ❯ Traces.$ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/traces.DT5aQ62U.js:142:27
+ ❯ PoolRunner.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:23
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:18
+ ❯ Pool.run node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3411:8
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3684:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -4048, code: 'EPERM', syscall: 'spawn' }
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Failed to start forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/worker-manager.spec.ts.
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:94
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:5
+
+Caused by: Error: spawn EPERM
+ ❯ ChildProcess.spawn node:internal/child_process:441:11
+ ❯ spawn node:child_process:796:9
+ ❯ fork node:child_process:174:10
+ ❯ ForksPoolWorker.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3072:18
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:119
+ ❯ Traces.$ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/traces.DT5aQ62U.js:142:27
+ ❯ PoolRunner.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:23
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:18
+ ❯ Pool.run node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3411:8
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3684:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -4048, code: 'EPERM', syscall: 'spawn' }
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Failed to start forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/panel.spec.tsx.
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:94
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:5
+
+Caused by: Error: spawn EPERM
+ ❯ ChildProcess.spawn node:internal/child_process:441:11
+ ❯ spawn node:child_process:796:9
+ ❯ fork node:child_process:174:10
+ ❯ ForksPoolWorker.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3072:18
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:119
+ ❯ Traces.$ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/traces.DT5aQ62U.js:142:27
+ ❯ PoolRunner.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:23
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:18
+ ❯ Pool.run node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3411:8
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3684:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -4048, code: 'EPERM', syscall: 'spawn' }
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Failed to start forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/e2e.spec.ts.
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:94
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:5
+
+Caused by: Error: spawn EPERM
+ ❯ ChildProcess.spawn node:internal/child_process:441:11
+ ❯ spawn node:child_process:796:9
+ ❯ fork node:child_process:174:10
+ ❯ ForksPoolWorker.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3072:18
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:119
+ ❯ Traces.$ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/traces.DT5aQ62U.js:142:27
+ ❯ PoolRunner.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:23
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:18
+ ❯ Pool.run node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3411:8
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3684:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -4048, code: 'EPERM', syscall: 'spawn' }
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Failed to start forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/approval-answer.spec.ts.
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:94
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:5
+
+Caused by: Error: spawn EPERM
+ ❯ ChildProcess.spawn node:internal/child_process:441:11
+ ❯ spawn node:child_process:796:9
+ ❯ fork node:child_process:174:10
+ ❯ ForksPoolWorker.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3072:18
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:119
+ ❯ Traces.$ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/traces.DT5aQ62U.js:142:27
+ ❯ PoolRunner.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:23
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:18
+ ❯ Pool.run node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3411:8
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3684:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -4048, code: 'EPERM', syscall: 'spawn' }
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Failed to start forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/tools.spec.ts.
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:94
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:5
+
+Caused by: Error: spawn EPERM
+ ❯ ChildProcess.spawn node:internal/child_process:441:11
+ ❯ spawn node:child_process:796:9
+ ❯ fork node:child_process:174:10
+ ❯ ForksPoolWorker.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3072:18
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:119
+ ❯ Traces.$ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/traces.DT5aQ62U.js:142:27
+ ❯ PoolRunner.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:23
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:18
+ ❯ Pool.run node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3411:8
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3684:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -4048, code: 'EPERM', syscall: 'spawn' }
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Failed to start forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/restart.spec.ts.
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:94
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:5
+
+Caused by: Error: spawn EPERM
+ ❯ ChildProcess.spawn node:internal/child_process:441:11
+ ❯ spawn node:child_process:796:9
+ ❯ fork node:child_process:174:10
+ ❯ ForksPoolWorker.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3072:18
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:119
+ ❯ Traces.$ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/traces.DT5aQ62U.js:142:27
+ ❯ PoolRunner.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:23
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:18
+ ❯ Pool.run node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3411:8
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3684:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -4048, code: 'EPERM', syscall: 'spawn' }
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Failed to start forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/prompts.spec.ts.
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:94
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:5
+
+Caused by: Error: spawn EPERM
+ ❯ ChildProcess.spawn node:internal/child_process:441:11
+ ❯ spawn node:child_process:796:9
+ ❯ fork node:child_process:174:10
+ ❯ ForksPoolWorker.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3072:18
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:119
+ ❯ Traces.$ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/traces.DT5aQ62U.js:142:27
+ ❯ PoolRunner.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:23
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:18
+ ❯ Pool.run node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3411:8
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3684:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -4048, code: 'EPERM', syscall: 'spawn' }
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Failed to start forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/session-bridge.spec.ts.
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:94
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:5
+
+Caused by: Error: spawn EPERM
+ ❯ ChildProcess.spawn node:internal/child_process:441:11
+ ❯ spawn node:child_process:796:9
+ ❯ fork node:child_process:174:10
+ ❯ ForksPoolWorker.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3072:18
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:119
+ ❯ Traces.$ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/traces.DT5aQ62U.js:142:27
+ ❯ PoolRunner.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:23
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:18
+ ❯ Pool.run node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3411:8
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3684:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -4048, code: 'EPERM', syscall: 'spawn' }
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Failed to start forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/watchdog.spec.ts.
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:94
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:5
+
+Caused by: Error: spawn EPERM
+ ❯ ChildProcess.spawn node:internal/child_process:441:11
+ ❯ spawn node:child_process:796:9
+ ❯ fork node:child_process:174:10
+ ❯ ForksPoolWorker.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3072:18
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:119
+ ❯ Traces.$ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/traces.DT5aQ62U.js:142:27
+ ❯ PoolRunner.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:23
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:18
+ ❯ Pool.run node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3411:8
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3684:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -4048, code: 'EPERM', syscall: 'spawn' }
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Failed to start forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/report-relay-retry.spec.ts.
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:94
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:5
+
+Caused by: Error: spawn EPERM
+ ❯ ChildProcess.spawn node:internal/child_process:441:11
+ ❯ spawn node:child_process:796:9
+ ❯ fork node:child_process:174:10
+ ❯ ForksPoolWorker.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3072:18
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:119
+ ❯ Traces.$ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/traces.DT5aQ62U.js:142:27
+ ❯ PoolRunner.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:23
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:18
+ ❯ Pool.run node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3411:8
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3684:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -4048, code: 'EPERM', syscall: 'spawn' }
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Failed to start forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/report-relay.spec.ts.
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:94
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:5
+
+Caused by: Error: spawn EPERM
+ ❯ ChildProcess.spawn node:internal/child_process:441:11
+ ❯ spawn node:child_process:796:9
+ ❯ fork node:child_process:174:10
+ ❯ ForksPoolWorker.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3072:18
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:119
+ ❯ Traces.$ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/traces.DT5aQ62U.js:142:27
+ ❯ PoolRunner.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:23
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:18
+ ❯ Pool.run node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3411:8
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3684:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -4048, code: 'EPERM', syscall: 'spawn' }
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Failed to start forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/routing.spec.ts.
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:94
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:5
+
+Caused by: Error: spawn EPERM
+ ❯ ChildProcess.spawn node:internal/child_process:441:11
+ ❯ spawn node:child_process:796:9
+ ❯ fork node:child_process:174:10
+ ❯ ForksPoolWorker.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3072:18
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:119
+ ❯ Traces.$ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/traces.DT5aQ62U.js:142:27
+ ❯ PoolRunner.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:23
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:18
+ ❯ Pool.run node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3411:8
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3684:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -4048, code: 'EPERM', syscall: 'spawn' }
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Failed to start forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/json.spec.ts.
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:94
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:5
+
+Caused by: Error: spawn EPERM
+ ❯ ChildProcess.spawn node:internal/child_process:441:11
+ ❯ spawn node:child_process:796:9
+ ❯ fork node:child_process:174:10
+ ❯ ForksPoolWorker.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3072:18
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:119
+ ❯ Traces.$ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/traces.DT5aQ62U.js:142:27
+ ❯ PoolRunner.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:23
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:18
+ ❯ Pool.run node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3411:8
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3684:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -4048, code: 'EPERM', syscall: 'spawn' }
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Failed to start forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/store.spec.ts.
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:94
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:5
+
+Caused by: Error: spawn EPERM
+ ❯ ChildProcess.spawn node:internal/child_process:441:11
+ ❯ spawn node:child_process:796:9
+ ❯ fork node:child_process:174:10
+ ❯ ForksPoolWorker.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3072:18
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:119
+ ❯ Traces.$ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/traces.DT5aQ62U.js:142:27
+ ❯ PoolRunner.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:23
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:18
+ ❯ Pool.run node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3411:8
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3684:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -4048, code: 'EPERM', syscall: 'spawn' }
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Failed to start forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/slots.spec.ts.
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:94
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:5
+
+Caused by: Error: spawn EPERM
+ ❯ ChildProcess.spawn node:internal/child_process:441:11
+ ❯ spawn node:child_process:796:9
+ ❯ fork node:child_process:174:10
+ ❯ ForksPoolWorker.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3072:18
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:119
+ ❯ Traces.$ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/traces.DT5aQ62U.js:142:27
+ ❯ PoolRunner.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:23
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:18
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3476:15
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -4048, code: 'EPERM', syscall: 'spawn' }
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Failed to start forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/tool-path-guard.spec.ts.
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:94
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:5
+
+Caused by: Error: spawn EPERM
+ ❯ ChildProcess.spawn node:internal/child_process:441:11
+ ❯ spawn node:child_process:796:9
+ ❯ fork node:child_process:174:10
+ ❯ ForksPoolWorker.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3072:18
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:119
+ ❯ Traces.$ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/traces.DT5aQ62U.js:142:27
+ ❯ PoolRunner.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:23
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:18
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3476:15
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -4048, code: 'EPERM', syscall: 'spawn' }
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Failed to start forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/config.spec.ts.
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:94
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:5
+
+Caused by: Error: spawn EPERM
+ ❯ ChildProcess.spawn node:internal/child_process:441:11
+ ❯ spawn node:child_process:796:9
+ ❯ fork node:child_process:174:10
+ ❯ ForksPoolWorker.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3072:18
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:119
+ ❯ Traces.$ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/traces.DT5aQ62U.js:142:27
+ ❯ PoolRunner.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:23
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:18
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3476:15
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -4048, code: 'EPERM', syscall: 'spawn' }
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Failed to start forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/bundle-patch.spec.ts.
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:94
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:5
+
+Caused by: Error: spawn EPERM
+ ❯ ChildProcess.spawn node:internal/child_process:441:11
+ ❯ spawn node:child_process:796:9
+ ❯ fork node:child_process:174:10
+ ❯ ForksPoolWorker.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3072:18
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:119
+ ❯ Traces.$ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/traces.DT5aQ62U.js:142:27
+ ❯ PoolRunner.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:23
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:18
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3476:15
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -4048, code: 'EPERM', syscall: 'spawn' }
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Failed to start forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/ids.spec.ts.
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:94
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:5
+
+Caused by: Error: spawn EPERM
+ ❯ ChildProcess.spawn node:internal/child_process:441:11
+ ❯ spawn node:child_process:796:9
+ ❯ fork node:child_process:174:10
+ ❯ ForksPoolWorker.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3072:18
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:119
+ ❯ Traces.$ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/traces.DT5aQ62U.js:142:27
+ ❯ PoolRunner.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:23
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:18
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3476:15
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -4048, code: 'EPERM', syscall: 'spawn' }
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Failed to start forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/store-domain.spec.ts.
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:94
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:5
+
+Caused by: Error: spawn EPERM
+ ❯ ChildProcess.spawn node:internal/child_process:441:11
+ ❯ spawn node:child_process:796:9
+ ❯ fork node:child_process:174:10
+ ❯ ForksPoolWorker.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3072:18
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:119
+ ❯ Traces.$ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/traces.DT5aQ62U.js:142:27
+ ❯ PoolRunner.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:23
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:18
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3476:15
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -4048, code: 'EPERM', syscall: 'spawn' }
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Failed to start forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/api-contract.spec.ts.
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:94
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:5
+
+Caused by: Error: spawn EPERM
+ ❯ ChildProcess.spawn node:internal/child_process:441:11
+ ❯ spawn node:child_process:796:9
+ ❯ fork node:child_process:174:10
+ ❯ ForksPoolWorker.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3072:18
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:119
+ ❯ Traces.$ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/traces.DT5aQ62U.js:142:27
+ ❯ PoolRunner.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:23
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:18
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3476:15
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -4048, code: 'EPERM', syscall: 'spawn' }
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Failed to start forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/session-badge.spec.ts.
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:94
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:5
+
+Caused by: Error: spawn EPERM
+ ❯ ChildProcess.spawn node:internal/child_process:441:11
+ ❯ spawn node:child_process:796:9
+ ❯ fork node:child_process:174:10
+ ❯ ForksPoolWorker.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3072:18
+ ❯ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:119
+ ❯ Traces.$ node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/traces.DT5aQ62U.js:142:27
+ ❯ PoolRunner.start node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:2888:23
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3449:18
+ ❯ Pool.schedule node_modules/.pnpm/vitest@4.1.8_@types+node@22_acb458bf6f3d6e0b8a95879e3bd3b387/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3476:15
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -4048, code: 'EPERM', syscall: 'spawn' }
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+
+
+ Test Files  no tests
+      Tests  no tests
+     Errors  23 errors
+   Start at  16:30:10
+   Duration  20ms (transform 0ms, setup 0ms, import 0ms, tests 0ms, environment 0ms)
+
+[vitest-pool]: Timeout terminating forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/index.spec.ts.
+[vitest-pool]: Timeout terminating forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/worker-manager.spec.ts.
+[vitest-pool]: Timeout terminating forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/panel.spec.tsx.
+[vitest-pool]: Timeout terminating forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/e2e.spec.ts.
+[vitest-pool]: Timeout terminating forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/approval-answer.spec.ts.
+[vitest-pool]: Timeout terminating forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/tools.spec.ts.
+[vitest-pool]: Timeout terminating forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/restart.spec.ts.
+[vitest-pool]: Timeout terminating forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/prompts.spec.ts.
+[vitest-pool]: Timeout terminating forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/session-bridge.spec.ts.
+[vitest-pool]: Timeout terminating forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/watchdog.spec.ts.
+[vitest-pool]: Timeout terminating forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/report-relay-retry.spec.ts.
+[vitest-pool]: Timeout terminating forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/report-relay.spec.ts.
+[vitest-pool]: Timeout terminating forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/routing.spec.ts.
+[vitest-pool]: Timeout terminating forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/json.spec.ts.
+[vitest-pool]: Timeout terminating forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/store.spec.ts.
+[vitest-pool]: Timeout terminating forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/slots.spec.ts.
+[vitest-pool]: Timeout terminating forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/tool-path-guard.spec.ts.
+[vitest-pool]: Timeout terminating forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/config.spec.ts.
+[vitest-pool]: Timeout terminating forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/bundle-patch.spec.ts.
+[vitest-pool]: Timeout terminating forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/ids.spec.ts.
+[vitest-pool]: Timeout terminating forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/store-domain.spec.ts.
+[vitest-pool]: Timeout terminating forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/api-contract.spec.ts.
+[vitest-pool]: Timeout terminating forks worker for test files E:/AIWork/Deepseek/SuperAgent/tests/session-badge.spec.ts.

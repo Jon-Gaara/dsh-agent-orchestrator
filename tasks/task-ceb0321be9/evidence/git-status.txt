@@ -1,0 +1,3 @@
+?? tasks/task-ceb0321be9/git-status.txt
+?? tasks/task-ceb0321be9/vitest-threads.txt
+?? tasks/task-ceb0321be9/vitest.txt

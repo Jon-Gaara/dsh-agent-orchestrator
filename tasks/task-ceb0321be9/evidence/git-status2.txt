@@ -1,0 +1,6 @@
+?? tasks/task-ceb0321be9/git-log.txt
+?? tasks/task-ceb0321be9/git-lsfiles.txt
+?? tasks/task-ceb0321be9/git-status.txt
+?? tasks/task-ceb0321be9/git-status2.txt
+?? tasks/task-ceb0321be9/vitest-threads.txt
+?? tasks/task-ceb0321be9/vitest.txt

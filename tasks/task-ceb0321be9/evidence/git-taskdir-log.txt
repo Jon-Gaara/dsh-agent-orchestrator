@@ -1,0 +1,19 @@
+dc5712f security: require authentication on the panel route
+dc5712f security: require authentication on the panel route
+ src/host/panel-route.ts             |  6 ++++++
+ tasks/task-ceb0321be9/typecheck.txt |  0
+ tests/panel.spec.tsx                | 30 ++++++++++++++++++++++++++++++
+ 3 files changed, 36 insertions(+)
+c1ebf78 fix: keep a Worker's relative paths inside its own task directory
+ src/host/prompts.ts           | 30 ++++++++++----
+ src/host/tool-path-guard.ts   | 94 +++++++++++++++++++++++++++++++++++++++++++
+ src/host/worker-manager.ts    | 10 +++++
+ src/index.ts                  | 56 +++++++++++++++++++++++++-
+ tests/fake-ctx.ts             |  8 +++-
+ tests/index.spec.ts           | 37 +++++++++++++++++
+ tests/tool-path-guard.spec.ts | 71 ++++++++++++++++++++++++++++++++
+ 7 files changed, 295 insertions(+), 11 deletions(-)
+414d6e8 fix: join the workspace so a Worker session is not "ungrouped"
+ src/host/session-bridge.ts   | 43 ++++++++++++++++++++++++++++++++++++++++++-
+ tests/session-bridge.spec.ts | 35 +++++++++++++++++++++++++++--------
+ 2 files changed, 69 insertions(+), 9 deletions(-)
