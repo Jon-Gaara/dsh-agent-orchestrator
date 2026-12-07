@@ -1,6 +1,6 @@
 # DSH API contract（Router/Worker 实现依据）
 
-采集时间：2026-11-13。只读 spike，无产品代码。本机 DSH = 0.2.2-rc.3（`DSH_PROFILE=desktop`，`DSH_INSTALL_DIR=.../app.asar/dsh/node_modules/@deepseek-ai/dsh`）。bundle 名 `dsh-router-worker`，两个 preset `dsh-router-worker-router` / `dsh-router-worker-worker`。本文供 Task 2/5/6/7 直接引用。
+采集时间：2026-11-13。只读 spike，无产品代码。本机 DSH = 0.2.2-rc.3（`DSH_PROFILE=desktop`，`DSH_INSTALL_DIR=.../app.asar/dsh/node_modules/@deepseek-ai/dsh`）。bundle 名 `dsh-agent-orchestrator`，两个 preset `dsh-agent-orchestrator-router` / `dsh-agent-orchestrator-worker`。本文供 Task 2/5/6/7 直接引用。
 
 来源与可信度分级：
 - **A（运行时 inspect）**：`cordis_inspect_query` Host `Service.listService()` 不带 input 返回的完整 catalog（spill 文件 `.../session-f0094b6e2f55/fe296b5321a0-cordis_inspect_query.txt`，109996 字节；本会话另存 `.../session-b6e999fac067/0334bf0516ae-cordis_inspect_query.txt`，同长度）；`Tool.listTools()` 成功。
@@ -292,14 +292,14 @@ export interface SubagentPromptReceipt { readonly messageId: MessageId; }
 const value = await ctx.remote.session.create({
   // SessionCreateRequest: workspaceId?, cwd?, sessionId?, agentPreset?
   cwd: workerCwd,                                  // 与 workspaceId 二选一（exclusive）
-  agentPreset: 'dsh-router-worker-worker',       // ← 指定 preset；省略则用部署默认
+  agentPreset: 'dsh-agent-orchestrator-worker',       // ← 指定 preset；省略则用部署默认
   // sessionId?: 传入一个 blank Session 以复用，或不传由系统分配
 })
 // SessionCreateValue: { sessionId: SessionId; agentPreset?: string }
 const workerSessionId = value.sessionId
 ```
 
-等价的本地（非 Remote）路径：`agentLoop.createAgent(ownerCtx, { sessionId, meta: { cwd, agentPreset: 'dsh-router-worker-worker' }, setup })` 或 `agents.create(...)`，其 `CreateAgentOptions.meta.agentPreset` 字段已实读确认；`agentPresets.register(definition)` / `mount(ctx, id)` 用于装载与切换 preset，`agentPresets.presetForSession(session)` 读回某会话的 preset。标题不在 create 请求里，需要 `sessionController.rename({ sessionId, title })`。
+等价的本地（非 Remote）路径：`agentLoop.createAgent(ownerCtx, { sessionId, meta: { cwd, agentPreset: 'dsh-agent-orchestrator-worker' }, setup })` 或 `agents.create(...)`，其 `CreateAgentOptions.meta.agentPreset` 字段已实读确认；`agentPresets.register(definition)` / `mount(ctx, id)` 用于装载与切换 preset，`agentPresets.presetForSession(session)` 读回某会话的 preset。标题不在 create 请求里，需要 `sessionController.rename({ sessionId, title })`。
 
 **注入 inbox（把消息送进任意会话）：**
 
@@ -347,5 +347,5 @@ Client 侧对应 `@Remote('prompt')`：`ctx.remote.subagents.prompt({ requestId,
 5. Client `Slots.listSubTree` 本次带 `input` 被 `"input" must be an object` 拒绝、不带 input 又超时（`Open or reconnect the Harness page, then retry`）。故 `main` keyed Slot 的确切 catalog/occupant key、`sidebar` single 入口与 `sidebar.footer.action` 的 props/options、`layout.selectPanel(panelId)` 的合法 panelId，均**未经实时 Slot 拓扑确认**；实现 UI（Task 6/7）前必须在已连接页面重查 `Slots.listSubTree` 并以运行时为准，不能照抄本文 C 级摘要。
 6. `typert` 作为 Host Service 的 `list(filter?)` / `get(key)` / `toJSONSchema(key)` 本次未能实时调用（无 Inspect Provider、input 被拒）；本文字段来自安装版生成文件，若实现期发现运行版本与生成文件不一致，以 `ctx.typert.get(...)` 运行时返回为准。`DomainSpec` / `ToolDefinition` / `ToolRegistrationOptions` / `PromptSection` / `CreateAgentOptions` 均**未生成 typert JSON Schema，改用运行时探测**（已在上文逐项标注，字段取自 owning 包 `src/*.ts`）。
 7. `engines.dsh` 的精确兼容串需在 Task 1 写 `package.json` 时按本机 0.2.2-rc.3 校验；全局约束：**绝不授予 DSH version exemption**。
-8. `agentPresets.register(definition: PresetDefinition)` 中 `PresetDefinition` 的完整字段、以及两个 preset（`dsh-router-worker-router` / `dsh-router-worker-worker`）的 `plugins` 清单，本文只确认了 API 签名与 compositions.md 的声明格式（`id`/`name`/`description`/`order`/`plugins`），具体组合留到实现期按 `references/packages.md` 与运行时 `agentPresets.list()` 定。
+8. `agentPresets.register(definition: PresetDefinition)` 中 `PresetDefinition` 的完整字段、以及两个 preset（`dsh-agent-orchestrator-router` / `dsh-agent-orchestrator-worker`）的 `plugins` 清单，本文只确认了 API 签名与 compositions.md 的声明格式（`id`/`name`/`description`/`order`/`plugins`），具体组合留到实现期按 `references/packages.md` 与运行时 `agentPresets.list()` 定。
 9. `app.asar` 内文档对原生文件工具不可读（PATH_RESTRICTED）——本机 `ops_inspect_local_file` 与 PATH 上的 `node fs.readFileSync` 均失败；本次改用运行时 asar archive 解析读到真实字节。若后续任务需复核，`locate-docs.md` 指定的官方路径是 `ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" -e ...`（`DSH_NODE_EXECUTABLE = E:\Program Files\deepseek-harness\DeepSeek Harness.exe`），本次未走该路径（未启动 Electron），但不影响本文 B 级内容来自安装版这一事实。

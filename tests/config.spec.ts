@@ -12,8 +12,8 @@ describe('Config', () => {
   })
   it('carries preset ids and retry defaults', () => {
     const c = Config({})
-    expect(c.routerPreset).toBe('dsh-router-worker-router')
-    expect(c.workerPreset).toBe('dsh-router-worker-worker')
+    expect(c.routerPreset).toBe('dsh-agent-orchestrator-router')
+    expect(c.workerPreset).toBe('dsh-agent-orchestrator-worker')
     expect(c.retry).toEqual({ baseMs: 5000, maxMs: 300000, attempts: 3 })
   })
 })

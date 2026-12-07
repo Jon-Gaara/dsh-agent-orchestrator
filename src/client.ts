@@ -1,5 +1,5 @@
 /**
- * The Client half of the dsh-router-worker bundle.
+ * The Client half of the dsh-agent-orchestrator bundle.
  *
  * Shape (evidence: `research/api-contract.md` §文档确认 ③, the shipped
  * `node_modules/@deepseek-ai/dsh-client-ui-sidebar/lib/client.js`, and the
@@ -15,7 +15,7 @@
  * })
  * ```
  *
- * The `id` MUST equal the PACKAGE NAME (`dsh-router-worker`) — that is the
+ * The `id` MUST equal the PACKAGE NAME (`dsh-agent-orchestrator`) — that is the
  * name the loader resolves the module by — NOT an export subpath.
  * The DSH host finds this script via `package.json` `dsh.client` (browser
  * half) + `exports["./client"]` (a plain string path); the ModuleLoader id
@@ -104,10 +104,10 @@ const contextRef: { ctx: ClientContext | undefined } = { ctx: undefined }
  */
 function PanelHost(): unknown {
   const R = React
-  if (R === null) throw new Error('dsh-router-worker: React was not installed before the panel rendered')
+  if (R === null) throw new Error('dsh-agent-orchestrator: React was not installed before the panel rendered')
   const h = R.createElement
   const ctx = contextRef.ctx
-  if (ctx === undefined) throw new Error('dsh-router-worker: the panel was rendered before the client context was installed')
+  if (ctx === undefined) throw new Error('dsh-agent-orchestrator: the panel was rendered before the client context was installed')
   const t = (ctx.locale.bind?.(LOCALE_NS) ?? ((key: string) => key)) as (key: PanelKey) => string
   const actions: HostActions = {
     // Opening a Worker transcript is CLIENT navigation. `uiWorkspace.openSession`
@@ -165,7 +165,7 @@ function registerModule(): void {
   }).__ModuleLoader__
   if (loader === undefined) return
   loader.load({
-    id: 'dsh-router-worker',
+    id: 'dsh-agent-orchestrator',
     factory: (require) => {
       const react = require('react') as ReactSurface
       React = react
@@ -191,11 +191,11 @@ function registerModule(): void {
             style.id = STYLE_ELEMENT_ID
             style.textContent = PANEL_CSS
             document.head.appendChild(style)
-            ctx.effect?.(() => () => { style.remove() }, 'dsh-router-worker: styles')
+            ctx.effect?.(() => () => { style.remove() }, 'dsh-agent-orchestrator: styles')
           }
 
           // 1. Dictionaries (one namespace, both shipped locales).
-          ctx.effect?.(() => ctx.locale.register(LOCALE_NS, { en, zh }), 'dsh-router-worker: dictionaries')
+          ctx.effect?.(() => ctx.locale.register(LOCALE_NS, { en, zh }), 'dsh-agent-orchestrator: dictionaries')
 
           // 2. The sidebar entry — a `sidebar.panellist` LIST registration whose
           //    id addresses the matching `main` keyed entry. The label is a

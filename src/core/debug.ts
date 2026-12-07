@@ -11,7 +11,7 @@
  * the user's working directory: a plugin must not leave a 1 MiB file in
  * someone's project.
  *
- * `DSH_ROUTER_WORKER_DEBUG=0` disables it; a non-empty value is the file path.
+ * `DSH_ORCHESTRATOR_DEBUG=0` disables it; a non-empty value is the file path.
  */
 import { appendFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -26,11 +26,11 @@ const CAP_BYTES = 1 << 20
  * @param data - JSON-safe detail merged onto the line.
  */
 export function debugLog(message: string, data?: Record<string, unknown>): void {
-  const setting = process.env.DSH_ROUTER_WORKER_DEBUG ?? ''
+  const setting = process.env.DSH_ORCHESTRATOR_DEBUG ?? ''
   if (setting === '0' || setting === 'false') return
   const target = setting.length > 0
     ? setting
-    : join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'router-worker-debug.log')
+    : join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'orchestrator-debug.log')
   try {
     mkdirSync(dirname(target), { recursive: true })
     // Cap by truncating once: the newest lines are the useful ones, and a

@@ -28,8 +28,8 @@ const TRANSIENT = (): Error =>
 
 const makeConfig = (overrides: Partial<PluginConfig> = {}): PluginConfig => ({
   maxWorkers: 1,
-  routerPreset: 'dsh-router-worker-router',
-  workerPreset: 'dsh-router-worker-worker',
+  routerPreset: 'dsh-agent-orchestrator-router',
+  workerPreset: 'dsh-agent-orchestrator-worker',
   roleMap: {
     general: { promptFragment: '你是通用执行者，只做被要求的改动。', toolAllowList: [], modelTier: 'strong' },
   },
@@ -92,7 +92,7 @@ describe('WorkerManager.launch', () => {
     expect(h.bridge.createWorkerSession).toHaveBeenCalledTimes(1)
     const [taskArg, presetArg, cwdArg] = h.bridge.createWorkerSession.mock.calls[0]
     expect(taskArg).toBe(t.id)
-    expect(presetArg).toBe('dsh-router-worker-worker')
+    expect(presetArg).toBe('dsh-agent-orchestrator-worker')
     // The session starts in the WORKSPACE ROOT (sidebar grouping), while the
     // Task keeps its own directory, named in the assignment.
     expect(cwdArg).toBe(root)
@@ -224,7 +224,7 @@ describe('WorkerManager.launch', () => {
     // workspace, and the task directory is delivered inside the assignment.
     expect(bridge.createWorkerSession).toHaveBeenCalledWith(
       t.id,
-      'dsh-router-worker-worker',
+      'dsh-agent-orchestrator-worker',
       root,
     )
   })

@@ -500,7 +500,7 @@ export class WorkerManager {
       // failure left a `failed` Task with no visible cause.
       void this.launch(id).catch((error: unknown) => {
         this.deps.onError?.(error)
-        console.error('[dsh-router-worker] drainQueue: launch of queued task failed', id, error)
+        console.error('[dsh-agent-orchestrator] drainQueue: launch of queued task failed', id, error)
       })
     }
   }

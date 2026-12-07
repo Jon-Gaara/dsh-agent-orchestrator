@@ -68,7 +68,7 @@ describe('plugin entry', () => {
   }
 
   it('exports the plugin identity, inject list and Config', () => {
-    expect(plugin.name).toBe('dsh-router-worker')
+    expect(plugin.name).toBe('dsh-agent-orchestrator')
     expect(typeof plugin.apply).toBe('function')
     expect(typeof plugin.Config).toBe('function')
     // `workspaceRegistry` is load-bearing: Cordis refuses to READ an undeclared
@@ -208,7 +208,7 @@ describe('plugin entry', () => {
     expect(scope.systemPrompt!.section).not.toHaveBeenCalled()
 
     // The preset selection commits (turn end). The commit listener classifies.
-    firePresetSelected(fake, 'gui-1', 'dsh-router-worker-router')
+    firePresetSelected(fake, 'gui-1', 'dsh-agent-orchestrator-router')
     expect(runtime()!.routerSessionId).toBe('gui-1')
     expect(scope.tools.restrict)
       .toHaveBeenCalledWith({ deny: ['worker_ack', 'worker_report', 'worker_handback'] })
@@ -217,7 +217,7 @@ describe('plugin entry', () => {
 
     // A worker-preset commit through the same path scopes the other way.
     fireAgentCreated(fake, 'gui-2')
-    firePresetSelected(fake, 'gui-2', 'dsh-router-worker-worker')
+    firePresetSelected(fake, 'gui-2', 'dsh-agent-orchestrator-worker')
     const wScope = fake.agentCtxFor('gui-2')
     expect(wScope.tools.restrict)
       .toHaveBeenCalledWith({ deny: ['router_route', 'router_read', 'router_reply'] })
@@ -229,12 +229,12 @@ describe('plugin entry', () => {
 
   it('ignores a preset commit for a session with no live agent', async () => {
     const fake = makeTestCtx({ presets: new Map<string, string>([
-      ['res-1', 'dsh-router-worker-router'],
+      ['res-1', 'dsh-agent-orchestrator-router'],
     ]) })
     await plugin.apply(fake.ctx, {}, { onRuntime: (r) => { fake.ctx.__runtime = r } })
     // The commit arrives for a session whose agent is gone (nothing to register
     // a section or scope a tool on): a safe no-op, never a crash.
-    firePresetSelected(fake, 'res-1', 'dsh-router-worker-router')
+    firePresetSelected(fake, 'res-1', 'dsh-agent-orchestrator-router')
     expect(fake.runtime()!.routerSessionId).toBe('')
     // Once the agent is live, the pre-step safety net classifies it.
     firePreStep(fake, fake.agentCtxFor('res-1') && { session: { id: 'res-1' }, ctx: fake.agentCtxFor('res-1') })
@@ -251,7 +251,7 @@ describe('plugin entry', () => {
   // model wrote files directly instead of routing.
   it('repairs an unclassified session on agent/pre-step', async () => {
     const fake = makeTestCtx({ presets: new Map<string, string>([
-      ['late-1', 'dsh-router-worker-router'],
+      ['late-1', 'dsh-agent-orchestrator-router'],
     ]) })
     await plugin.apply(fake.ctx, {}, { onRuntime: (r) => { fake.ctx.__runtime = r } })
 
@@ -275,7 +275,7 @@ describe('plugin entry', () => {
 
   it('applies each classification effect at most once per session', async () => {
     const fake = makeTestCtx({ presets: new Map<string, string>([
-      ['once-1', 'dsh-router-worker-router'],
+      ['once-1', 'dsh-agent-orchestrator-router'],
     ]) })
     await plugin.apply(fake.ctx, {}, { onRuntime: (r) => { fake.ctx.__runtime = r } })
     const scope = fake.agentCtxFor('once-1')

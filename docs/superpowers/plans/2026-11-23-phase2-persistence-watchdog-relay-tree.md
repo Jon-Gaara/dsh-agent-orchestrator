@@ -1,12 +1,12 @@
-# dsh-router-worker Phase 2: Persistence, Watchdog, Relay Backoff, Sidebar Tree — Implementation Plan
+# dsh-agent-orchestrator Phase 2: Persistence, Watchdog, Relay Backoff, Sidebar Tree — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 让 dsh-router-worker 从「演示可用」到「放心挂机」：Task 状态持久化、Worker 卡死自动收尾、报告回流退避重试、侧栏内联任务树。
+**Goal:** 让 dsh-agent-orchestrator 从「演示可用」到「放心挂机」：Task 状态持久化、Worker 卡死自动收尾、报告回流退避重试、侧栏内联任务树。
 
 **Architecture:** 四项独立能力：① 用 DSH 官方 `storageDomain`（DomainSpec + KvTable，实例 API 已在运行时确认）替换纯内存 `openStore/restoreStore`，任务重启不丢；② 机械 Watchdog（60s 巡检 / 15min 静默中断 / 30min 排队提醒），心跳取 `session/event` 保证流式 Worker 不被误杀；③ ReportRelay 投递失败退避（1s→5s→30s→5min，10 次放弃），Router 会话未识别或暂不可用也能补投终态通知；④ 侧栏内联任务树（DOM 注入，不动宿主行），排队/运行任务在左侧直接可见。
 
-**Tech Stack:** TypeScript, DSH `storageDomain` (defineDomain/domainTable/KvTable), zod, DSH core events (`session/event`, `api-session/status`), Cordis ctx.effect/ctx.on, Client DOM 注入（仅此一项，参照 zhuanglaihong/dsh-router-worker 的去假设做法）.
+**Tech Stack:** TypeScript, DSH `storageDomain` (defineDomain/domainTable/KvTable), zod, DSH core events (`session/event`, `api-session/status`), Cordis ctx.effect/ctx.on, Client DOM 注入（仅此一项，参照 zhuanglaihong/dsh-agent-orchestrator 的去假设做法）.
 
 **Spec:** `docs/superpowers/specs/2026-11-13-router-worker-design.md`（一期 spec，二期在它的 §8/§11 基础上扩展：§8 补 Watchdog 外部控制回路，§11 补真实持久化）。
 
@@ -104,7 +104,7 @@ export interface StorageDomainLike {
   open(spec: StorageDomainSpecLike): Promise<StorageDomainHandleLike>
 }
 
-const DOMAIN_NAME = 'dsh-router-worker'
+const DOMAIN_NAME = 'dsh-agent-orchestrator'
 const TABLE = 'kv'
 // single record key inside the kv table (keeps TaskStore's whole-snapshot JSON)
 const RECORD_KEY = 'tasks-v1'
@@ -122,7 +122,7 @@ export async function domainKv(
     })
   if (!opened) {
     // storageDomain 缺席时优雅降级为内存 kv（一期行为），仅告警不崩溃
-    console.warn('[dsh-router-worker] storageDomain unavailable; tasks will NOT survive restart')
+    console.warn('[dsh-agent-orchestrator] storageDomain unavailable; tasks will NOT survive restart')
     const backing = new Map<string, unknown>()
     return {
       kv: { get: k => backing.get(k), set: (k, v) => { backing.set(k, v) } },
@@ -169,7 +169,7 @@ export async function restoreStore(ctx: Context, kv?: InjectableKv): Promise<Tas
 **已知取舍（写进报告）**：
 - `ctx` 一期被 `void`，现在 `restoreStore` 用它注册 dispose effect——签名不变，行为更完整。
 - storageDomain 缺席时降级内存并告警（与一期 `runtime: false` 语义一致），**功能全在只是重启失忆**——对应 zhuanglaihong 的「node:sqlite 打不开降级内存」。
-- `valueSchema` 传 `{}`（JSON 字符串透传）：TaskStore 整包序列化为 `{tasks, dispositions}` JSON 存单 key `RECORD_KEY`，保持一期 `KEY = 'dsh-router-worker/tasks-v1'` 读取兼容。
+- `valueSchema` 传 `{}`（JSON 字符串透传）：TaskStore 整包序列化为 `{tasks, dispositions}` JSON 存单 key `RECORD_KEY`，保持一期 `KEY = 'dsh-agent-orchestrator/tasks-v1'` 读取兼容。
 
 ---
 

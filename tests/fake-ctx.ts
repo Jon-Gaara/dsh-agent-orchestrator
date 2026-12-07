@@ -6,8 +6,8 @@ import type { PluginConfig } from '../src/config.ts'
 
 export const testCfg = (over: Partial<PluginConfig> = {}): PluginConfig => ({
   maxWorkers: 3,
-  routerPreset: 'dsh-router-worker-router',
-  workerPreset: 'dsh-router-worker-worker',
+  routerPreset: 'dsh-agent-orchestrator-router',
+  workerPreset: 'dsh-agent-orchestrator-worker',
   roleMap: { general: { promptFragment: '', toolAllowList: [], modelTier: 'strong' } },
   retry: { baseMs: 5000, maxMs: 300000, attempts: 3 },
   watchdog: { enabled: false, sweepMs: 60000, silenceMs: 900000, queueRemindMs: 1800000, noResponseMs: 300000 },

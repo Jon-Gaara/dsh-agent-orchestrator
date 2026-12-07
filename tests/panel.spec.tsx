@@ -624,6 +624,6 @@ describe('panel route security', () => {
 
     expect(registered).toHaveLength(1)
     expect(registered[0].auth).toBe('required')
-    expect(registered[0].path).toBe('/api/dsh-router-worker/panel')
+    expect(registered[0].path).toBe('/api/dsh-agent-orchestrator/panel')
   })
 })

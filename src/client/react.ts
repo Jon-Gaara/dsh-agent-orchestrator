@@ -48,6 +48,6 @@ export function setReact(react: ReactLike): void {
  * @returns React, or throws when the panel renders before React was installed.
  */
 export function react(): ReactLike {
-  if (current === null) throw new Error('dsh-router-worker: React was not installed before the panel rendered')
+  if (current === null) throw new Error('dsh-agent-orchestrator: React was not installed before the panel rendered')
   return current
 }

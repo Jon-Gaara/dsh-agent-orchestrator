@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 在当前 DSH profile 里交付一个 `dsh-router-worker` bundle：专用 Router 会话承接用户输入，按任务动态创建上下文隔离的 Worker 会话，报告回流 Router 统一回复，并带一个 Web 面板展示任务、槽位与待人工决定。
+**Goal:** 在当前 DSH profile 里交付一个 `dsh-agent-orchestrator` bundle：专用 Router 会话承接用户输入，按任务动态创建上下文隔离的 Worker 会话，报告回流 Router 统一回复，并带一个 Web 面板展示任务、槽位与待人工决定。
 
 **Architecture:** Host 侧一个 Cordis 插件持有 TaskStore / WorkerManager / ReportRelay 与两组工具，通过 `sessionController.create` 创建指定 preset 的顶级 Worker 会话、用 `sessionController.prompt` 向其 inbox 注入消息；Client 侧注册 `sidebar` 入口与 `main` keyed 面板，经 Host `@Remote` 读快照。Router 与 Worker 是**两个裁剪过的 agent preset**，「Router 不干活」由工具集结构性保证；追问走「显式引用优先（Fast Path 直通）+ Router 兜底（Slow Path）」两级路由。
 
@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - 本机 DSH 版本：`@deepseek-ai/dsh-base` / `@deepseek-ai/dsh-web-app` = **0.2.2-rc.3**；`engines.dsh` 必须与之兼容。**不得擅自加 DSH 版本豁免**（spec §14.7）。
-- bundle 名固定 `dsh-router-worker`；preset id 固定 `dsh-router-worker-router` / `dsh-router-worker-worker`（spec §4.3）。
+- bundle 名固定 `dsh-agent-orchestrator`；preset id 固定 `dsh-agent-orchestrator-router` / `dsh-agent-orchestrator-worker`（spec §4.3）。
 - `maxWorkers` 默认 **3**，范围 1–16；人为消息/状态查询可借 +1 槽位（spec §12）。
 - 每个 Task **动态创建一个** Worker 会话；禁止固定角色池、禁止常驻 Worker（spec §4.3、§2.3）。
 - 「角色」只是 `任务类型 → 提示词片段 / 工具白名单 / 模型档位` 配置，**不是实体**（spec §4.3）。
@@ -193,8 +193,8 @@ describe('Config', () => {
   })
   it('carries preset ids and retry defaults', () => {
     const c = Config({})
-    expect(c.routerPreset).toBe('dsh-router-worker-router')
-    expect(c.workerPreset).toBe('dsh-router-worker-worker')
+    expect(c.routerPreset).toBe('dsh-agent-orchestrator-router')
+    expect(c.workerPreset).toBe('dsh-agent-orchestrator-worker')
     expect(c.retry).toEqual({ baseMs: 5000, maxMs: 300000, attempts: 3 })
   })
 })
@@ -225,7 +225,7 @@ Expected: FAIL（模块不存在）
 
 ```json
 {
-  "name": "dsh-router-worker",
+  "name": "dsh-agent-orchestrator",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -303,8 +303,8 @@ const roleMapSchema = Schema.dict(Schema.object({
 
 export const Config = Schema.object({
   maxWorkers: Schema.number().min(1).max(16).default(3),
-  routerPreset: Schema.string().default('dsh-router-worker-router'),
-  workerPreset: Schema.string().default('dsh-router-worker-worker'),
+  routerPreset: Schema.string().default('dsh-agent-orchestrator-router'),
+  workerPreset: Schema.string().default('dsh-agent-orchestrator-worker'),
   roleMap: roleMapSchema,
   assessmentTimeoutMs: Schema.number().default(120000),
   retry: Schema.object({
@@ -332,7 +332,7 @@ Expected: PASS
 
 ```bash
 git add package.json tsconfig.json tsdown.config.ts vitest.config.ts src/ids.ts src/config.ts tests/config.spec.ts tests/ids.spec.ts pnpm-lock.yaml
-git commit -m "feat: scaffold dsh-router-worker bundle and config"
+git commit -m "feat: scaffold dsh-agent-orchestrator bundle and config"
 ```
 
 ---
@@ -480,10 +480,10 @@ import type { Context } from '@deepseek-ai/cordis'
 import { TaskStore } from './store.ts'
 import type { Task, Disposition } from '../types.ts'
 
-const KEY = 'dsh-router-worker/tasks-v1'
+const KEY = 'dsh-agent-orchestrator/tasks-v1'
 
 export async function openStore(ctx: Context): Promise<TaskStore> {
-  const domain = await ctx.storageDomain.open({ name: 'dsh-router-worker' } as any)
+  const domain = await ctx.storageDomain.open({ name: 'dsh-agent-orchestrator' } as any)
   const store = new TaskStore()
   store.onPersist((tasks: Task[], dispositions: Disposition[]) =>
     domain.set(KEY, JSON.stringify({ tasks, dispositions })))
@@ -491,7 +491,7 @@ export async function openStore(ctx: Context): Promise<TaskStore> {
 }
 
 export async function restoreStore(ctx: Context): Promise<TaskStore> {
-  const domain = await ctx.storageDomain.open({ name: 'dsh-router-worker' } as any)
+  const domain = await ctx.storageDomain.open({ name: 'dsh-agent-orchestrator' } as any)
   const raw = await domain.get(KEY)
   const store = new TaskStore()
   if (typeof raw === 'string') store.load(JSON.parse(raw))
@@ -826,9 +826,9 @@ const makeCtx = () => ({
 describe('SessionBridge', () => {
   it('creates a session with the worker preset and per-task cwd', async () => {
     const ctx = makeCtx(); const b = new SessionBridge(ctx)
-    const id = await b.createWorkerSession('task-a', 'dsh-router-worker-worker', '/w/task-a')
+    const id = await b.createWorkerSession('task-a', 'dsh-agent-orchestrator-worker', '/w/task-a')
     expect(ctx.sessionController.create).toHaveBeenCalledWith(
-      expect.objectContaining({ agentPreset: 'dsh-router-worker-worker', cwd: '/w/task-a' }),
+      expect.objectContaining({ agentPreset: 'dsh-agent-orchestrator-worker', cwd: '/w/task-a' }),
     )
     expect(id).toBe('sess-1')
   })
@@ -938,7 +938,7 @@ const makeDeps = () => {
     resolveAgent: vi.fn(async () => ({})),
   } as any
   const config = {
-    maxWorkers: 1, routerPreset: 'r', workerPreset: 'dsh-router-worker-worker',
+    maxWorkers: 1, routerPreset: 'r', workerPreset: 'dsh-agent-orchestrator-worker',
     roleMap: { general: { promptFragment: '你是通用执行者', toolAllowList: [], modelTier: 'strong' } },
     assessmentTimeoutMs: 120000, retry: { baseMs: 1, maxMs: 2, attempts: 3 },
   } as any
@@ -1115,7 +1115,7 @@ git commit -m "feat: relay worker reports into the Router inbox with dedup"
 **Interfaces:**
 - Consumes: Task 2–7 全部；`Config`（Task 1）
 - Produces: 注册到 `ctx.tools` 的 6 个工具；`ctx.remote` 面板方法；Cordis 插件 `name/inject/apply/Config`。这是第一个「端到端可跑」的交付物。
-- **任务排序说明**：Task 8 的 `index.ts` import `registerPrompts`（`src/host/prompts.ts`）。该文件在 **Task 8 内先创建一个最小可编译桩**：`registerPrompts` 只注册**一个**名为 `'dsh-router-worker'` 的 section 且文本为空字符串；`buildAssignment` 只返回 `task.source.text`（不含 `source.ref`、不含 `role.promptFragment`）。Task 9 的失败测试正是断言「注册两次」「文本含硬约束」「assignment 含 ref 与 role 片段」，因此桩必然使 Task 9 的 Step 2 失败，TDD 成立。Task 9 只替换函数体、不改签名。
+- **任务排序说明**：Task 8 的 `index.ts` import `registerPrompts`（`src/host/prompts.ts`）。该文件在 **Task 8 内先创建一个最小可编译桩**：`registerPrompts` 只注册**一个**名为 `'dsh-agent-orchestrator'` 的 section 且文本为空字符串；`buildAssignment` 只返回 `task.source.text`（不含 `source.ref`、不含 `role.promptFragment`）。Task 9 的失败测试正是断言「注册两次」「文本含硬约束」「assignment 含 ref 与 role 片段」，因此桩必然使 Task 9 的 Step 2 失败，TDD 成立。Task 9 只替换函数体、不改签名。
 
 - [ ] **Step 1: 写失败测试**
 
@@ -1218,7 +1218,7 @@ import { makeWorkerTools } from './host/worker-tools.ts'
 import { registerPrompts } from './host/prompts.ts'
 import { registerRemote, makeSnapshot } from './host/remote.ts'
 
-export const name = 'dsh-router-worker'
+export const name = 'dsh-agent-orchestrator'
 export const inject = ['agents', 'tools', 'systemPrompt', 'sessionPersistence',
   'storageDomain', 'webServer', 'llm', 'sessionController', 'workingDirectory']
 export { Config }
@@ -1354,13 +1354,13 @@ const patch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf
 
 describe('cordis.patch.yml', () => {
   it('defines both presets with the fixed ids', () => {
-    expect(patch).toContain('id: dsh-router-worker-router')
-    expect(patch).toContain('id: dsh-router-worker-worker')
+    expect(patch).toContain('id: dsh-agent-orchestrator-router')
+    expect(patch).toContain('id: dsh-agent-orchestrator-worker')
     expect(patch).toContain('name: \'@deepseek-ai/dsh-agent-preset\'')
   })
 
   it('gives the router no write tools and 5s shell/job waits', () => {
-    const router = patch.split('id: dsh-router-worker-router')[1].split('id: dsh-router-worker-worker')[0]
+    const router = patch.split('id: dsh-agent-orchestrator-router')[1].split('id: dsh-agent-orchestrator-worker')[0]
     expect(router).toContain('write: false')
     expect(router).toContain('edit: false')
     expect(router).toContain('timeoutMs: 5000')
@@ -1371,7 +1371,7 @@ describe('cordis.patch.yml', () => {
   })
 
   it('gives the worker execution tools but no cross-session messaging', () => {
-    const worker = patch.split('id: dsh-router-worker-worker')[1]
+    const worker = patch.split('id: dsh-agent-orchestrator-worker')[1]
     expect(worker).toContain('tool-fs')
     expect(worker).toContain('tool-fs-search')
     expect(worker).toContain('tool-subagent')
@@ -1389,10 +1389,10 @@ Expected: FAIL（`cordis.patch.yml` 不存在）
 - [ ] **Step 3: 写 `cordis.patch.yml`**
 
 以 `research/cordis.patch.yml` 为模板（已下载的原型文件），保留其 `- insert:` 结构、`@deepseek-ai/dsh-agent-preset` 行、`cordis:group` + `isolate` 写法、`!!js process.platform === 'win32'` 的 Windows/非 Windows 开关、`compaction` 组的 `thresholdChars: 8192 / headChars: 4096 / tailChars: 1024`、`tool-jobs` 的 `waitTimeoutMs: 5000 / maxWaitTimeoutMs: 5000`。改动：
-- 插件行：`id: dsh-router-worker` / `name: dsh-router-worker`，另加一行 Client 半 `id: dsh-router-worker-client` / `name: dsh-router-worker/client`。
-- router preset：`id: dsh-router-worker-router`、`order: 91`、`name: dsh-router-worker 主 Session`、`description: ...不供手动选择`；plugin 列表严格按 spec §10 第一项，去掉 persona / delegation / tool-web / tool-todo / tool-fs-search；`tool-fs` 带 `write: false, edit: false`。
-- worker preset：`id: dsh-router-worker-worker`、`order: 90`、`name: dsh-router-worker 执行器`；plugin 列表严格按 spec §10 第二项；`tool-web` 带 `fetch: false`；`delegation` 组里 `tool-subagent` 的 `agentPreset: standard`。
-- 为两个 preset 各加一行注册本插件工具组的引用（`name: dsh-router-worker` / `dsh-router-worker/tools` 之类，具体模块名以 Task 0 的 `tools.restrict` / preset 工具挂载方式为准；若 patch 无法挂工具，则由 `src/index.ts` 用 `ctx.tools.restrict` 按 preset 过滤，patch 里不写工具行）。
+- 插件行：`id: dsh-agent-orchestrator` / `name: dsh-agent-orchestrator`，另加一行 Client 半 `id: dsh-agent-orchestrator-client` / `name: dsh-agent-orchestrator/client`。
+- router preset：`id: dsh-agent-orchestrator-router`、`order: 91`、`name: dsh-agent-orchestrator 主 Session`、`description: ...不供手动选择`；plugin 列表严格按 spec §10 第一项，去掉 persona / delegation / tool-web / tool-todo / tool-fs-search；`tool-fs` 带 `write: false, edit: false`。
+- worker preset：`id: dsh-agent-orchestrator-worker`、`order: 90`、`name: dsh-agent-orchestrator 执行器`；plugin 列表严格按 spec §10 第二项；`tool-web` 带 `fetch: false`；`delegation` 组里 `tool-subagent` 的 `agentPreset: standard`。
+- 为两个 preset 各加一行注册本插件工具组的引用（`name: dsh-agent-orchestrator` / `dsh-agent-orchestrator/tools` 之类，具体模块名以 Task 0 的 `tools.restrict` / preset 工具挂载方式为准；若 patch 无法挂工具，则由 `src/index.ts` 用 `ctx.tools.restrict` 按 preset 过滤，patch 里不写工具行）。
 
 > 若 Task 0 核实 patch 里不能用 `@deepseek-ai/dsh-agent-preset` 定义 preset，改用 `agentPresets.register(definition)` 在 `src/index.ts` 注册，并把本测试改为断言 `src/index.ts` 里的 preset 定义对象。
 
@@ -1531,7 +1531,7 @@ Run（用 `plugin_manager`，动作需 danger-full-access）：
 ```
 plugin_manager list_bundles   # 确认目标与版本
 plugin_manager install_bundle target=<本地路径或 spec>  # 具体 target 以 list_plugins/list_bundles 结果为准
-plugin_manager set_bundle target=dsh-router-worker enabled=true
+plugin_manager set_bundle target=dsh-agent-orchestrator enabled=true
 ```
 
 检查 `engines.dsh` 与本机 `0.2.2-rc.3` 的匹配。**若 `plugin_manager` 报版本不满足，按 spec §14.7 如实告知用户，不要调用 `set_version_exemption`。**
@@ -1539,7 +1539,7 @@ plugin_manager set_bundle target=dsh-router-worker enabled=true
 - [ ] **Step 5: 真实 GUI 验证（人工配合）**
 
 1. 刷新现有 GUI `http://127.0.0.1:54842`（不启动替代服务器）。若 `pnpm run dev:web` 正从同一 checkout 运行，client 半可 HMR；否则需重建 Web artifacts 并刷新。
-2. 新建/选中运行 `dsh-router-worker-router` preset 的会话，发一条真实请求（如「帮我给这个仓库加一个 README」）。
+2. 新建/选中运行 `dsh-agent-orchestrator-router` preset 的会话，发一条真实请求（如「帮我给这个仓库加一个 README」）。
 3. 确认：侧栏 `Super Agent` 面板出现 Task → Worker 会话可打开 → Worker 报告回流 → Router 在会话内回复 → 发 `@<taskId> 再补一句` 时消息直达该 Worker 且 Router 不重新推理。
 4. 把实际观察（含失败项）写入 `README.md` 的「验证记录」小节。
 

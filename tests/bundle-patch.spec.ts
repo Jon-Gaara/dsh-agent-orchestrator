@@ -6,26 +6,26 @@ const patch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf
 // Split the patch text at the two preset blocks so absence-assertions are
 // scoped to the right preset and not polluted by the other one's rows.
 // Split on the preset's *config* id lines (ending with a newline) so we do not match the
-// `-preset` insert-row ids (`dsh-router-worker-router-preset`) that precede each block.
-const routerBlock = patch.split('id: dsh-router-worker-router\n')[1].split('id: dsh-router-worker-worker\n')[0]
-const workerBlock = patch.split('id: dsh-router-worker-worker\n')[1]
+// `-preset` insert-row ids (`dsh-agent-orchestrator-router-preset`) that precede each block.
+const routerBlock = patch.split('id: dsh-agent-orchestrator-router\n')[1].split('id: dsh-agent-orchestrator-worker\n')[0]
+const workerBlock = patch.split('id: dsh-agent-orchestrator-worker\n')[1]
 
 describe('cordis.patch.yml', () => {
   it('defines both presets with the fixed ids', () => {
-    expect(patch).toContain('id: dsh-router-worker-router')
-    expect(patch).toContain('id: dsh-router-worker-worker')
+    expect(patch).toContain('id: dsh-agent-orchestrator-router')
+    expect(patch).toContain('id: dsh-agent-orchestrator-worker')
     expect(patch).toContain("name: '@deepseek-ai/dsh-agent-preset'")
   })
 
   it('declares the host plugin row and relies on dsh.client for the browser half', () => {
-    expect(patch).toContain('- id: dsh-router-worker')
-    expect(patch).toContain('name: dsh-router-worker')
+    expect(patch).toContain('- id: dsh-agent-orchestrator')
+    expect(patch).toContain('name: dsh-agent-orchestrator')
     // The browser half is loaded via the package.json `dsh.client` declaration,
     // NOT via a cordis.patch.yml insert row: a `name: <pkg>/client` row would
     // make Cordis try to import the browser module as a host plugin, which
     // fails ("failed to import"). Mirrors the official prototype's patch and
     // the installed dsh-context / dsh-preview-media bundles.
-    expect(patch).not.toContain('name: dsh-router-worker/client')
+    expect(patch).not.toContain('name: dsh-agent-orchestrator/client')
   })
 
   it('gives the router no write tools and 5s shell/job waits', () => {

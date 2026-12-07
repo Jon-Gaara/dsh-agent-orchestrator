@@ -1,4 +1,4 @@
-# dsh-router-worker
+# dsh-agent-orchestrator
 
 在 DeepSeek Harness 里实现 **Router / Worker 超级代理架构**：一个主 Session 只做路由，把请求分派给独立的 Worker Session 执行，Worker 用结构化报告回传结果。
 
@@ -13,7 +13,7 @@
 
 ```bash
 # 从本地目录安装到当前 profile
-dsh plugin install file:/path/to/dsh-router-worker
+dsh plugin install file:/path/to/dsh-agent-orchestrator
 ```
 
 或在该目录下：
@@ -29,7 +29,7 @@ dsh plugin install .
 
 ## 使用
 
-1. 新建会话，选择 **`dsh-router-worker 主 Session`** 预设
+1. 新建会话，选择 **`dsh-agent-orchestrator 主 Session`** 预设
 2. 直接说需求。Router 会判断并派发给 Worker
 3. 打开侧栏的 **Super Agent 面板**看任务
 
@@ -96,7 +96,7 @@ Router 看不到 `worker_*`，Worker 看不到 `router_*` —— 由 agent scope
 在 profile 的 `cordis.patch.yml` 里改（或用插件管理界面）。
 
 ```yaml
-- id: dsh-router-worker
+- id: dsh-agent-orchestrator
   config:
     maxWorkers: 3
 ```
@@ -106,8 +106,8 @@ Router 看不到 `worker_*`，Worker 看不到 `router_*` —— 由 agent scope
 | 键 | 默认 | 说明 |
 |---|---|---|
 | `maxWorkers` | `3` | 同时运行的 Worker 上限（1–16），超出排队 |
-| `routerPreset` | `dsh-router-worker-router` | 路由器使用的预设名 |
-| `workerPreset` | `dsh-router-worker-worker` | Worker 使用的预设名 |
+| `routerPreset` | `dsh-agent-orchestrator-router` | 路由器使用的预设名 |
+| `workerPreset` | `dsh-agent-orchestrator-worker` | Worker 使用的预设名 |
 
 ### `roleMap` —— 按任务类型定制
 
@@ -206,8 +206,8 @@ cannot attach session … : its cwd resolves to …/tasks/task-xxx
 
 ## 故障排查
 
-日志：`~/.dsh/router-worker-debug.log`（1 MiB 滚动上限；`DSH_HOME` 存在时用它）。设置环境变量 `DSH_ROUTER_WORKER_DEBUG=0` 关闭，或设成一个路径来改位置。
-设置环境变量 `DSH_ROUTER_WORKER_DEBUG=0` 可关闭。
+日志：`~/.dsh/orchestrator-debug.log`（1 MiB 滚动上限；`DSH_HOME` 存在时用它）。设置环境变量 `DSH_ORCHESTRATOR_DEBUG=0` 关闭，或设成一个路径来改位置。
+设置环境变量 `DSH_ORCHESTRATOR_DEBUG=0` 可关闭。
 
 常见日志行：
 
@@ -225,7 +225,7 @@ cannot attach session … : its cwd resolves to …/tasks/task-xxx
 
 | 位置 | 内容 |
 |---|---|
-| `~/.dsh/storages/dsh_router_worker.json` | 任务与去重记录（storageDomain，键 `tasks-v1`） |
+| `~/.dsh/storages/dsh_agent_orchestrator.json` | 任务与去重记录（storageDomain，键 `tasks-v1`） |
 | `<workspace>/tasks/<taskId>/` | 任务工作目录 |
 | `~/.dsh/sessions/…` | 会话记录（DSH 管理） |
 

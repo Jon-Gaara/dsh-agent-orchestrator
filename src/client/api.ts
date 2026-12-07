@@ -14,7 +14,7 @@
  * instead of throwing into the render path. Every function returns `null` (or
  * `false`) on failure — the brief's rule "失败时返回 null，控制路径不受影响".
  *
- * NOTE (Task 11 report): the exact runtime shape of a `dsh-router-worker`
+ * NOTE (Task 11 report): the exact runtime shape of a `dsh-agent-orchestrator`
  * Remote on the Client could not be confirmed against a live Harness (the
  * Client inspect provider was unreachable for the whole task). Both plausible
  * shapes are attempted, in order, and the first that answers wins.
@@ -33,7 +33,7 @@ import type { PanelSnapshot } from '../types.ts'
  * Web app serves plugin routes relative to its own document, and an absolute
  * path would escape it.
  */
-export const PANEL_ROUTE = 'api/dsh-router-worker/panel'
+export const PANEL_ROUTE = 'api/dsh-agent-orchestrator/panel'
 
 /** The subset of the Cordis Client context this module uses. */
 export interface RemoteContext {
@@ -70,7 +70,7 @@ const logFailureOnce = (channel: string, method: RemoteMethod, error: unknown): 
   if (loggedFailures.has(key)) return
   loggedFailures.add(key)
   console.warn(
-    `[dsh-router-worker] client: ${REMOTE_NAMESPACE}.${method} via ${channel} failed — ` +
+    `[dsh-agent-orchestrator] client: ${REMOTE_NAMESPACE}.${method} via ${channel} failed — ` +
       'the Host surface may be unreachable or the wire format may have changed; ' +
       `returning null. ${error instanceof Error ? error.message : String(error)}`,
   )

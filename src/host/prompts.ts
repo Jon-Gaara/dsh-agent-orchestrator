@@ -46,7 +46,7 @@ export const loadPromptFile = (name: string, baseDir?: string): string => {
       const parent = dirname(dir)
       if (parent === dir) {
         throw new Error(
-          `dsh-router-worker: cannot load prompts/${name}. Paths tried:\n${tried.map((p) => `  - ${p}`).join('\n')}`,
+          `dsh-agent-orchestrator: cannot load prompts/${name}. Paths tried:\n${tried.map((p) => `  - ${p}`).join('\n')}`,
           { cause: error },
         )
       }

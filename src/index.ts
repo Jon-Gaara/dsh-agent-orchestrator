@@ -46,7 +46,7 @@ import type { ToolRegistryLike } from './host/tool-path-guard.ts'
 import { appendFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-export const name = 'dsh-router-worker'
+export const name = 'dsh-agent-orchestrator'
 
 export const inject = [
   'agents',
@@ -108,7 +108,7 @@ export interface Runtime {
 const recordError = (error: unknown): void => {
   // Surfaced, never swallowed: an unobserved launch failure would leave a Task
   // `failed` with no visible cause.
-  console.error('[dsh-router-worker]', error)
+  console.error('[dsh-agent-orchestrator]', error)
 }
 
 /**
@@ -159,7 +159,7 @@ export async function buildRuntime(
   // like normal operation until a restart lost the work.
   store.onPersistError((error) => {
     debugLog('store: persist failed', { message: String(error) })
-    console.error('[dsh-router-worker] task state could not be persisted:', error)
+    console.error('[dsh-agent-orchestrator] task state could not be persisted:', error)
   })
   opts.onRestore?.(store)
   const slots = new WorkerSlots(cfg.maxWorkers)
@@ -197,7 +197,7 @@ export async function buildRuntime(
     schedule: scheduleRetry,
     onError: recordError,
     onGiveUp: ({ taskId, kind, attempts }) => {
-      console.error('[dsh-router-worker] report delivery abandoned', { taskId, kind, attempts })
+      console.error('[dsh-agent-orchestrator] report delivery abandoned', { taskId, kind, attempts })
     },
   })
   const workerManager = new WorkerManager({
@@ -433,7 +433,7 @@ export async function apply(
       ?? (typeof modules.get === 'function' ? modules.get('clientModules') : undefined)) as
       | { clientPath?: (id: string) => string | undefined }
       | undefined
-    debugLog('client: bundle path', { path: table?.clientPath?.('dsh-router-worker') ?? null })
+    debugLog('client: bundle path', { path: table?.clientPath?.('dsh-agent-orchestrator') ?? null })
   } catch (error) {
     debugLog('client: bundle path probe threw', { message: String(error) })
   }
@@ -717,7 +717,7 @@ export async function apply(
       // name it), surfaced ONCE instead of staying silent.
       routerWarned = true
       console.error(
-        `[dsh-router-worker] no session with the router preset "${cfg.routerPreset}" was classified ` +
+        `[dsh-agent-orchestrator] no session with the router preset "${cfg.routerPreset}" was classified ` +
           'yet; the Router session is unidentified, so replies and report relays are not being delivered.',
       )
     }

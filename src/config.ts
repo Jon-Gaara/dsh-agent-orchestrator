@@ -72,8 +72,8 @@ const roleMapSchema = Schema.dict(Schema.object({
 
 const configSchema = Schema.object({
   maxWorkers: Schema.number().min(1).max(16).default(3),
-  routerPreset: Schema.string().default('dsh-router-worker-router'),
-  workerPreset: Schema.string().default('dsh-router-worker-worker'),
+  routerPreset: Schema.string().default('dsh-agent-orchestrator-router'),
+  workerPreset: Schema.string().default('dsh-agent-orchestrator-worker'),
   roleMap: roleMapSchema,
   retry: Schema.object({
     baseMs: Schema.number().default(5000),

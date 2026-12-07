@@ -25,7 +25,7 @@ import type { RemoteDeps } from './remote.ts'
 import { debugLog } from '../core/debug.ts'
 
 /** Exact pathname the Client fetches (no trailing slash). */
-export const PANEL_ROUTE_PATH = '/api/dsh-router-worker/panel'
+export const PANEL_ROUTE_PATH = '/api/dsh-agent-orchestrator/panel'
 
 /** JSON response helper (Content-Type must be explicit for `res.json()`). */
 const json = (status: number, body: unknown): Response =>

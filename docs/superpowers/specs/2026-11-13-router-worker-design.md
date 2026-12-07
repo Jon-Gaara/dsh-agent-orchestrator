@@ -43,8 +43,8 @@
 
 | 术语 | 定义 |
 |---|---|
-| Router 会话 | 用户直接对话的专用 DSH 会话，运行 `dsh-router-worker-router` preset；常驻，只做交互与分派 |
-| Worker 会话 | 为一个 Task 动态创建的 DSH 会话，运行 `dsh-router-worker-worker` preset；上下文隔离，专注单一任务，不直接对用户说话 |
+| Router 会话 | 用户直接对话的专用 DSH 会话，运行 `dsh-agent-orchestrator-router` preset；常驻，只做交互与分派 |
+| Worker 会话 | 为一个 Task 动态创建的 DSH 会话，运行 `dsh-agent-orchestrator-worker` preset；上下文隔离，专注单一任务，不直接对用户说话 |
 | Task | 一个被接受的工作单元，状态独立于任何 Session 存活 |
 | Assignment | Task 与一个 Worker 会话/执行实例的绑定；第一版恒为 1:1，结构上允许一个 Task 先后有多个 Assignment |
 | Thread | 一串相关消息的标识；第一版等于 Task 的追问链，`threadId = taskId` |
@@ -57,9 +57,9 @@
 
 ### 4.1 做
 
-- 一个普通 DSH bundle（名 `dsh-router-worker`），装在当前 profile，不新建 profile、不依赖外部账号。
+- 一个普通 DSH bundle（名 `dsh-agent-orchestrator`），装在当前 profile，不新建 profile、不依赖外部账号。
 - Host 插件：TaskStore、WorkerManager、ReportRelay、Router 工具、Worker 工具。
-- 两个 agent preset：`dsh-router-worker-router`、`dsh-router-worker-worker`。
+- 两个 agent preset：`dsh-agent-orchestrator-router`、`dsh-agent-orchestrator-worker`。
 - 两级追问路由：显式引用优先（Fast Path）+ Router 兜底（Slow Path）。
 - `maxWorkers` 并发上限与排队。
 - Web 面板：侧栏入口 + keyed 主面板，展示任务、槽位、待人工决定、失败/阻塞、打开 Worker 会话、选中追问目标。
@@ -81,7 +81,7 @@ GitHub/飞书 Source、Policy/Mandate/allow-list、独立 profile、tmux/prepare
 | Router 触发 | **方案 1**：专用 DSH 会话，用户在其中发消息；不拦截其他会话、不用 Slash 命令 |
 | 追问路由 | **显式引用优先 + Router 兜底** |
 | Web 面板 | **需要** |
-| bundle 名 | `dsh-router-worker` |
+| bundle 名 | `dsh-agent-orchestrator` |
 
 ## 5. 架构
 
@@ -93,7 +93,7 @@ GitHub/飞书 Source、Policy/Mandate/allow-list、独立 profile、tmux/prepare
 │  通过 @Remote 取 Host 的面板快照，不直接持有状态            │
 └───────────────────────┬─────────────────────────────────┘
                         │ Remote（只读快照 + 少量动作）
-┌─ Host (Cordis 插件 dsh-router-worker) ────────────────────┐
+┌─ Host (Cordis 插件 dsh-agent-orchestrator) ────────────────────┐
 │  TaskStore     任务表 / 订阅映射 / 报告（storageDomain 持久化）│
 │  WorkerManager 槽位、会话创建、assignment 投递、停止         │
 │  ReportRelay   Worker report → TaskStore → Router inbox     │
@@ -112,9 +112,9 @@ GitHub/飞书 Source、Policy/Mandate/allow-list、独立 profile、tmux/prepare
 
 ### 5.2 Bundle 注册（`cordis.patch.yml`，参照原型结构）
 
-- 一行 Host 插件 `dsh-router-worker`，`name` 指向本包主入口。
+- 一行 Host 插件 `dsh-agent-orchestrator`，`name` 指向本包主入口。
 - 一行 Client 半（面板），通过 `dsh.client` 注入依赖的 UI 包。
-- 两行 `@deepseek-ai/dsh-agent-preset` 定义 `dsh-router-worker-router` 与 `dsh-router-worker-worker`。
+- 两行 `@deepseek-ai/dsh-agent-preset` 定义 `dsh-agent-orchestrator-router` 与 `dsh-agent-orchestrator-worker`。
 - `package.json`：`dsh.bundle.patch`、`dsh.client`、`engines.dsh` 与本机版本对齐；`type: module`；`private: true`；构建 `tsdown`，测试 `vitest`。
 
 ### 5.3 为什么 Router 与 Worker 是不同 preset 而不只是不同提示词
@@ -136,7 +136,7 @@ Cordis 插件形如原型的 `src/index.ts`：`export const name`、`export cons
 ### 6.3 WorkerManager
 
 - `maxWorkers` 槽位计数；槽位满时 accept 的 Task 进入 `pending` 队列，有空位时按创建顺序启动；人为消息或状态查询允许借一个额外槽位。
-- 建立 Worker 会话时指定 `dsh-router-worker-worker` preset，按 `roleMap[task.type]` 套角色配置，投递**原话 + 来源引用 + 任务元信息**，绝不投递实施计划、验收清单或扩写后的需求。
+- 建立 Worker 会话时指定 `dsh-agent-orchestrator-worker` preset，按 `roleMap[task.type]` 套角色配置，投递**原话 + 来源引用 + 任务元信息**，绝不投递实施计划、验收清单或扩写后的需求。
 - 会话与目录的绑定：**每个 Task 一个独立子目录**（在当前工作区下按 `taskId` 命名），Worker 会话的工作目录指向它，避免并发写互相覆盖；不做原型的「每 Ticket 一个 git checkout + prepare 命令」。Worker 不切换 Router 会话的工作目录；确需跨任务共享的只读输入由 Host 以 Input 明确投递。
 - stop：取消 Worker 当前 turn，Task 转 `stopped`，后续工具调用一律拒绝。
 
@@ -257,8 +257,8 @@ Worker 调 `worker_report` → 写 TaskStore（最新 Report 覆盖）→ 向 **
 | 键 | 默认 | 说明 |
 |---|---|---|
 | `maxWorkers` | 3 | 并发 Worker 上限，范围 1–16 |
-| `routerPreset` | `dsh-router-worker-router` | Router 会话 preset |
-| `workerPreset` | `dsh-router-worker-worker` | Worker 会话 preset |
+| `routerPreset` | `dsh-agent-orchestrator-router` | Router 会话 preset |
+| `workerPreset` | `dsh-agent-orchestrator-worker` | Worker 会话 preset |
 | `roleMap` | `{ general: {...} }` | 任务类型 → 提示词片段 / 工具白名单 / 模型档位；只作为属性，不创建常驻实例 |
 | `assessmentTimeoutMs` | 与原型一致的保守值 | 未决候选的过期时间 |
 | `retry` | `{ baseMs: 5000, maxMs: 300000, attempts: 3 }` | 建会话重试 |

@@ -29,7 +29,7 @@ export const KEY = 'tasks-v1'
 const stringRecordSchema = {
   parse(value: unknown): string {
     if (typeof value !== 'string') {
-      throw new TypeError(`dsh_router_worker kv record must be a string, got ${typeof value}`)
+      throw new TypeError(`dsh_agent_orchestrator kv record must be a string, got ${typeof value}`)
     }
     return value
   },
@@ -91,7 +91,7 @@ export async function domainKv(
   if (!svc) {
     // Degrade: in-memory, warn once.
     console.warn(
-      '[dsh-router-worker] ctx.storageDomain is not available; task state is in-memory only (lost on restart).',
+      '[dsh-agent-orchestrator] ctx.storageDomain is not available; task state is in-memory only (lost on restart).',
     )
     const mem = new Map<string, unknown>()
     return {
@@ -107,7 +107,7 @@ export async function domainKv(
   // open() is async in the real API (catalog: "async open<S>(spec): Promise<Domain<S>>"),
   // so await it; a synchronous fake is also fine under await.
   const handle = await svc.open({
-    name: 'dsh_router_worker',
+    name: 'dsh_agent_orchestrator',
     version: 1,
     tables: { kv: { valueSchema: stringRecordSchema } },
   })
@@ -212,7 +212,7 @@ export async function restoreStore(ctx: Context, kv?: InjectableKv): Promise<Tas
         message: String(error),
       })
       console.error(
-        '[dsh-router-worker] the persisted task snapshot could not be parsed; ' +
+        '[dsh-agent-orchestrator] the persisted task snapshot could not be parsed; ' +
           'starting with no tasks. The previous value was left in place:',
         error,
       )

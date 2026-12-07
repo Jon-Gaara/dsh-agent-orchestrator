@@ -62,11 +62,11 @@ describe('SessionBridge.createWorkerSession', () => {
     const { ctx, controller } = makeCtx()
     const bridge = new SessionBridge(ctx)
 
-    const id = await bridge.createWorkerSession('task-a', 'dsh-router-worker-worker', '/w/task-a')
+    const id = await bridge.createWorkerSession('task-a', 'dsh-agent-orchestrator-worker', '/w/task-a')
 
     expect(controller.create).toHaveBeenCalledTimes(1)
     expect(controller.create).toHaveBeenCalledWith({
-      agentPreset: 'dsh-router-worker-worker',
+      agentPreset: 'dsh-agent-orchestrator-worker',
       cwd: '/w/task-a',
     })
     expect(id).toBe('sess-1')

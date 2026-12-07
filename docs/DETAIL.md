@@ -47,8 +47,8 @@ Router 只做评估与路由，Worker 只做执行，两者的能力边界是**�
 | 键 | 类型 | 默认值 | 含义 |
 |---|---|---|---|
 | `maxWorkers` | number (1–16) | `3` | 同时运行的 Worker 会话数上限；槽位满时新 Task 保持 `pending`，有空位后自动开工 |
-| `routerPreset` | string | `dsh-router-worker-router` | Router 会话使用的 preset |
-| `workerPreset` | string | `dsh-router-worker-worker` | 所有 Worker 会话使用的 preset |
+| `routerPreset` | string | `dsh-agent-orchestrator-router` | Router 会话使用的 preset |
+| `workerPreset` | string | `dsh-agent-orchestrator-worker` | 所有 Worker 会话使用的 preset |
 | `roleMap` | record | `{ general: { promptFragment: '', toolAllowList: [], modelTier: 'strong' } }` | 按任务类型的角色设置；`promptFragment` 会附加到 Worker 的系统提示 |
 | `assessmentTimeoutMs` | number | `120000` | Router 评估一批消息的时间上限 |
 | `retry` | object | `{ baseMs: 5000, maxMs: 300000, attempts: 3 }` | 建 Worker 会话遇到瞬时失败时的退避：5 秒起、翻倍、封顶 300 秒、最多 3 次 |

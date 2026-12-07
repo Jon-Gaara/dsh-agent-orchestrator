@@ -26,7 +26,7 @@ import zlib from 'node:zlib'
 
 const DSH_HOME = process.env.DSH_HOME ?? path.join(process.env.USERPROFILE ?? '', '.dsh')
 const SESSIONS_ROOT = path.join(DSH_HOME, 'sessions')
-const STORAGE_FILE = path.join(DSH_HOME, 'storages', 'dsh_router_worker.json')
+const STORAGE_FILE = path.join(DSH_HOME, 'storages', 'dsh_agent_orchestrator.json')
 const KEY = 'tasks-v1'
 
 /** Terminal/report states a report kind implies (mirrors TaskStore.REPORT_STATE). */

@@ -19,7 +19,7 @@ import enJson from '../../locale/en.json'
 import zhJson from '../../locale/zh.json'
 
 /** Locale namespace of this package's dictionary. */
-export const LOCALE_NS = 'dsh-router-worker'
+export const LOCALE_NS = 'dsh-agent-orchestrator'
 
 /** The English dictionary — the key-set source of truth. */
 export const en = enJson as Record<string, string>

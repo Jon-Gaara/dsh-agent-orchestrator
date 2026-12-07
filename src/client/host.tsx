@@ -107,7 +107,7 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
         .catch((error: unknown) => {
           if (!alive) return
           setOffline(true)
-          console.warn('[dsh-router-worker] client: snapshot load failed', error)
+          console.warn('[dsh-agent-orchestrator] client: snapshot load failed', error)
         })
         .finally(() => { inFlight = false })
     }

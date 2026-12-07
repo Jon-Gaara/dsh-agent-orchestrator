@@ -10,7 +10,7 @@
  *
  * Edit this file (not a separate .css) so there is one source of truth.
  */
-export const STYLE_ELEMENT_ID = 'dsh-router-worker-panel-styles'
+export const STYLE_ELEMENT_ID = 'dsh-agent-orchestrator-panel-styles'
 
 export const PANEL_CSS = `/*
  * Super Agent panel styling.

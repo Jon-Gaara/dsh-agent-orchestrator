@@ -41,8 +41,8 @@ import type { PluginConfig } from '../src/config.ts'
 
 const cfg = (): PluginConfig => ({
   maxWorkers: 3,
-  routerPreset: 'dsh-router-worker-router',
-  workerPreset: 'dsh-router-worker-worker',
+  routerPreset: 'dsh-agent-orchestrator-router',
+  workerPreset: 'dsh-agent-orchestrator-worker',
   roleMap: {
     general: { promptFragment: '你是通用执行者。', toolAllowList: [], modelTier: 'strong' },
   },
