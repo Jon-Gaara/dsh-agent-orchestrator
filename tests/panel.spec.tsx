@@ -471,9 +471,16 @@ describe('locale', () => {
     const enJson = await import('../locale/en.json', { with: { type: 'json' } })
     const zhJson = await import('../locale/zh.json', { with: { type: 'json' } })
     // The bundled dictionaries ARE the shipped JSON (one single source of
-    // truth), so they can never drift.
-    expect(en).toEqual(enJson.default)
-    expect(zh).toEqual(zhJson.default)
+    // truth), so they can never drift. Only STRING values are panel strings:
+    // the same file also carries the market card (`meta`), which is an object.
+    const panelStrings = (dict: Record<string, unknown>) =>
+      Object.fromEntries(Object.entries(dict).filter(([, v]) => typeof v === 'string'))
+    expect(en).toEqual(panelStrings(enJson.default as Record<string, unknown>))
+    expect(zh).toEqual(panelStrings(zhJson.default as Record<string, unknown>))
+    // And the market card is present in both, so the plugin list never falls
+    // back to an empty title.
+    expect((enJson.default as { meta?: unknown }).meta).toBeTruthy()
+    expect((zhJson.default as { meta?: unknown }).meta).toBeTruthy()
   })
 
   it('ships the same keys in both locales', () => {

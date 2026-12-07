@@ -33,5 +33,9 @@
   "task.workerSession": "Worker session",
   "task.elapsed": "Elapsed",
   "task.state": "State",
-  "task.type": "Type"
+  "task.type": "Type",
+  "meta": {
+    "title": "Agent Orchestrator",
+    "description": "Turns one conversation into a Router session plus dynamically created Worker sessions. The Router only evaluates and routes; Workers only execute. The capability split is STRUCTURAL (tool masks per preset), not prompt-level advice.\n\nHow to use it: create a session and pick the \"dsh-agent-orchestrator 主 Session\" preset, then just describe what you want. Open the \"Super Agent\" panel in the sidebar to see tasks; each row offers \"set as follow-up target\", \"open worker session\", \"view source\", \"view report\", \"stop\", \"remove\", and — while a tool approval is pending — \"approve\"/\"reject\". A badge on the session row shows that session's task count and turns amber when a human is needed.\n\nWhat it changes: the plugin adds six tools (router_route, router_read, router_reply, worker_ack, worker_report, worker_handback), an HTTP route at /api/dsh-agent-orchestrator/panel, a sidebar badge, and a Super Agent panel. Tasks are stored under the DSH storage unit dsh_agent_orchestrator; worker sessions write files inside <workspace>/tasks/<taskId>/, which is stated in every assignment.\n\nLimitations worth knowing: a Worker session starts in the workspace root so the GUI groups it with its Router — relative paths are therefore rewritten into the task directory by the file tools, but shell commands that write files bypass that guard. Worker sessions are bound to the worker preset, so changing their model means editing that preset. Turning the plugin off removes the panel, the badge, the tools and the presets; existing task records stay in storage and worker session logs remain readable."
+  }
 }

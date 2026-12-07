@@ -1,7 +1,29 @@
 {
   "name": "dsh-agent-orchestrator",
-  "version": "0.1.0",
-  "private": true,
+  "version": "1.0.0",
+  "description": "Router/Worker super-agent orchestration for DeepSeek Harness: a routing session dispatches tasks to isolated worker sessions that report back through structured reports.",
+  "license": "MIT",
+  "author": "Jon-Gaara",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Jon-Gaara/dsh-agent-orchestrator.git"
+  },
+  "homepage": "https://github.com/Jon-Gaara/dsh-agent-orchestrator#readme",
+  "bugs": {
+    "url": "https://github.com/Jon-Gaara/dsh-agent-orchestrator/issues"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "dsh-plugin",
+    "agent",
+    "orchestration",
+    "router",
+    "worker",
+    "multi-agent",
+    "super-agent",
+    "task-dispatch"
+  ],
   "type": "module",
   "main": "lib/index.mjs",
   "types": "lib/index.d.mts",
@@ -20,8 +42,10 @@
     "cordis.patch.yml",
     "locale/*.json",
     "README.md",
-    "docs",
-    "icon.svg"
+    "LICENSE",
+    "icon.svg",
+    "docs/DETAIL.md",
+    "docs/preview.svg"
   ],
   "dsh": {
     "bundle": {

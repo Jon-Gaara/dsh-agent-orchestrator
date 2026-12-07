@@ -33,5 +33,9 @@
   "task.workerSession": "Worker 会话",
   "task.elapsed": "耗时",
   "task.state": "状态",
-  "task.type": "类型"
+  "task.type": "类型",
+  "meta": {
+    "title": "Agent 编排器",
+    "description": "把一次对话拆成「Router 会话 + 动态创建的 Worker 会话」。Router 只做评估与路由，Worker 只做执行；能力边界是结构性的（按预设裁剪工具），不是靠提示词劝。\n\n怎么用：新建会话时选「dsh-agent-orchestrator 主 Session」预设，然后直接说需求。打开侧栏的「Super Agent」面板看任务；每行提供「设为追问目标」「打开 Worker 会话」「查看原始请求」「查看报告」「停止」「移除」，当 Worker 卡在工具审批时还会出现「批准」「拒绝」。会话行尾的徽章显示该会话的任务数，需要你介入时变琥珀色。\n\n它会新增什么：六个工具（router_route、router_read、router_reply、worker_ack、worker_report、worker_handback）、一条 /api/dsh-agent-orchestrator/panel 路由、侧栏徽章和 Super Agent 面板。任务保存在 DSH 存储单元 dsh_agent_orchestrator；Worker 会话的文件写在 <工作区>/tasks/<任务 id>/，每次任务交接都会写明该目录。\n\n已知限制：Worker 会话的工作目录是工作区根目录（这样 GUI 才能把它和 Router 分到同一组），因此文件工具会把相对路径改写到任务目录，但用 shell 命令写文件不受这层保护；Worker 会话绑定 Worker 预设，要换模型请改该预设。关闭插件后，面板、徽章、工具与预设都会消失，任务记录仍留在存储里，Worker 的会话日志仍可阅读。"
+  }
 }

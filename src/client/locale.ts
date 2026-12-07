@@ -21,14 +21,40 @@ import zhJson from '../../locale/zh.json'
 /** Locale namespace of this package's dictionary. */
 export const LOCALE_NS = 'dsh-agent-orchestrator'
 
+/**
+ * Keys whose value is a STRING.
+ *
+ * The same JSON file also carries the market card (`meta`), which is an object,
+ * not a panel string. Keeping it out of the key union is what lets the panel
+ * dictionaries stay flat `Record<key, string>` for `ctx.locale.register`.
+ */
+type StringKeys<T> = { [K in keyof T]: T[K] extends string ? K : never }[keyof T]
+
+/** Every panel string in one locale, `meta` excluded. */
+const strings = <T extends Record<string, unknown>>(source: T): Record<StringKeys<T>, string> => {
+  const out: Record<string, string> = {}
+  for (const [key, value] of Object.entries(source)) {
+    if (typeof value === 'string') out[key] = value
+  }
+  return out as Record<StringKeys<T>, string>
+}
+
 /** The English dictionary — the key-set source of truth. */
-export const en = enJson as Record<string, string>
+export const en = strings(enJson)
 
 /** The Chinese dictionary — key-for-key identical to {@link en}. */
-export const zh = zhJson as Record<string, string>
+export const zh = strings(zhJson)
+
+/**
+ * Market card metadata (title + description), per locale.
+ *
+ * DSH reads this to render the plugin's entry in the plugin list; it is not a
+ * panel string, so it lives outside the dictionaries.
+ */
+export const marketMeta = { en: enJson.meta, zh: zhJson.meta }
 
 /** The dictionary key union. */
-export type PanelKey = keyof typeof enJson
+export type PanelKey = StringKeys<typeof enJson>
 
 /** The dictionary type one locale must satisfy. */
 export type PanelDict = Record<PanelKey, string>
