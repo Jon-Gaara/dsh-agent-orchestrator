@@ -45,7 +45,8 @@
     "LICENSE",
     "icon.svg",
     "docs/DETAIL.md",
-    "docs/preview.svg"
+    "docs/preview.svg",
+    "RELEASING.md"
   ],
   "dsh": {
     "bundle": {

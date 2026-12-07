@@ -236,6 +236,10 @@ node scripts/restore-tasks.mjs          # 预览
 node scripts/restore-tasks.mjs --write  # 关闭应用后写入
 ```
 
+## 发布
+
+见 [RELEASING.md](RELEASING.md)：版本规则、打包检查、npm 发布，以及本机访问 GitHub 受限时的应对（SSH over 443 / API 建 tag）。
+
 ## 开发
 
 ```bash
