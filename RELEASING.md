@@ -218,6 +218,23 @@ approve 之后才指向真实版本 —— 看到 `0.0.0-stage` 就说明还没�
 
 ---
 
+### 4.6 撤销一个已 stage 的版本
+
+stage 之后又决定不发：
+
+```bash
+npm stage reject <stage-id> --registry=https://registry.npmjs.org/
+```
+
+**reject 同样要 2FA**（浏览器认证）。如果暂时不想处理，留着也没有副作用：
+staged 版本**不进 registry**，`dist-tags.latest` 不动，npm 过期后自动清理。
+
+但要注意：**被 stage 过的版本号将来可能无法重新 stage**（与 4.3 的
+`Cannot stage previously published version` 同类）。想彻底避开，就跳过这个号、
+直接发下一个（本项目 1.0.2 曾 stage 后撤回，若将来要发应使用 1.0.3）。
+
+---
+
 ## 5. 推到 GitHub 并打 tag
 
 ```bash
