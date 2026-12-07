@@ -811,3 +811,42 @@ describe('fast path vs injected messages', () => {
     expect(prompts(), "an injected message is not fan-out material").toBe(0)
   })
 })
+
+describe('report relay retry, wired through the plugin', () => {
+  // The relay's retry ladder had no coverage at the ENTRY level: fake-ctx had no
+  // `setTimeout`, so the scheduled retry could never run and a broken wiring
+  // (or a missing scheduler) stayed invisible. This drives the real activation.
+  it('schedules a retry when the Router injection fails, and delivers on the retry', async () => {
+    const fake = makeTestCtx()
+    await plugin.apply(fake.ctx, { relay: { enabled: true, delaysMs: [1000], maxAttempts: 3 } } as never, {
+      onRuntime: (r) => { fake.ctx.__runtime = r },
+    })
+    const runtime = fake.runtime()!
+    runtime.routerSessionId = 'router-1'
+
+    // A task whose report must reach the Router.
+    const task = runtime.store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    runtime.store.transition(task.id, 'running', 'router')
+
+    // The first injection throws; the retry succeeds.
+    const prompt = fake.ctx.sessionController.prompt as unknown as ReturnType<typeof vi.fn>
+    prompt.mockRejectedValueOnce(new Error('host refused'))
+
+    await runtime.relay.submit(task.id, { kind: 'ready', summary: 'done', producedAt: 1 })
+
+    // The failure scheduled a retry through ctx.setTimeout.
+    expect(fake.timeouts.length, 'a retry was scheduled').toBeGreaterThan(0)
+    // The caller never saw the transport failure.
+    expect(runtime.store.getTask(task.id)!.latestReport?.kind).toBe('ready')
+
+    // Run the scheduled attempt: this time the injection lands.
+    const scheduled = fake.timeouts[0]
+    expect(scheduled.ms).toBe(1000)
+    scheduled.fn()
+    await vi.waitFor(() => {
+      expect(prompt.mock.calls.length).toBeGreaterThanOrEqual(2)
+      // The queued delivery is retired once it lands.
+      expect(runtime.relay.pendingCount).toBe(0)
+    })
+  })
+})

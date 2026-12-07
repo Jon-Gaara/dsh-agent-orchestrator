@@ -43,7 +43,9 @@
     "manifestVersion": 1
   },
   "scripts": {
-    "build": "tsdown",
+    "build": "node scripts/build.mjs",
+"build:host": "tsdown",
+"build:client": "tsdown --config tsdown.client.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "check": "pnpm typecheck && pnpm test && pnpm build"

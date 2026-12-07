@@ -40,6 +40,15 @@ export const makeTestCtx = (opts: {
   const listenerOptions = new Map<string, any>()
   /** Repeating callbacks registered through `ctx.setInterval`. */
   const intervals: Array<{ fn: () => void; ms: number }> = []
+  /**
+   * One-shot callbacks registered through `ctx.setTimeout`.
+   *
+   * Nothing fires on its own — the suite stays deterministic — but a test can
+   * run one to exercise a retry ladder (the ReportRelay schedules its next
+   * attempt here). Without it the plugin's retry path had NO integration
+   * coverage at all, which is how a broken relay wiring survived.
+   */
+  const timeouts: Array<{ fn: () => void; ms: number; canceled: boolean }> = []
   const kv = opts.kv ?? new Map<string, unknown>()
   const restrict = vi.fn(() => () => {})
   const services = new Map<string, unknown>()
@@ -117,6 +126,11 @@ export const makeTestCtx = (opts: {
       intervals.push({ fn, ms })
       return () => {}
     }),
+    setTimeout: vi.fn((fn: () => void, ms: number) => {
+      const entry = { fn, ms, canceled: false }
+      timeouts.push(entry)
+      return () => { entry.canceled = true }
+    }),
     on: vi.fn((event: string, fn: any, options?: any) => {
       if (!listeners.has(event)) listeners.set(event, [])
       listeners.get(event)!.push(fn)
@@ -172,6 +186,7 @@ export const makeTestCtx = (opts: {
     listeners,
     listenerOptions,
     intervals,
+    timeouts,
     kv,
     services,
     agentCtxFor,
