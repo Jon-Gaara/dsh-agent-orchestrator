@@ -8,3 +8,8 @@ smoke*.txt
 # Per-task working directories created at runtime (Worker scratch space and
 # review artefacts) — never part of the package.
 tasks/
+
+# Smoke-test artefacts from real-machine verification.
+smoke*.txt
+smoke*.tx
+router-worker-debug.log

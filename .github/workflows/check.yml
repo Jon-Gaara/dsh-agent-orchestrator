@@ -1,0 +1,32 @@
+# The suite is the only thing standing between this plugin and the DSH contracts
+# it depends on (workspace grouping, approval waterfalls, session creation
+# order). Run it on every push, with the same commands the README documents.
+name: check
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: typecheck
+        run: pnpm typecheck
+      - name: test
+        # The default forks pool needs process spawning, which some sandboxes
+        # refuse; threads works everywhere and is what the README documents.
+        run: node node_modules/vitest/vitest.mjs run --pool=threads
+      - name: build (both halves)
+        run: pnpm build
+      - name: the client half must exist
+        run: test -s lib/client.js
