@@ -86,7 +86,13 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
 
   R.useEffect(() => {
     let alive = true
+    // One request in flight at a time. Without this a slow Host let the 2 s poll
+    // stack requests, and answers could arrive out of order — an older snapshot
+    // overwriting a newer one.
+    let inFlight = false
     const pull = (): void => {
+      if (inFlight) return
+      inFlight = true
       void props.load()
         .then((next) => {
           // The setter is what makes the panel REACTIVE: the resolved snapshot
@@ -103,6 +109,7 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
           setOffline(true)
           console.warn('[dsh-router-worker] client: snapshot load failed', error)
         })
+        .finally(() => { inFlight = false })
     }
     pull()
     const pollMs = props.pollMs ?? 2000

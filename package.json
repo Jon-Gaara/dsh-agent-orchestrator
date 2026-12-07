@@ -44,15 +44,15 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-"build:host": "tsdown",
-"build:client": "tsdown --config tsdown.client.config.ts",
+    "build:host": "tsdown",
+    "build:client": "tsdown --config tsdown.client.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "check": "pnpm typecheck && pnpm test && pnpm build"
   },
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
-    "dsh": "^0.2.1-alpha.2"
+    "dsh": ">=0.2.1-alpha.2 <0.3.0"
   },
   "packageManager": "pnpm@11.7.0",
   "peerDependencies": {

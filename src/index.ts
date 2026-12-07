@@ -55,7 +55,6 @@ export const inject = [
   'sessionPersistence',
   'storageDomain',
   'webServer',
-  'llm',
   'sessionController',
   'workingDirectory',
   // IMPORTANT #5: Router-session identification reads this service; declaring

@@ -74,7 +74,9 @@ describe('plugin entry', () => {
     // `workspaceRegistry` is load-bearing: Cordis refuses to READ an undeclared
     // service (“cannot get property ... without inject”), which silently broke
     // adopting Worker sessions into a workspace.
-    for (const dep of ['agents', 'tools', 'systemPrompt', 'sessionPersistence', 'storageDomain', 'webServer', 'llm', 'sessionController', 'workingDirectory', 'agentPresets', 'workspaceRegistry', 'timer']) {
+    //  is deliberately absent: nothing read it, and an inject entry blocks
+    // activation on a service the plugin never uses.
+    for (const dep of ['agents', 'tools', 'systemPrompt', 'sessionPersistence', 'storageDomain', 'webServer', 'sessionController', 'workingDirectory', 'agentPresets', 'workspaceRegistry', 'timer']) {
       expect(plugin.inject).toContain(dep)
     }
   })
