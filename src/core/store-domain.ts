@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { TaskStore } from './store.ts'
+import { debugLog } from './debug.ts'
 
 /**
  * Storage key under the domain's `kv` table.
@@ -122,9 +123,42 @@ export async function domainKv(
   }
 }
 
+/**
+ * Wire the store's snapshot writer, ONE write at a time.
+ *
+ * Every mutation used to start its own `kv.set` with the whole snapshot, none
+ * of them awaited and none coalesced: a burst of reports meant a burst of
+ * full-file writes racing each other. Now a mutation marks the store dirty and
+ * a single writer loop drains it, so N changes inside one write become ONE
+ * write of the newest state.
+ *
+ * @param store - the store to attach.
+ * @param kv - the medium the snapshot is written to.
+ * @returns the same store.
+ */
 function attach(store: TaskStore, kv: InjectableKv): TaskStore {
-  store.onPersist((tasks, dispositions) =>
-    kv.set(KEY, JSON.stringify({ tasks, dispositions })))
+  let dirty = false
+  let writing = false
+  let latest: { tasks: unknown[]; dispositions: unknown[] } = { tasks: [], dispositions: [] }
+  const flush = async (): Promise<void> => {
+    if (writing) return
+    writing = true
+    try {
+      while (dirty) {
+        dirty = false
+        // `latest` is the NEWEST snapshot; intermediate states are skipped
+        // deliberately — they were superseded before the disk saw them.
+        await kv.set(KEY, JSON.stringify(latest))
+      }
+    } finally {
+      writing = false
+    }
+  }
+  store.onPersist((tasks, dispositions) => {
+    latest = { tasks, dispositions }
+    dirty = true
+    return flush()
+  })
   return store
 }
 
@@ -166,6 +200,23 @@ export async function restoreStore(ctx: Context, kv?: InjectableKv): Promise<Tas
   }
   const store = new TaskStore()
   const raw = await medium.get(KEY)
-  if (typeof raw === 'string') store.load(JSON.parse(raw))
+  if (typeof raw === 'string') {
+    try {
+      store.load(JSON.parse(raw))
+    } catch (error) {
+      // A corrupt snapshot must not stop the plugin from starting: without this
+      // a single bad write made every Session fail to activate. The damaged
+      // value is preserved alongside the medium's key so it can be inspected.
+      debugLog('restore: snapshot unreadable; starting empty', {
+        bytes: raw.length,
+        message: String(error),
+      })
+      console.error(
+        '[dsh-router-worker] the persisted task snapshot could not be parsed; ' +
+          'starting with no tasks. The previous value was left in place:',
+        error,
+      )
+    }
+  }
   return attach(store, medium)
 }

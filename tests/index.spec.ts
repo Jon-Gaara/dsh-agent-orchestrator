@@ -89,7 +89,7 @@ describe('plugin entry', () => {
     expect(ctx.systemPrompt.section).not.toHaveBeenCalled()
     // 6 tools + panel Remote (which now also registers the HTTP route) +
     // slot-free listener + Watchdog timer = 9 effects (prompt no longer global).
-    expect(ctx.effect).toHaveBeenCalledTimes(9)
+    expect(ctx.effect).toHaveBeenCalledTimes(10)
     expect(ctx.remote.routerWorkerPanel).toBeDefined()
     // Router-preset agent gets the router section ONLY; worker gets worker ONLY.
     fireAgentCreated(fake, 'router-1')

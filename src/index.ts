@@ -907,6 +907,21 @@ export async function apply(
   // (no committed preset yet, no scoped services at that instant) is repaired
   // before the step's system prompt is assembled. Every effect is idempotent
   // per session, so repeated firing costs one map lookup.
+  // Session disposal: the per-session ledgers were module-level and only ever
+  // grew, and the Router id outlived its session — so `router_reply` and the
+  // report relay kept injecting into a dead session after it closed. DSH
+  // disposes an idle Agent too, which is why clearing the id here is safe: the
+  // next `agent/created` re-identifies it, and the relay's queue waits instead
+  // of dropping (see `flushPending`).
+  ctx.on('agent/disposed', (payload: { agent?: { session?: { id?: unknown } } }) => {
+    const id = String(payload?.agent?.session?.id ?? '')
+    if (id.length === 0) return
+    classified.delete(id)
+    if (id === runtime.routerSessionId) {
+      runtime.routerSessionId = ''
+      debugLog('classify: router session disposed; id cleared', { sessionId: id })
+    }
+  }, GLOBAL)
   ctx.on('agent/pre-step', async (payload, next) => {
     const p = payload as { agent?: { session?: { id?: unknown } } } | undefined
     classifyFromAgent(p?.agent)
@@ -1015,6 +1030,11 @@ export async function apply(
       }
     }
   }
+
+  // Release the relay's pending deliveries when the plugin unloads. The timers
+  // belong to this fiber and die with it, but the QUEUE would otherwise keep
+  // entries (and their closures) alive across a reload.
+  ctx.effect(() => () => { runtime.relay.dispose() })
 }
 
 /** Re-exported so the entry's tests and later tasks share one call site. */

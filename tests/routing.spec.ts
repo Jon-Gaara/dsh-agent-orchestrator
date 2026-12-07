@@ -227,4 +227,13 @@ describe('two-level routing', () => {
     expect(second).toEqual({ requeue: false })
     expect('originTaskId' in second).toBe(false)
   })
+
+  it('ignores a task id that is not a real mention', () => {
+    // An address, and a pasted log line, both used to route the message.
+    expect(parseReference('mail someone@task-abc for details')).toBeNull()
+    expect(parseReference('see task-abc in the log')).toBeNull()
+    // A genuine mention still parses, in every position that matters.
+    expect(parseReference('@task-abc 看一下')).toBe('task-abc')
+    expect(parseReference('看下 (@task-abc)')).toBe('task-abc')
+  })
 })

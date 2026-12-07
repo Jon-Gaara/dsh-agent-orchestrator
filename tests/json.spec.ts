@@ -62,4 +62,15 @@ describe('lossless JSON normalization', () => {
     expect(isLosslessJson(task)).toBe(true)
     expect(toLosslessJson({ tasks: [task] })).toEqual({ tasks: [task] })
   })
+
+  // `out['__proto__'] = x` invokes the setter: the key vanishes and the object's
+  // prototype is replaced, which then fails the lossless check.
+  it('keeps __proto__ as an own key instead of replacing the prototype', () => {
+    const value = JSON.parse('{"__proto__": {"a": 1}, "b": 2}')
+    const out = toLosslessJson(value) as Record<string, unknown>
+    expect(Object.prototype.hasOwnProperty.call(out, '__proto__')).toBe(true)
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype)
+    expect(out.b).toBe(2)
+    expect(isLosslessJson(out)).toBe(true)
+  })
 })

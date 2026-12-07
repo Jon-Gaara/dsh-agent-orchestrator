@@ -199,3 +199,19 @@ describe('TaskStore state machine', () => {
     expect(s.lastPersistError).toBeUndefined()
   })
 })
+
+describe('report state machine', () => {
+  // A Worker can report `ready`, the Router can read it, and a later `waiting`
+  // (with a question) must be recordable: the finished states did not allow it,
+  // so the report and the state diverged silently.
+  it('lets a finished task ask a question', () => {
+    for (const from of ['ready', 'blocked', 'failed'] as const) {
+      const s = new TaskStore()
+      const t = s.createTask({ text: 'x', ref: `r-${from}` }, 'general')
+      s.transition(t.id, 'running', 'router')
+      s.transition(t.id, from, 'worker')
+      s.transition(t.id, 'waiting', 'worker')
+      expect(s.getTask(t.id)!.state).toBe('waiting')
+    }
+  })
+})

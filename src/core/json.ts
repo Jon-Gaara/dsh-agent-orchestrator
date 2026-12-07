@@ -86,7 +86,18 @@ function visit(value: unknown, ancestors: Set<object>): unknown {
       const normalized = visit((object as Record<string, unknown>)[key], ancestors)
       // An `undefined` member is omitted: JSON has no such value, and keeping
       // the key with `undefined` is what invalidates the whole result.
-      if (normalized !== undefined) out[key] = normalized
+      if (normalized !== undefined) {
+        // out['__proto__'] = x invokes the setter and REPLACES the prototype,
+        // dropping the key and corrupting the object (which then fails the
+        // lossless check). Define it as an own property instead.
+        if (key === '__proto__') {
+          Object.defineProperty(out, key, {
+            value: normalized, enumerable: true, writable: true, configurable: true,
+          })
+        } else {
+          out[key] = normalized
+        }
+      }
     }
     return out
   } finally {

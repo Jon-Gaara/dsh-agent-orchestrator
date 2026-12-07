@@ -31,9 +31,9 @@ const ALLOWED: Record<TaskState, readonly TaskState[]> = {
   pending: ['running', 'waiting', 'ready', 'blocked', 'failed', 'stopped'],
   running: ['waiting', 'ready', 'blocked', 'failed', 'stopped'],
   waiting: ['running', 'ready', 'blocked', 'failed', 'stopped'],
-  blocked: ['running', 'ready', 'failed', 'stopped'],
-  ready: ['running', 'blocked', 'failed', 'stopped'],
-  failed: ['running', 'ready', 'blocked', 'stopped'],
+  blocked: ['running', 'waiting', 'ready', 'failed', 'stopped'],
+  ready: ['running', 'waiting', 'blocked', 'failed', 'stopped'],
+  failed: ['running', 'waiting', 'ready', 'blocked', 'stopped'],
   stopped: [],
 }
 

@@ -1,9 +1,17 @@
 import type { TaskStore } from './store.ts'
 import type { Input, Task } from '../types.ts'
 
-/** Parse an explicit `@task-<hex>` reference out of a message. */
+/**
+ * The `@task-…` reference in `text`, if it is a real mention.
+ *
+ * The boundary matters: without it `someone@task-abc` (an address) and a pasted
+ * log line naming the task were both read as a routing instruction.
+ *
+ * @param text - the message.
+ * @returns the Task id, or null when the text mentions none.
+ */
 export const parseReference = (text: string): string | null => {
-  const m = text.match(/@(task-[a-z0-9]+)/)
+  const m = text.match(/(?:^|[\s(\[{'"])@(task-[a-z0-9]+)/)
   return m ? m[1] : null
 }
 
