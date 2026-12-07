@@ -10,7 +10,10 @@ import { resolveRelativePaths, guardFileTools } from '../src/host/tool-path-guar
  *
  * The assignment states the directory; this is the enforcement.
  */
-const ROOT = 'E:\\ws\\tasks\\task-1'
+// Built from the platform so `isAbsolute` agrees: on Linux a literal
+// `E:\\ws\\...` is a RELATIVE path, which silently inverted every assertion
+// here (the guard decides what to rewrite by asking exactly that question).
+const ROOT = join(process.cwd(), 'ws', 'tasks', 'task-1')
 
 describe('worker file path guard', () => {
   it('resolves a relative path into the task directory', () => {
@@ -25,7 +28,7 @@ describe('worker file path guard', () => {
   })
 
   it('never touches an absolute path — an explicit destination wins', () => {
-    const absolute = 'E:\\AIWork\\Deepseek\\SuperAgent\\smoke19.txt'
+    const absolute = join(process.cwd(), 'smoke19.txt')
     expect(resolveRelativePaths({ path: absolute }, ROOT)).toEqual({ path: absolute })
   })
 

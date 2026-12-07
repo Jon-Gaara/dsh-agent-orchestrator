@@ -519,7 +519,7 @@ describe('plugin entry', () => {
     task.assignments.push({ id: 'a1', taskId: task.id, state: 'running', workerSessionId: 'worker-g' } as never)
 
     // The manager reports where the Task works; the guard reads it from there.
-    const workDir = 'E:\\ws\\tasks\\' + task.id
+    const workDir = join(process.cwd(), 'ws', 'tasks', task.id)
     runtime.workDirs.set(task.id, workDir)
 
     // A shipped file tool the Worker can shadow.
@@ -761,7 +761,7 @@ describe('per-task masks retry', () => {
     runtime.store.transition(task.id, 'running', 'router')
     task.assignments.length = 0
     task.assignments.push({ id: 'a', taskId: task.id, state: 'running', workerSessionId: 'worker-late' } as never)
-    const workDir = 'E:\\ws\\tasks\\' + task.id
+    const workDir = join(process.cwd(), 'ws', 'tasks', task.id)
     runtime.workDirs.set(task.id, workDir)
 
     firePreStep(fake, { session: { id: 'worker-late' }, ctx: fake.agentCtxFor('worker-late') })

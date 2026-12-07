@@ -11,21 +11,30 @@
 
 ## 安装
 
+**从 npm 安装**（推荐）：
+
 ```bash
-# 从本地目录安装到当前 profile
-dsh plugin install file:/path/to/dsh-agent-orchestrator
+dsh plugin install dsh-agent-orchestrator
 ```
 
-或在该目录下：
+指定版本：
+
+```bash
+dsh plugin install dsh-agent-orchestrator@1.0.1
+```
+
+**从本地目录安装**（开发时）：
 
 ```bash
 pnpm build
-dsh plugin install .
+dsh plugin install file:/path/to/dsh-agent-orchestrator
 ```
 
 安装后**完全重启** DeepSeek Harness（插件从 `node_modules` 加载，HMR 不监听它）。
 
-> ⚠️ **改了 `prompts/*.md` 必须重新安装**。`file:` 依赖是拷贝，不是软链 —— 只重启不会生效。
+> ⚠️ 用 `file:` 本地安装时，改了 `prompts/*.md` 必须**重新安装**：`file:` 依赖是拷贝，不是软链 —— 只重启不会生效。用 `pnpm build && dsh plugin install .` 重新装一次即可。
+
+> 本机 `npm` 默认走淘宝镜像（`registry.npmmirror.com`），npm 上的包通常几分钟内同步；若 `dsh plugin install` 找不到版本，可加 `--registry=https://registry.npmjs.org/`。
 
 ## 使用
 
@@ -252,4 +261,9 @@ node scripts/build.mjs                    # 构建（plain `pnpm build` 在本�
 
 ## 许可
 
-私有。
+MIT © Jon-Gaara — 见 [LICENSE](LICENSE)。
+
+## 链接
+
+- npm：https://www.npmjs.com/package/dsh-agent-orchestrator
+- 仓库：https://github.com/Jon-Gaara/dsh-agent-orchestrator

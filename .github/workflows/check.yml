@@ -1,6 +1,6 @@
 # The suite is the only thing standing between this plugin and the DSH contracts
 # it depends on (workspace grouping, approval waterfalls, session creation
-# order). Run it on every push, with the same commands the README documents.
+# order, the per-task file-path guard). Run it on every push.
 name: check
 
 on:
@@ -12,21 +12,39 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      # No version here on purpose: pnpm/action-setup reads `packageManager`
+      # from package.json, so CI and local runs use the SAME pnpm.
       - uses: pnpm/action-setup@v4
-        with:
-          version: 11
+
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          # engines is `^22.19.0 || >=24.0.0`; 24 is the line this repo is
+          # developed on, and avoids setup-node resolving an older 22.x.
+          node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+
+      - name: install
+        run: pnpm install --frozen-lockfile
+
       - name: typecheck
         run: pnpm typecheck
+
       - name: test
         # The default forks pool needs process spawning, which some sandboxes
         # refuse; threads works everywhere and is what the README documents.
         run: node node_modules/vitest/vitest.mjs run --pool=threads
+
       - name: build (both halves)
         run: pnpm build
-      - name: the client half must exist
-        run: test -s lib/client.js
+
+      - name: the client half must exist and be a classic script
+        run: |
+          test -s lib/client.js
+          # A top-level `export` means an ESM bundle, which the browser shell
+          # cannot load — the sidebar entry would silently never register.
+          if grep -qE '^export ' lib/client.js; then
+            echo "lib/client.js must not contain top-level export statements"
+            exit 1
+          fi
+          grep -q "__ModuleLoader__" lib/client.js
