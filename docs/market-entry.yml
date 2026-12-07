@@ -1,0 +1,37 @@
+# dsh-market 收录条目
+
+提交到 https://github.com/awesome-dsh-plugin/awesome-dsh-plugin 的文件。
+
+路径：`data/plugins/Jon-Gaara__dsh-agent-orchestrator.yml`
+
+> **注意**：文件名必须与 `url` 推导出的 slug 一致（`owner__repo.yml`），否则 CI 拒绝。
+> **不要**写 `npm:` 字段 —— 会被校验拒绝；市场从 registry 自动采集映射，
+> 前提是包里的 `repository` 指向本条目收录的仓库（本项目已指向）。
+
+```yaml
+url: https://github.com/Jon-Gaara/dsh-agent-orchestrator
+name: Jon-Gaara/dsh-agent-orchestrator
+category: workflow
+description:
+  en: Router/Worker super-agent orchestration: a routing session evaluates each request and dispatches it to a dynamically created, isolated worker session that reports back through structured reports. The split is structural - the Router preset ships no file-write tools, and workers are masked off the router tools - so it holds even when the model drifts. Follow-ups go straight to the worker that owns the thread; everything else is routed. Ships a Super Agent panel (follow-up target, open the worker session, view the original request or latest report, stop, remove) and a per-session task badge for work that needs a human. A worker blocked on a tool approval is approved or rejected from the panel, because the shipped approval UI lives in the conversation an idle worker never reaches. Tasks survive restarts, a Watchdog cancels silent workers, and failed report delivery is retried.
+  zh: DSH 的 Router/Worker 超级代理编排：主会话只做评估与路由，把请求派给动态创建、彼此隔离的 Worker 会话执行，Worker 用结构化报告回传。分工是结构性的——Router 预设没有写文件工具，Worker 也被屏蔽路由工具。追问直达负责该任务的 Worker，其余走 Router 判断。内置 Super Agent 面板（设为追问目标、打开 Worker 会话、查看原始请求或最新报告、停止、移除）与会话行任务徽章；Worker 卡在工具审批时可在面板直接批准或拒绝——原生审批界面在对话里，空闲 Worker 到不了。任务重启后仍在，看门狗取消静默 Worker，报告投递失败会重试。
+```
+
+## CI 会检查什么
+
+| 检查 | 我们的情况 |
+|---|---|
+| `url` 能推出文件名 `owner__repo.yml` | ✅ `Jon-Gaara__dsh-agent-orchestrator.yml` |
+| `category` 在合法集合内 | ✅ `workflow` |
+| 仓库 `package.json` 声明 `dsh.bundle` | ✅ `"bundle": { "patch": "./cordis.patch.yml" }` |
+| 仓库根有 `cordis.patch.yml` | ✅ |
+| 仓库有最低年龄要求 | 已创建（若被拒，等几天再提） |
+| 不手写 `npm:` | ✅ 不写 |
+| 一个 PR 最多 3 条 | ✅ 只提 1 条 |
+
+## 可选项（暂未提供）
+
+- **icon**：市场卡片要 **GitHub 托管的位图**（png/jpg/webp），SVG 会被拒。现在仓库里只有
+  `icon.svg`，所以市场会回退显示你的 GitHub 头像。要换成专属图标就补一张 PNG 并加
+  `icon: https://raw.githubusercontent.com/Jon-Gaara/dsh-agent-orchestrator/main/icon.png`。
+- **screenshots**：在仓库根放 `screenshots.json`（1-8 张图的路径），市场的详情页会像 App Store 那样展示。
