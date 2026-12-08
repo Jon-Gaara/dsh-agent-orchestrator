@@ -370,16 +370,22 @@ export async function apply(
       .then((outcome): Promise<ApprovalOutcome> =>
         outcome === 'unavailable' ? new Promise<ApprovalOutcome>(() => {}) : Promise.resolve(outcome))
     const timeoutMs = 10 * 60 * 1000
+    // Keep the canceller: the timer belongs to the fibre and dies with the
+    // plugin, but one per approval that answers in a second would still hold a
+    // 10-minute timer each.
+    let cancelTimeout: (() => void) | undefined
     const timedOut = new Promise<ApprovalOutcome>((resolve) => {
       const schedule = (ctx as unknown as {
         setTimeout?: (fn: () => void, ms: number) => () => void
       }).setTimeout
       if (typeof schedule !== 'function') return
-      schedule(() => resolve('unavailable'), timeoutMs)
+      cancelTimeout = schedule(() => resolve('unavailable'), timeoutMs)
     })
     try {
       return await Promise.race([fromPanel, native, timedOut])
     } finally {
+      // Whichever path settled it, the timeout must not outlive the request.
+      try { cancelTimeout?.() } catch { /* already fired */ }
       pendingApprovals.delete(taskId)
       pendingApprovalRequests.delete(taskId)
       debugLog('approval: settled', { taskId })
@@ -388,6 +394,7 @@ export async function apply(
   // IMPORTANT #7: handed-back messages that arrive before Router
   // identification are queued (never dropped) and flushed once the session is
   // known. Declared BEFORE `workerDeps` (whose `onSlowPath` closes over it).
+  const SLOW_PATH_LIMIT = 256
   const slowPathQueue: Array<{ content: string; sourceRef: string }> = []
   const flushSlowPath = (): void => {
     const sessionId = runtime.routerSessionId
@@ -411,7 +418,11 @@ export async function apply(
       // whitespace / host refusal) is surfaced.
       const sessionId = runtime.routerSessionId
       if (!sessionId) {
-        slowPathQueue.push({ content, sourceRef })
+        // Bounded: a Router that is never identified must not let a queue of
+      // handed-back messages grow without limit. The oldest are dropped — a
+      // stale message is worth less than unbounded memory.
+      slowPathQueue.push({ content, sourceRef })
+      if (slowPathQueue.length > SLOW_PATH_LIMIT) slowPathQueue.shift()
         return
       }
       void bridge

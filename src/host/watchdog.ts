@@ -27,6 +27,9 @@ import type { Task } from '../types.ts'
 import { debugLog } from '../core/debug.ts'
 
 /** Resolved Watchdog settings (see `config.ts` for the schema). */
+/** Tasks whose queue reminder is remembered (oldest evicted past this). */
+const REMINDED_LIMIT = 1024
+
 export interface WatchdogConfig {
   enabled: boolean
   sweepMs: number
@@ -67,7 +70,12 @@ export interface WatchdogDeps {
 export class Watchdog {
   /** taskId → last time its Worker produced an event. */
   private readonly activity = new Map<string, number>()
-  /** Tasks already reminded about their queue wait (once each). */
+  /**
+   * Tasks already reminded about their queue wait (once each).
+   *
+   * Bounded: the ids of finished Tasks would otherwise accumulate for the life
+   * of the process. Eviction only risks a second reminder for an ancient Task.
+   */
   private readonly reminded = new Set<string>()
   private stopTimer: (() => void) | undefined
 
@@ -138,6 +146,7 @@ export class Watchdog {
    * @returns what was done, in Task order; empty when nothing qualified.
    */
   sweep(): WatchdogAction[] {
+    this.pruneActivity()
     if (!this.enabled) return []
     const now = this.now()
     const actions: WatchdogAction[] = []
@@ -239,6 +248,21 @@ export class Watchdog {
     this.activity.delete(task.id)
   }
 
+  /**
+   * Forget activity for Tasks that are no longer in flight.
+   *
+   * `silence()` removes an entry when IT recovers a Worker; a Task that ends
+   * normally (a terminal report, a human stop) left its entry behind, so the map
+   * only ever grew with the process.
+   */
+  private pruneActivity(): void {
+    for (const taskId of [...this.activity.keys()]) {
+      const task = this.deps.store.getTask(taskId)
+      if (task === undefined) { this.activity.delete(taskId); continue }
+      if (task.state !== 'running' && task.state !== 'pending') this.activity.delete(taskId)
+    }
+  }
+
   /** Queue-wait reminder for one pending Task, at most once. */
   private sweepQueued(task: Task, now: number): WatchdogAction | undefined {
     if (this.reminded.has(task.id)) return undefined
@@ -246,6 +270,15 @@ export class Watchdog {
     if (waitedMs < this.config.queueRemindMs) return undefined
 
     this.reminded.add(task.id)
+    if (this.reminded.size > REMINDED_LIMIT) {
+      const excess = this.reminded.size - REMINDED_LIMIT
+      let dropped = 0
+      for (const old of this.reminded) {
+        if (dropped >= excess) break
+        this.reminded.delete(old)
+        dropped++
+      }
+    }
     debugLog('watchdog: queued too long', { taskId: task.id, waitedMs })
     try {
       this.deps.onQueueRemind?.(task.id, waitedMs)

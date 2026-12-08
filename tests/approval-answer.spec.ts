@@ -111,3 +111,29 @@ describe('panel approval answers', () => {
     expect(native).toHaveBeenCalled()
   })
 })
+describe('approval timeout lifecycle', () => {
+  // Each approval used to register a 10-minute timer and never cancel it, so a
+  // request answered in one second still held a timer for ten minutes.
+  it('cancels the timeout once the request is answered', async () => {
+    const fake = makeTestCtx()
+    await plugin.apply(fake.ctx, {}, { onRuntime: (r) => { fake.ctx.__runtime = r } })
+    const runtime = fake.runtime()!
+    const task = runtime.store.createTask({ text: 'x', ref: 'r-timer' }, 'general')
+    runtime.store.transition(task.id, 'running', 'router')
+    task.assignments.length = 0
+    task.assignments.push({ id: 'a', taskId: task.id, state: 'running', workerSessionId: 'w-timer' } as never)
+
+    const before = fake.timeouts.length
+    let settled: string | undefined
+    const pending = fireApproval(fake, 'w-timer', 'write').then((o) => { settled = String(o) })
+
+    await runtime.relay ? undefined : undefined
+    await fake.ctx.remote.routerWorkerPanel.answerApproval(task.id, 'deny')
+    await pending
+
+    expect(settled).toBe('rejected')
+    const scheduled = fake.timeouts[before]
+    expect(scheduled, 'a timeout was scheduled').toBeTruthy()
+    expect(scheduled.canceled, 'and cancelled when the request settled').toBe(true)
+  })
+})

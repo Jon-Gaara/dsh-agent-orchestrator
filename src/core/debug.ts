@@ -13,11 +13,16 @@
  *
  * `DSH_ORCHESTRATOR_DEBUG=0` disables it; a non-empty value is the file path.
  */
-import { appendFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { appendFile, mkdirSync, writeFile } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 const CAP_BYTES = 1 << 20
+
+/** Bytes written since the last rotation (an estimate; no statSync per line). */
+let written = 0
+
+const NL = '\n'
 
 /**
  * Append one diagnostic line.
@@ -31,15 +36,22 @@ export function debugLog(message: string, data?: Record<string, unknown>): void 
   const target = setting.length > 0
     ? setting
     : join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'orchestrator-debug.log')
+  const detail = data === undefined ? '' : ` ${JSON.stringify(data)}`
+  const line = `${new Date().toISOString()} ${message}${detail}${NL}`
   try {
     mkdirSync(dirname(target), { recursive: true })
-    // Cap by truncating once: the newest lines are the useful ones, and a
-    // diagnostic log must never become a disk problem.
-    let size = 0
-    try { size = statSync(target).size } catch { size = 0 }
-    if (size > CAP_BYTES) writeFileSync(target, '')
-    const detail = data === undefined ? '' : ` ${JSON.stringify(data)}`
-    appendFileSync(target, `${new Date().toISOString()} ${message}${detail}\n`)
+    // ASYNC append: this runs on event paths (every `session/event`, every
+    // classification). A synchronous append there blocks the loop for a disk
+    // write per event — the one real performance cost in this plugin.
+    appendFile(target, line, () => {})
+    // Rotation without a statSync per line: track the bytes we write and only
+    // consult the filesystem when the estimate crosses the cap.
+    written += line.length
+    if (written > CAP_BYTES) {
+      written = 0
+      // Truncate asynchronously too; the newest lines are what matters.
+      writeFile(target, '', () => {})
+    }
   } catch {
     // Diagnostics are best-effort; a failed write must stay invisible.
   }
