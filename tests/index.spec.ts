@@ -148,7 +148,9 @@ describe('plugin entry', () => {
     const task = persisted(kv).tasks.find((x: any) => x.id === t.id)!
     // No worker session to confirm → blocked (spec §11 简单恢复).
     expect(task.state).toBe('blocked')
-    expect(task.ended).toBeUndefined()
+    // Blocked means the work STOPPED, so it records when — while staying
+    // revivable (no human stop, and the ended marker clears on revival).
+    expect(task.ended?.outcome).toBe('blocked')
     expect(task.stoppedByHuman).toBe(false)
   })
 
