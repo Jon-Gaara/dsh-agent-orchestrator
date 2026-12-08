@@ -19,3 +19,6 @@ router-worker-debug.log
 
 # Scratch scripts fetched while researching other repositories.
 .gen.mjs
+
+# Scratch copies of other repositories docs, fetched while researching.
+.tmp-*
