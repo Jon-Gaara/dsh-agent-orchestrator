@@ -31,6 +31,7 @@ import type { PluginConfig } from '../config.ts'
 import type { SessionBridge } from './session-bridge.ts'
 import type { WorkerManager } from './worker-manager.ts'
 import type { ReportRelay } from './report-relay.ts'
+import { anyObject, jsonOutput, parse, renderJson } from './tool-kit.ts'
 
 export interface ToolDeps {
   store: TaskStore
@@ -62,11 +63,6 @@ export interface ToolDeps {
   onError?: (error: unknown) => void
 }
 
-const anyObject: JsonSchemaNode = { type: 'object' }
-const jsonOutput: JsonSchemaNode = {}
-const renderJson = (_args: unknown, value: unknown) => [
-  { type: 'text' as const, text: JSON.stringify(value) },
-]
 
 /**
  * The item shape the model is TOLD to produce.
@@ -138,8 +134,6 @@ const replyArgsSchema = z.object({
   humanAction: z.record(z.string(), z.unknown()).optional(),
 })
 
-const parse = <S extends z.ZodType>(schema: S, args: unknown): z.infer<S> =>
-  schema.parse(args) as z.infer<S>
 
 /** Resolve the Router session id from a value or a late-bound reader. */
 export const resolveRouterSessionId = (value: string | (() => string)): string =>
