@@ -206,6 +206,7 @@ cannot attach session … : its cwd resolves to …/tasks/task-xxx
 
 | 限制 | 原因 |
 |---|---|
+| `turn` 结束未报告 → 先催一次，仍无则 `failed` | ✅ 已按 spec §11 实现（`host/turn-report-watch.ts`） |
 | `modelTier` 不生效 | 会话创建接口无模型参数（要改模型改 Worker 预设） |
 | shell 可绕过路径保护 | 见上方 §2 |
 | 历史任务不进分组 | 旧会话 cwd 在 `tasks/` 下，无法移动 |
