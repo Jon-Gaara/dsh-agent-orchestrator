@@ -38,6 +38,7 @@ import { registerPanelRoute } from './host/panel-route.ts'
 import { TaskStore } from './core/store.ts'
 import { decideFastPath } from './core/routing.ts'
 import { createOpenableSessionIndex } from './host/session-index.ts'
+import { TurnReportWatch } from './host/turn-report-watch.ts'
 import { Watchdog } from './host/watchdog.ts'
 import { debugLog } from './core/debug.ts'
 import { isInjectedRequest } from './host/session-bridge.ts'
@@ -90,7 +91,8 @@ export interface Runtime {
   cfg: PluginConfig
   /** Mutable: filled when the Router Agent is created (never hardcoded). */
   routerSessionId: string
-  /** Mutable: filled when the panel selects a task (Fast Path target). */
+  /** Spec §11: asks a Worker for a status report when its turn ends silent. */
+  turnReport: TurnReportWatch  /** Mutable: filled when the panel selects a task (Fast Path target). */
   selectedTaskId: string | undefined
   /**
    * Task id → the absolute directory its Worker works in.
@@ -175,9 +177,13 @@ export async function buildRuntime(
     routerSessionId: '',
     selectedTaskId: undefined,
     workDirs: new Map<string, string>(),
+    turnReport: undefined as unknown as TurnReportWatch,
     ...(opts.kv ? { kv: opts.kv } : {}),
   }
-  // ReportRelay takes the Router session id by value; the holder is re-read
+  // Spec §11: a Worker turn that ends without a terminal report gets ONE ask,
+  // then the Task fails. Without it the Task sits `running` until the
+  // Watchdog's silence window expires.
+  runtime.turnReport = new TurnReportWatch({ store, bridge, onError: recordError })  // ReportRelay takes the Router session id by value; the holder is re-read
   // through this small indirection, which is the ONE mutable seam the Relay
   // needs (a second id would silently report to the wrong session).
   // Delivery retries need a timer. `ctx.setTimeout` belongs to the fiber, so a
@@ -364,16 +370,22 @@ export async function apply(
       .then((outcome): Promise<ApprovalOutcome> =>
         outcome === 'unavailable' ? new Promise<ApprovalOutcome>(() => {}) : Promise.resolve(outcome))
     const timeoutMs = 10 * 60 * 1000
+    // Keep the canceller: the timer belongs to the fibre and dies with the
+    // plugin, but one per approval that answers in a second would still hold a
+    // 10-minute timer each.
+    let cancelTimeout: (() => void) | undefined
     const timedOut = new Promise<ApprovalOutcome>((resolve) => {
       const schedule = (ctx as unknown as {
         setTimeout?: (fn: () => void, ms: number) => () => void
       }).setTimeout
       if (typeof schedule !== 'function') return
-      schedule(() => resolve('unavailable'), timeoutMs)
+      cancelTimeout = schedule(() => resolve('unavailable'), timeoutMs)
     })
     try {
       return await Promise.race([fromPanel, native, timedOut])
     } finally {
+      // Whichever path settled it, the timeout must not outlive the request.
+      try { cancelTimeout?.() } catch { /* already fired */ }
       pendingApprovals.delete(taskId)
       pendingApprovalRequests.delete(taskId)
       debugLog('approval: settled', { taskId })
@@ -382,6 +394,7 @@ export async function apply(
   // IMPORTANT #7: handed-back messages that arrive before Router
   // identification are queued (never dropped) and flushed once the session is
   // known. Declared BEFORE `workerDeps` (whose `onSlowPath` closes over it).
+  const SLOW_PATH_LIMIT = 256
   const slowPathQueue: Array<{ content: string; sourceRef: string }> = []
   const flushSlowPath = (): void => {
     const sessionId = runtime.routerSessionId
@@ -405,7 +418,11 @@ export async function apply(
       // whitespace / host refusal) is surfaced.
       const sessionId = runtime.routerSessionId
       if (!sessionId) {
-        slowPathQueue.push({ content, sourceRef })
+        // Bounded: a Router that is never identified must not let a queue of
+      // handed-back messages grow without limit. The oldest are dropped — a
+      // stale message is worth less than unbounded memory.
+      slowPathQueue.push({ content, sourceRef })
+      if (slowPathQueue.length > SLOW_PATH_LIMIT) slowPathQueue.shift()
         return
       }
       void bridge
@@ -912,6 +929,20 @@ export async function apply(
   // disposes an idle Agent too, which is why clearing the id here is safe: the
   // next `agent/created` re-identifies it, and the relay's queue waits instead
   // of dropping (see `flushPending`).
+  // Spec §11, wired: `agent/turn-stopping` fires as a turn closes, so this is
+  // the exact moment a Worker 'stopped talking'. The handler is deliberately
+  // synchronous and swallows everything — a serial listener that throws fails
+  // the turn.
+  ctx.on('agent/turn-stopping', (payload: { agent?: { session?: { id?: unknown } } }) => {
+    const id = String(payload?.agent?.session?.id ?? '')
+    if (id.length === 0) return
+    try {
+      runtime.turnReport.onTurnStopping(id)
+    } catch (error) {
+      debugLog('turn-report: threw', { sessionId: id, message: String(error) })
+      recordError(error)
+    }
+  }, GLOBAL)
   ctx.on('agent/disposed', (payload: { agent?: { session?: { id?: unknown } } }) => {
     const id = String(payload?.agent?.session?.id ?? '')
     if (id.length === 0) return

@@ -17,14 +17,10 @@ import { handback } from '../core/routing.ts'
 import type { Report, ReportKind, Attention, Input } from '../types.ts'
 import type { ToolDeps } from './router-tools.ts'
 import { resolveActingTaskId, losslessTool } from './router-tools.ts'
+import { anyObject, jsonOutput, parse, renderJson } from './tool-kit.ts'
 
 export type { ToolDeps } from './router-tools.ts'
 
-const anyObject: JsonSchemaNode = { type: 'object' }
-const jsonOutput: JsonSchemaNode = {}
-const renderJson = (_args: unknown, value: unknown) => [
-  { type: 'text' as const, text: JSON.stringify(value) },
-]
 
 const REPORT_KINDS = ['progress', 'waiting', 'ready', 'blocked', 'failed'] as const
 
@@ -37,8 +33,6 @@ const reportArgsSchema = z.object({
 })
 const handbackArgsSchema = z.object({ taskId: z.string(), inputId: z.string(), reason: z.string() })
 
-const parse = <S extends z.ZodType>(schema: S, args: unknown): z.infer<S> =>
-  schema.parse(args) as z.infer<S>
 
 export function makeWorkerTools(deps: ToolDeps): { defs: ToolDefinition[] } {
   const { store } = deps

@@ -45,14 +45,6 @@ export const en = strings(enJson)
 /** The Chinese dictionary — key-for-key identical to {@link en}. */
 export const zh = strings(zhJson)
 
-/**
- * Market card metadata (title + description), per locale.
- *
- * DSH reads this to render the plugin's entry in the plugin list; it is not a
- * panel string, so it lives outside the dictionaries.
- */
-export const marketMeta = { en: enJson.meta, zh: zhJson.meta }
-
 /** The dictionary key union. */
 export type PanelKey = StringKeys<typeof enJson>
 

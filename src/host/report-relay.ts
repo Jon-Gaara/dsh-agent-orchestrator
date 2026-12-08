@@ -44,6 +44,9 @@ import { debugLog } from '../core/debug.ts'
 const TERMINAL_KINDS: readonly ReportKind[] = ['ready', 'blocked', 'failed']
 
 /** Backoff defaults: 1 s → 5 s → 30 s → 5 min, then every 5 min, up to the cap. */
+/** Terminal keys kept for de-duplication (oldest evicted past this). */
+const NOTIFIED_LIMIT = 1024
+
 export const DEFAULT_RELAY_DELAYS_MS: readonly number[] = [1_000, 5_000, 30_000, 300_000]
 
 /** Delivery-retry settings (see `config.ts`). */
@@ -82,6 +85,13 @@ interface PendingDelivery {
 
 export class ReportRelay {
   /** Terminal `taskId:kind` keys already announced. */
+  /**
+   * Terminal keys already notified (`taskId:kind`).
+   *
+   * Bounded: a long-lived process would otherwise accumulate one entry per
+   * finished Task forever. Evicting the oldest only risks a duplicate
+   * notification for an ancient Task, which is far cheaper than unbounded growth.
+   */
   private readonly notified = new Set<string>()
   /** Notifications awaiting delivery, in submission order. */
   private readonly pending = new Map<string, PendingDelivery>()
@@ -118,6 +128,22 @@ export class ReportRelay {
     return Number.isFinite(configured) && (configured as number) > 0 ? (configured as number) : 10
   }
 
+  /**
+   * Record a terminal key, evicting the oldest once the cap is reached.
+   *
+   * @param key - the `taskId:kind` milestone that was notified.
+   */
+  private rememberNotified(key: string): void {
+    this.notified.add(key)
+    if (this.notified.size <= NOTIFIED_LIMIT) return
+    const excess = this.notified.size - NOTIFIED_LIMIT
+    let dropped = 0
+    for (const old of this.notified) {
+      if (dropped >= excess) break
+      this.notified.delete(old)
+      dropped++
+    }
+  }
   private sessionId(): string {
     return typeof this.routerSessionId === 'function' ? this.routerSessionId() : this.routerSessionId
   }
@@ -232,7 +258,7 @@ export class ReportRelay {
     delivery.cancelTimer = undefined
     // Only remove OUR entry: a newer delivery may hold the same key.
     if (this.pending.get(delivery.key) === delivery) this.pending.delete(delivery.key)
-    if (TERMINAL_KINDS.includes(delivery.kind)) this.notified.add(delivery.key)
+    if (TERMINAL_KINDS.includes(delivery.kind)) this.rememberNotified(delivery.key)
   }
 
   /** Queue the next attempt, or give up when the budget is spent. */
@@ -273,6 +299,6 @@ export class ReportRelay {
       return
     }
     await this.bridge.inject(sessionId, delivery.message)
-    if (terminal) this.notified.add(delivery.key)
+    if (terminal) this.rememberNotified(delivery.key)
   }
 }

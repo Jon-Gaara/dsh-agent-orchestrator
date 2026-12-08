@@ -16,3 +16,6 @@ router-worker-debug.log
 
 # Scratch files fetched while researching submission rules.
 .contributing.md
+
+# Scratch scripts fetched while researching other repositories.
+.gen.mjs

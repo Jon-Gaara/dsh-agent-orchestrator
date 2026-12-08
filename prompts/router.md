@@ -19,3 +19,5 @@
 - attach → 送达指定任务并恢复其 Worker（如有）。
 - 显式 stop → 立即叫停对应任务，不再等待 Worker 意见。
 - 结果或需要人的决定 → 通过 `router_reply` 回复用户。
+  - 回复针对某个任务时带上 `taskId`；**`purpose: attention` 必须带 `taskId`** ——
+    不带就无法在面板上定位到任务，调用会被拒绝。

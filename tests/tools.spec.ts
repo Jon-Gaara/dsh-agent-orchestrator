@@ -209,9 +209,12 @@ describe('router_reply', () => {
 
   it('passes humanAction through as structured question', async () => {
     const store = new TaskStore()
+    const task = store.createTask({ text: 'x', ref: 'r-env' }, 'general')
     const deps = makeTestDeps(store)
     const { router_reply } = defsOf(deps, makeRouterTools)
+    // `attention` names the Task it is about (spec §9.1).
     const out: any = await router_reply.execute({
+      taskId: task.id,
       purpose: 'attention',
       text: 'need input',
       humanAction: { question: 'which env?', options: ['staging', 'prod'] },
@@ -221,9 +224,11 @@ describe('router_reply', () => {
 
   it('injects a JSON envelope carrying purpose and humanAction', async () => {
     const store = new TaskStore()
+    const task = store.createTask({ text: 'x', ref: 'r-env2' }, 'general')
     const deps = makeTestDeps(store)
     const { router_reply } = defsOf(deps, makeRouterTools)
     await router_reply.execute({
+      taskId: task.id,
       purpose: 'attention',
       text: 'need input',
       humanAction: { question: 'which env?', options: ['staging', 'prod'] },
@@ -611,5 +616,53 @@ describe('caller scope is fail-closed', () => {
 
     const result = await defs.router_read.execute({ resource: 'tasks' }, exec2) as { tasks: unknown[] }
     expect(result.tasks).toHaveLength(1)
+  })
+})
+
+describe('router_reply task anchoring (spec §9.1)', () => {
+  // A question nobody can attach to a Task cannot be acted on from the panel.
+  it('refuses an attention reply with no taskId', async () => {
+    const store = new TaskStore()
+    const defs = defsOf(makeTestDeps(store), makeRouterTools)
+    const result = await defs.router_reply.execute(
+      { purpose: 'attention', text: '用哪个配色？' }, exec) as { refused?: boolean; reason?: string }
+    expect(result.refused).toBe(true)
+    expect(result.reason).toMatch(/requires taskId/)
+  })
+
+  it('refuses a reply that names a task that does not exist', async () => {
+    const store = new TaskStore()
+    const defs = defsOf(makeTestDeps(store), makeRouterTools)
+    const result = await defs.router_reply.execute(
+      { taskId: 'task-nope', purpose: 'answer', text: '好' }, exec) as { refused?: boolean }
+    expect(result.refused).toBe(true)
+  })
+
+  it('carries taskId into the injected envelope', async () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'x', ref: 'r-reply' }, 'general')
+    const deps = makeTestDeps(store)
+    const defs = defsOf(deps, makeRouterTools)
+
+    const result = await defs.router_reply.execute(
+      { taskId: t.id, purpose: 'attention', text: '用哪个配色？', humanAction: { question: '配色？' } },
+      exec,
+    ) as { replied?: boolean; taskId?: string }
+
+    expect(result.replied).toBe(true)
+    expect(result.taskId).toBe(t.id)
+    const [, payload] = (deps.bridge.inject as any).mock.calls[0]
+    const envelope = JSON.parse(payload)
+    expect(envelope.taskId).toBe(t.id)
+    expect(envelope.purpose).toBe('attention')
+    expect(envelope.humanAction.question).toBe('配色？')
+  })
+
+  it('still accepts a reply with no task (acknowledgement of a batch)', async () => {
+    const store = new TaskStore()
+    const defs = defsOf(makeTestDeps(store), makeRouterTools)
+    const result = await defs.router_reply.execute(
+      { purpose: 'acknowledgement', text: '收到' }, exec) as { replied?: boolean }
+    expect(result.replied).toBe(true)
   })
 })

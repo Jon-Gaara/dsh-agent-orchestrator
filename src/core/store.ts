@@ -56,6 +56,18 @@ const REPORT_STATE: Partial<Record<ReportKind, TaskState>> = {
 const TERMINAL: readonly TaskState[] = ['stopped']
 
 /**
+ * States in which the Task is no longer WORKING.
+ *
+ * Deliberately wider than TERMINAL: `ready` / `blocked` / `failed` can all be
+ * revived (attach, a follow-up), but until that happens the Task has stopped,
+ * which is what `ended.at` records.
+ *
+ * The distinction was the bug behind a finished Task elapsed time growing
+ * forever: only `stopped` set `ended`, so the panel fell back to `now`.
+ */
+const FINISHED: readonly TaskState[] = ['ready', 'blocked', 'failed', 'stopped']
+
+/**
  * States in which a Task still owns live work.
  *
  * Removing one would drop a Worker whose session is still running, so removal
@@ -180,8 +192,11 @@ export class TaskStore {
     const now = Date.now()
     t.state = state
     t.updatedAt = now
-    if (TERMINAL.includes(state)) {
+    if (FINISHED.includes(state)) {
       t.ended = { at: now, by, reason, outcome: state }
+    } else {
+      // A revived Task is working again: its stop time no longer applies.
+      t.ended = undefined
     }
     if (state === 'stopped' && by === 'human') t.stoppedByHuman = true
     this.persist()

@@ -148,7 +148,9 @@ describe('plugin entry', () => {
     const task = persisted(kv).tasks.find((x: any) => x.id === t.id)!
     // No worker session to confirm → blocked (spec §11 简单恢复).
     expect(task.state).toBe('blocked')
-    expect(task.ended).toBeUndefined()
+    // Blocked means the work STOPPED, so it records when — while staying
+    // revivable (no human stop, and the ended marker clears on revival).
+    expect(task.ended?.outcome).toBe('blocked')
     expect(task.stoppedByHuman).toBe(false)
   })
 
@@ -850,5 +852,42 @@ describe('report relay retry, wired through the plugin', () => {
       // The queued delivery is retired once it lands.
       expect(runtime.relay.pendingCount).toBe(0)
     })
+  })
+})
+
+describe('spec §11: a turn that ends without a report', () => {
+  // The module has its own unit tests; this one proves the ENTRY subscribes the
+  // event and reaches it. The listener is serial, so a throw here would fail the
+  // turn — it must be contained.
+  it('asks the worker for a report through the real activation', async () => {
+    const fake = makeTestCtx()
+    await plugin.apply(fake.ctx, {}, { onRuntime: (r) => { fake.ctx.__runtime = r } })
+    const runtime = fake.runtime()!
+
+    const task = runtime.store.createTask({ text: 'x', ref: 'r-turn' }, 'general')
+    runtime.store.transition(task.id, 'running', 'router')
+    task.assignments.length = 0
+    task.assignments.push({ id: 'a', taskId: task.id, state: 'running', workerSessionId: 'worker-turn' } as never)
+
+    const prompts = (fake.ctx.sessionController.prompt as any).mock.calls.length
+    fake.ctx.__listeners.get('agent/turn-stopping')?.forEach((fn: any) =>
+      fn({ agent: { session: { id: 'worker-turn' } }, turn: 1 }))
+
+    // The ask is an injection into that worker session.
+    await vi.waitFor(() => {
+      expect((fake.ctx.sessionController.prompt as any).mock.calls.length).toBeGreaterThan(prompts)
+    })
+    expect(runtime.store.getTask(task.id)!.state).toBe('running')
+  })
+
+  it('does not disturb the turn when the handler fails internally', async () => {
+    const fake = makeTestCtx()
+    await plugin.apply(fake.ctx, {}, { onRuntime: (r) => { fake.ctx.__runtime = r } })
+    // No task owns this session, so the watcher ignores it; the point is that the
+    // serial listener completes without throwing either way.
+    expect(() => {
+      fake.ctx.__listeners.get('agent/turn-stopping')?.forEach((fn: any) =>
+        fn({ agent: { session: { id: 'nobody' } }, turn: 1 }))
+    }).not.toThrow()
   })
 })

@@ -48,6 +48,7 @@ import type {
 import type { SessionId as HostSessionId } from '@deepseek-ai/dsh-session'
 import { randomBytes } from 'node:crypto'
 import { debugLog } from '../core/debug.ts'
+import { describeError } from '../core/errors.ts'
 
 /**
  * Public session identity, kept as a plain `string` by this plugin's contract
@@ -105,18 +106,6 @@ export const rememberInjectedRequest = (requestId: string): void => {
  */
 const asHostSessionId = (sessionId: SessionId): HostSessionId => sessionId as HostSessionId
 
-/** Turn any thrown/returned Host failure into a readable message. */
-const describeFailure = (error: unknown): string => {
-  if (error instanceof Error) return error.message
-  if (error && typeof error === 'object' && typeof (error as { message?: unknown }).message === 'string') {
-    return (error as { message: string }).message
-  }
-  try {
-    return JSON.stringify(error)
-  } catch {
-    return String(error)
-  }
-}
 
 export class SessionBridge {
   constructor(private readonly ctx: Context) {}
@@ -334,7 +323,7 @@ export class SessionBridge {
       result && typeof result === 'object' && 'error' in result ? result.error : result
     throw new Error(
       `SessionBridge.resolveAgent: could not resolve an Agent for session "${sessionId}": ` +
-        describeFailure(failure),
+        describeError(failure),
     )
   }
 }

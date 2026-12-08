@@ -31,6 +31,7 @@ import type { PluginConfig } from '../config.ts'
 import type { SessionBridge } from './session-bridge.ts'
 import type { WorkerManager } from './worker-manager.ts'
 import type { ReportRelay } from './report-relay.ts'
+import { anyObject, jsonOutput, parse, renderJson } from './tool-kit.ts'
 
 export interface ToolDeps {
   store: TaskStore
@@ -62,11 +63,6 @@ export interface ToolDeps {
   onError?: (error: unknown) => void
 }
 
-const anyObject: JsonSchemaNode = { type: 'object' }
-const jsonOutput: JsonSchemaNode = {}
-const renderJson = (_args: unknown, value: unknown) => [
-  { type: 'text' as const, text: JSON.stringify(value) },
-]
 
 /**
  * The item shape the model is TOLD to produce.
@@ -125,13 +121,19 @@ const readArgsSchema = z.object({
   id: z.string().optional(),
 })
 const replyArgsSchema = z.object({
+  /**
+   * The Task this reply is about (spec §9.1).
+   *
+   * Optional for compatibility with replies that are not about one Task, but
+   * REQUIRED for `attention`: a question nobody can attach to a Task cannot be
+   * acted on from the panel.
+   */
+  taskId: z.string().min(1).optional(),
   purpose: z.enum(['acknowledgement', 'answer', 'result', 'attention']),
   text: z.string().min(1),
   humanAction: z.record(z.string(), z.unknown()).optional(),
 })
 
-const parse = <S extends z.ZodType>(schema: S, args: unknown): z.infer<S> =>
-  schema.parse(args) as z.infer<S>
 
 /** Resolve the Router session id from a value or a late-bound reader. */
 export const resolveRouterSessionId = (value: string | (() => string)): string =>
@@ -316,6 +318,10 @@ export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
     parameters: {
       type: 'object',
       properties: {
+        taskId: {
+          type: 'string',
+          description: 'The task this reply is about; required for purpose=attention.',
+        },
         purpose: { type: 'string', enum: ['acknowledgement', 'answer', 'result', 'attention'] },
         text: { type: 'string' },
         humanAction: anyObject,
@@ -324,7 +330,21 @@ export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
     },
     output: { schema: jsonOutput, render: renderJson },
     async execute(args) {
-      const { purpose, text, humanAction } = parse(replyArgsSchema, args)
+      const { taskId, purpose, text, humanAction } = parse(replyArgsSchema, args)
+      // An `attention` reply IS a question about one Task, and the panel acts
+      // on it per Task. Without the anchor the user sees a question they cannot
+      // connect to a row, so the call is refused rather than delivered blind.
+      if (purpose === 'attention' && taskId === undefined) {
+        return {
+          replied: false,
+          refused: true,
+          reason: 'purpose=attention requires taskId: a question must name the task it is about',
+          purpose,
+        }
+      }
+      if (taskId !== undefined && store.getTask(taskId) === undefined) {
+        return { replied: false, refused: true, reason: `task ${taskId} not found`, purpose }
+      }
       // The Router session is learned at `agent/created` time; before it is
       // identified there is nowhere to reply to. Refuse cleanly (a structured
       // refusal, not a throw into the model) instead of injecting into `''`.
@@ -346,9 +366,15 @@ export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
         type: 'router-reply',
         purpose,
         text,
+        ...(taskId === undefined ? {} : { taskId }),
         ...(humanAction ? { humanAction } : {}),
       }))
-      return { replied: true, purpose, ...(humanAction ? { humanAction } : {}) }
+      return {
+        replied: true,
+        purpose,
+        ...(taskId === undefined ? {} : { taskId }),
+        ...(humanAction ? { humanAction } : {}),
+      }
     },
   }
 

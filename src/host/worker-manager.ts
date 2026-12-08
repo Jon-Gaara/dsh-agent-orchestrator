@@ -37,6 +37,7 @@ import { TaskStore, TaskTerminalError } from '../core/store.ts'
 import type { WorkerSlots } from '../core/slots.ts'
 import type { SessionBridge, SessionId } from './session-bridge.ts'
 import { buildAssignment } from './prompts.ts'
+import { describeError, toError } from '../core/errors.ts'
 
 /** The exact dependency bag Tasks 7/8 and `router-tools` construct. */
 export interface WorkerManagerDeps {
@@ -64,20 +65,6 @@ export interface WorkerManagerDeps {
 /** Invoked after a slot was actually released (Task 8 drains the queue here). */
 export type SlotFreeListener = () => void
 
-const describe = (error: unknown): string => {
-  if (error instanceof Error) return error.message
-  if (error && typeof error === 'object' && typeof (error as { message?: unknown }).message === 'string') {
-    return (error as { message: string }).message
-  }
-  try {
-    return JSON.stringify(error)
-  } catch {
-    return String(error)
-  }
-}
-
-const toError = (error: unknown): Error =>
-  error instanceof Error ? error : new Error(describe(error) || 'worker launch failed')
 
 const sleep = (ms: number): Promise<void> =>
   new Promise<void>((resolve) => { setTimeout(resolve, Math.max(0, ms)) })

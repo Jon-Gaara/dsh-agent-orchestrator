@@ -19,8 +19,10 @@ describe('restart recovery', () => {
 
     const task = persisted(kv).tasks.find((x: any) => x.id === t.id)!
     expect(task.state).toBe('blocked')
-    // Blocked is recoverable and NOT a human stop: no `ended`, no `stoppedByHuman`.
-    expect(task.ended).toBeUndefined()
+    // Blocked is recoverable and NOT a human stop. It DOES record when the work
+    // stopped (`ended` drives the panel's duration), and that marker clears if
+    // the task is revived.
+    expect(task.ended?.outcome).toBe('blocked')
     expect(task.stoppedByHuman).toBe(false)
     vi.restoreAllMocks()
   })
