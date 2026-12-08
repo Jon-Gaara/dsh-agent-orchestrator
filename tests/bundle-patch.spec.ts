@@ -28,11 +28,15 @@ describe('cordis.patch.yml', () => {
     expect(patch).not.toContain('name: dsh-agent-orchestrator/client')
   })
 
-  it('gives the router no write tools and 5s shell/job waits', () => {
-    expect(routerBlock).toContain('write: false')
-    expect(routerBlock).toContain('edit: false')
-    expect(routerBlock).toContain('timeoutMs: 5000')
-    expect(routerBlock).toContain('waitTimeoutMs: 5000')
+  // The Router used to ship `tool-fs` (read-only) and `shell`, which is enough
+  // for a model to do the work ITSELF: a real session with this preset ran 37
+  // tool calls (read / pwsh / skill) and never called router_route. The split
+  // has to be structural, so the preset carries no execution tool at all.
+  it('gives the router no execution tools whatsoever', () => {
+    for (const forbidden of ['id: shell', 'id: tool-fs', 'id: tool-jobs', 'id: tool-skill', 'id: skill-filesystem']) {
+      expect(routerBlock, `router preset must not contain "${forbidden}"`).not.toContain(forbidden)
+    }
+    // What it keeps: instructions, time, context management.
     expect(routerBlock).toContain('maxBytes: 65536')
     expect(routerBlock).toContain('thresholdChars: 8192')
     expect(routerBlock).toContain('headChars: 4096')
