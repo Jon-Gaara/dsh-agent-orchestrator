@@ -1,6 +1,6 @@
 {
   "name": "dsh-agent-orchestrator",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Router/Worker super-agent orchestration for DeepSeek Harness: a routing session dispatches tasks to isolated worker sessions that report back through structured reports.",
   "license": "MIT",
   "author": "Jon-Gaara",
