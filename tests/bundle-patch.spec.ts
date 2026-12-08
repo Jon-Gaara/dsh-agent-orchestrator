@@ -1,7 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 
+// Normalise line endings: git checks this file out as CRLF on Windows, and a
+// plain split on "id: ...\n" then finds nothing. The suite reported ZERO
+// tests instead of failing, so the preset went unguarded for a while.
 const patch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
+  .replace(/\r\n/g, '\n')
 
 // Split the patch text at the two preset blocks so absence-assertions are
 // scoped to the right preset and not polluted by the other one's rows.
