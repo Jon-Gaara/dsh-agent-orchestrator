@@ -67,6 +67,9 @@ describe('Watchdog: silent Worker recovery', () => {
     expect(h.cancel).toHaveBeenCalledWith('sess-1')
     expect(h.complete).toHaveBeenCalledWith(taskId)
     expect(h.store.getTask(taskId)!.state).toBe('blocked')
+    // The verdict is recorded as the WATCHDOG's, not the Worker's: storing it
+    // as a worker report made the panel show a `blocked` the Worker never sent.
+    expect(h.store.getTask(taskId)!.ended?.by).toBe('watchdog')
     expect(h.store.getTask(taskId)!.latestReport?.summary).toMatch(/silent/i)
     // The action also carries how long it had been silent; assert the part
     // that identifies the decision, not the exact millisecond.

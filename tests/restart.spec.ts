@@ -23,6 +23,11 @@ describe('restart recovery', () => {
     // stopped (`ended` drives the panel's duration), and that marker clears if
     // the task is revived.
     expect(task.ended?.outcome).toBe('blocked')
+    // The reason distinguishes "the session went away" from "it never launched":
+    // they looked identical before, and an unstarted Task read like a lost one.
+    expect(task.ended?.by).toBe('host')
+    expect(task.ended?.reason).toMatch(/no longer exists|never completed|owns no worker session/)
+    expect(task.stoppedByHuman).toBe(false)
     expect(task.stoppedByHuman).toBe(false)
     vi.restoreAllMocks()
   })

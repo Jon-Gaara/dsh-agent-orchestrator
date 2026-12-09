@@ -183,7 +183,7 @@ export class Watchdog {
             'This task is running but owns no Worker session (its launch never completed), ' +
             'so nothing can make progress. Attach to retry it, or stop the task.',
           producedAt: now,
-        })
+        }, 'watchdog')
       } catch (error) {
         this.deps.onError?.(error)
       }
@@ -230,7 +230,7 @@ export class Watchdog {
           : (`Worker silent for ${Math.round(silentMs / 60000)} min; the Watchdog cancelled its turn ` +
             'and released the slot. Attach to revive it, or stop the task.'),
         producedAt: now,
-      })
+      }, 'watchdog')
     } catch (error) {
       this.deps.onError?.(error)
       debugLog('watchdog: recording the silence failed', { taskId: task.id, message: String(error) })

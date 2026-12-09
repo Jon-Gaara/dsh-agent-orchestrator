@@ -223,7 +223,16 @@ export class TaskStore {
    * (the Worker asked a question), `ready`/`blocked`/`failed` are finished but
    * revivable, and `progress` leaves the state alone.
    */
-  setReport(taskId: string, report: Report): void {
+  /**
+   * Record a report and apply the state it implies.
+   *
+   * @param taskId - the Task the report is about.
+   * @param report - what was reported.
+   * @param by - who reported. The Watchdog writes reports too, and storing its
+   *   verdict as `worker` made the panel show a human-looking `blocked` that the
+   *   Worker never sent (session 69fac36c3b read exactly like that).
+   */
+  setReport(taskId: string, report: Report, by = 'worker'): void {
     const t = this.assertNotTerminal(taskId)
     t.latestReport = report
     const next = REPORT_STATE[report.kind]
@@ -231,7 +240,7 @@ export class TaskStore {
     // and a late report must not resurrect or rewrite a stopped Task.
     if (next !== undefined && next !== t.state && !t.stoppedByHuman) {
       if (ALLOWED[t.state].includes(next)) {
-        this.transition(taskId, next, 'worker', `report: ${report.kind}`)
+        this.transition(taskId, next, by, `report: ${report.kind}`)
         return
       }
     }

@@ -1065,8 +1065,13 @@ export async function apply(
       }
     }
     if (!alive) {
+      // Two different situations, and reporting them the same way is how a Task
+      // that never launched looked identical to one whose session went away.
+      const reason = sessionId === undefined
+        ? 'launch never completed: this task owns no worker session'
+        : 'its worker session no longer exists'
       try {
-        store.transition(task.id, 'blocked', 'host', 'worker session not found after restart')
+        store.transition(task.id, 'blocked', 'host', reason)
       } catch {
         // A Task stopped mid-reconcile (叫停优先) is already terminal; leaving
         // it alone is correct and must not abort the recovery loop.
