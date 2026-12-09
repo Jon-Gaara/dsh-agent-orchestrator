@@ -1,5 +1,8 @@
 {
   "panel.title": "Super Agent",
+  "panel.notify": "任务结束时通知",
+  "panel.notifyHint": "任务结束时弹出桌面通知；不开启就完全静默。",
+  "panel.notifyBlocked": "浏览器已拒绝通知权限。请在站点设置里允许通知后重试。",
   "panel.running": "运行中",
   "panel.slotsLabel": "正在工作的 Worker 槽位",
   "panel.queued": "排队中",

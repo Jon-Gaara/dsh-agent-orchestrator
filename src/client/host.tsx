@@ -14,6 +14,7 @@
  * screen.
  */
 import { react } from './react.ts'
+import { notificationStatus, setNotificationsEnabled } from './notify.ts'
 import { Panel, type PanelActions, type PanelTaskLike } from './panel.tsx'
 import type { PanelKey } from './locale.ts'
 import type { PanelSnapshot } from '../types.ts'
@@ -169,6 +170,13 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
     },
   }
 
+  // Notifications are opt-in and remembered across reloads; the container owns
+  // the state because Panel is a pure component.
+  const [notify, setNotify] = R.useState(notificationStatus())
+  const toggleNotify = (on: boolean): void => {
+    void setNotificationsEnabled(on).then(setNotify)
+  }
+
   return h(Panel, {
     snapshot,
     actions,
@@ -176,6 +184,8 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
     reports,
     offline,
     selectedTaskId,
+    notify,
+    onToggleNotify: toggleNotify,
     ...(props.t !== undefined ? { t: props.t } : {}),
   }) as ReactElement
 }

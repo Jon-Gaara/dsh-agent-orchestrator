@@ -1,5 +1,8 @@
 {
   "panel.title": "Super Agent",
+  "panel.notify": "Notify when a task ends",
+  "panel.notifyHint": "Desktop notification when a Task finishes; completely silent unless you enable it.",
+  "panel.notifyBlocked": "The browser blocked notifications. Allow them for this page, then try again.",
   "panel.running": "Running",
   "panel.slotsLabel": "Worker slots in use",
   "panel.queued": "Queued",

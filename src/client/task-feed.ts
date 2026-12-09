@@ -10,6 +10,7 @@
  */
 import type { PanelSnapshot } from '../types.ts'
 import { snapshot as fetchSnapshot } from './api.ts'
+import { observeSnapshot } from './notify.ts'
 import type { RemoteContext } from './api.ts'
 
 type Listener = () => void
@@ -23,6 +24,15 @@ const POLL_MS = 5_000
 /** Publish a snapshot and notify every subscriber. */
 const publish = (next: PanelSnapshot | null): void => {
   current = next
+  // Desktop notifications hang off the shared feed rather than the panel, so a
+  // finished Task is announced even when the panel is closed.
+  if (next !== null) {
+    try {
+      observeSnapshot(next)
+    } catch {
+      // A notification must never break the data path.
+    }
+  }
   for (const listener of listeners) {
     try {
       listener()

@@ -15,6 +15,7 @@ import type { ReactElement } from 'react'
 import { react } from './react.ts'
 import { en, zh, type PanelKey } from './locale.ts'
 import type { PanelSnapshot, PanelTask } from '../types.ts'
+import { notificationStatus, type NotificationStatus } from './notify.ts'
 
 /**
  * Install the React instance the panel renders with.
@@ -130,6 +131,13 @@ export interface PanelProps {
   snapshot: PanelSnapshot
   /** The four row actions. */
   actions: PanelActions
+  /**
+   * Desktop-notification state, owned by the container (this component has no
+   * hooks). `unsupported` hides the switch entirely.
+   */
+  notify?: NotificationStatus
+  /** Called when the user flips the switch; the container persists the answer. */
+  onToggleNotify?: (on: boolean) => void
   /** The translate function; falls back to the bundled Chinese dictionary. */
   t?: (key: PanelKey) => string
   /**
@@ -168,11 +176,13 @@ export interface PanelProps {
  */
 export function Panel(props: PanelProps): ReactElement {
   const h = react().createElement
+  const notifyStatus = props.notify ?? notificationStatus()
   const t = props.t ?? ((key: PanelKey) => fallback[key] ?? key)
   const { snapshot, actions } = props
   const sources = props.sources ?? {}
   const reports = props.reports ?? {}
   const tasks = orderTasks(snapshot.tasks as PanelTaskLike[])
+
 
   // An action that cannot apply must SAY so instead of looking clickable: a
   // stopped Task is terminal, so both "stop it" and "target it" are no-ops.
@@ -394,6 +404,23 @@ export function Panel(props: PanelProps): ReactElement {
     ),
     // A row whose Worker session can never be opened is dead weight: offer the
     // bulk cleanup exactly when such a row exists.
+    notifyStatus === 'unsupported'
+      ? null
+      : h(
+          'div',
+          { key: 'notify', className: 'dsrw-notify' },
+          h('label', { className: 'dsrw-notify-label' },
+            h('input', {
+              type: 'checkbox',
+              checked: notifyStatus === 'on',
+              disabled: notifyStatus === 'blocked',
+              title: notifyStatus === 'blocked' ? t('panel.notifyBlocked') : t('panel.notifyHint'),
+              onChange: (event: { target: { checked: boolean } }) => {
+                props.onToggleNotify?.(event.target.checked)
+              },
+            }),
+            ` ${t('panel.notify')}`),
+        ),
     unopenableCount > 0
       ? h(
           'div',

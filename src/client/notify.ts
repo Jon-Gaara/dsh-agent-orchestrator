@@ -1,0 +1,149 @@
+/**
+ * Desktop notifications for finished Tasks.
+ *
+ * The Router session is the only channel that can wake the Router MODEL, and
+ * anything injected there lands in the user's transcript. This is the other
+ * direction: the person gets told, the conversation stays clean.
+ *
+ * Off by default and opt-in through the panel. Turning it on is also the moment
+ * to ask the browser for permission — asking on load would be a prompt nobody
+ * requested.
+ *
+ * Deliberately free of framework code so the state machine is testable: the
+ * panel calls {@link observeSnapshot} with each poll result and renders
+ * {@link notificationStatus} / {@link setNotificationsEnabled}.
+ */
+import type { PanelSnapshot, PanelTask } from '../types.ts'
+
+/** Settings key in `localStorage`; absent means "off". */
+export const STORAGE_KEY = 'dsrw-notify-finished'
+
+/** Task states worth telling someone about while the window is in the background. */
+const ANNOUNCED = new Set(['ready', 'blocked', 'failed'])
+
+/** What the panel needs to render the switch. */
+export type NotificationStatus =
+  | 'off'
+  | 'on'
+  | 'blocked'
+  | 'unsupported'
+
+/**
+ * Where notifications stand.
+ *
+ * `blocked` means the user turned it on but the browser refused permission; the
+ * panel shows that instead of a switch that looks on and does nothing.
+ */
+export const notificationStatus = (): NotificationStatus => {
+  if (typeof window === 'undefined' || typeof window.Notification === 'function' === false) return 'unsupported'
+  if (readEnabled() === false) return 'off'
+  return window.Notification.permission === 'granted' ? 'on' : 'blocked'
+}
+
+/** Whether the user has switched it on. */
+export const isNotificationsEnabled = (): boolean => readEnabled()
+
+const readEnabled = (): boolean => {
+  try {
+    return window.localStorage.getItem(STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Turn notifications on or off.
+ *
+ * Turning on asks for permission when it is still undecided; the answer is what
+ * lands in the stored flag, so a refusal is not remembered as "on".
+ *
+ * @param on - the requested state.
+ * @returns the resulting status.
+ */
+export const setNotificationsEnabled = async (on: boolean): Promise<NotificationStatus> => {
+  if (on === false) {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, '0')
+    } catch {
+      // A blocked storage write only costs persistence, not correctness.
+    }
+    return 'off'
+  }
+  if (typeof window === 'undefined' || typeof window.Notification !== 'function') return 'unsupported'
+  let permission = window.Notification.permission
+  if (permission === 'default') permission = await window.Notification.requestPermission()
+  if (permission !== 'granted') return 'blocked'
+  try {
+    window.localStorage.setItem(STORAGE_KEY, '1')
+  } catch {
+    // Same as above.
+  }
+  return 'on'
+}
+
+/** Last state seen per Task, so a transition can be detected. */
+let previous = new Map<string, string>()
+
+/** Skip the very first snapshot: every Task in it is "new" only because we just started. */
+let primed = false
+
+/**
+ * Compare a snapshot against the previous one and announce newly finished Tasks.
+ *
+ * @param snapshot - the newest poll result.
+ */
+export const observeSnapshot = (snapshot: PanelSnapshot): void => {
+  const next = new Map<string, string>()
+  for (const task of snapshot.tasks) next.set(task.id, task.state)
+
+  if (!primed) {
+    previous = next
+    primed = true
+    return
+  }
+
+  if (notificationStatus() !== 'on') {
+    previous = next
+    return
+  }
+
+  for (const task of snapshot.tasks) {
+    const before = previous.get(task.id)
+    if (before === undefined || before === task.state) continue
+    // Only a transition INTO a finished state is worth a notification; a Task
+    // moving between in-flight states is noise.
+    if (!ANNOUNCED.has(task.state) || ANNOUNCED.has(before)) continue
+    announce(task)
+  }
+  previous = next
+}
+
+/** Forget what was seen (the panel unmounted). */
+export const resetObserver = (): void => {
+  previous = new Map()
+  primed = false
+}
+
+/**
+ * Show one notification.
+ *
+ * Failures are swallowed: a browser that refuses to display one must not break
+ * the poll loop that called us.
+ *
+ * @param task - the Task that finished.
+ */
+const announce = (task: PanelTask): void => {
+  try {
+    const label: Record<string, string> = {
+      ready: '任务完成',
+      blocked: '任务受阻',
+      failed: '任务失败',
+    }
+    const title = `${label[task.state] ?? '任务结束'} · ${task.id}`
+    const summary = (task.summary ?? '').trim()
+    const body = summary.length > 0 ? summary : `${task.state} · 用时 ${Math.round(task.elapsedMs / 1000)}s`
+    new window.Notification(title, { body, tag: task.id })
+  } catch {
+    // Notifications are a courtesy; never let one break the data path.
+  }
+}

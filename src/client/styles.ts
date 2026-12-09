@@ -412,6 +412,28 @@ export const PANEL_CSS = `/*
 
 /* Bulk cleanup sits between the title and the metric strip: a quiet row that
    only exists while there is a dead task to remove. */
+/* Opt-in desktop notifications. Off by default and deliberately quiet: muted
+   text, no colour, so it reads as a setting rather than a call to action. */
+.dsrw-notify {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.8em;
+  opacity: 0.75;
+}
+
+.dsrw-notify-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  cursor: pointer;
+}
+
+.dsrw-notify input[disabled] + * ,
+.dsrw-notify input[disabled] {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
 .dsrw-prune {
   display: flex;
   justify-content: flex-end;
