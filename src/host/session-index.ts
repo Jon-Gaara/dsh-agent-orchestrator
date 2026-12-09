@@ -113,3 +113,28 @@ export const createOpenableSessionIndex = (ctx: Context): (() => Promise<Readonl
 
 /** @deprecated Use {@link createOpenableSessionIndex}; kept for the older tests. */
 export const createStoredSessionIndex = createOpenableSessionIndex
+
+/**
+ * The Task a stored Session belongs to, from its header alone.
+ *
+ * Two shapes, because the launch strategy changed: a Session created before
+ * the workspace-root change has `<root>/tasks/<taskId>` for a cwd, and every
+ * Session created since carries the Task id in its TITLE (the cwd is the
+ * workspace root, so the GUI groups it instead of showing "ungrouped").
+ *
+ * Matching only the old cwd shape is what left `task-ff34af0fe1` pointing at
+ * a Session that existed the whole time.
+ *
+ * @param header - the stored Session header.
+ * @returns the Task id, or undefined when this Session is not a Worker one.
+ */
+export const matchTaskFromSessionHeader = (
+  header: { cwd?: unknown; title?: unknown } | undefined,
+): string | undefined => {
+  const cwd = typeof header?.cwd === 'string' ? header.cwd : ''
+  const fromCwd = /[\\/]tasks[\\/](task-[A-Za-z0-9]+)$/.exec(cwd)
+  if (fromCwd !== null) return fromCwd[1]
+  const title = typeof header?.title === 'string' ? header.title : ''
+  const fromTitle = /(task-[A-Za-z0-9]+)/.exec(title)
+  return fromTitle?.[1]
+}

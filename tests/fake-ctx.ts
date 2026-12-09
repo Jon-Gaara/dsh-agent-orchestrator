@@ -32,6 +32,8 @@ export const makeTestCtx = (opts: {
   kv?: Map<string, unknown>
   cfg?: Partial<PluginConfig>
   presets?: Map<string, string>
+  /** Stored sessions the persistence service reports (restart recovery reads these). */
+  sessions?: readonly { header?: Record<string, unknown> }[]
 } = {}) => {
   const cfg = testCfg(opts.cfg)
   const disposers: Array<() => unknown> = []
@@ -155,6 +157,11 @@ export const makeTestCtx = (opts: {
       create: vi.fn(async (request: any) => ({ sessionId: `sess-${request.agentPreset ?? 'x'}` })),
       prompt: vi.fn(async (_request: any, _signal: AbortSignal) => ({ accepted: true })),
       cancel: vi.fn(() => ({ accepted: true })),
+    },
+    // Restart recovery lists stored sessions to relink a Task whose assignment
+    // lost its worker-session id.
+    sessionPersistence: {
+      list: vi.fn(async () => opts.sessions ?? []),
     },
     // Test-only seams: read by the spec, never by the plugin.
     __kv: kv,

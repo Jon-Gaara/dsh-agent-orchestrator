@@ -777,3 +777,42 @@ describe('worker session title', () => {
     expect(call[1].endsWith('…')).toBe(true)
   })
 })
+
+describe('a launch cancelled before it attaches', () => {
+  // The Worker Session is created before the assignment link exists. A stop that
+  // lands in that window used to cancel the Session and throw the link away —
+  // leaving a Task that says "never launched" while the conversation sits in the
+  // sidebar. task-ff34af0fe1 was exactly that.
+  it('records the session it had to cancel', async () => {
+    const store = new TaskStore()
+    const slots = new WorkerSlots(1)
+    const bridge = {
+      createWorkerSession: vi.fn(async () => 'sess-raced'),
+      rename: vi.fn(async () => {}),
+      cancel: vi.fn(() => ({ accepted: true })),
+      prompt: vi.fn(async () => ({ accepted: true })),
+    }
+    const manager = new WorkerManager({
+      ctx: { workingDirectory: { defaultDirectory: process.cwd() } } as unknown as Context,
+      store, slots, bridge: bridge as unknown as SessionBridge,
+      config: {
+        maxWorkers: 1, workerPreset: 'w', routerPreset: 'r', roleMap: {},
+        retry: { baseMs: 0, maxMs: 0, attempts: 1 },
+      } as never,
+      onError: () => {},
+    } as never)
+
+    const task = store.createTask({ text: 'x', ref: 'r-race' }, 'general')
+    // The Task becomes terminal while the Host is creating the Session.
+    bridge.createWorkerSession.mockImplementation(async () => {
+      store.transition(task.id, 'stopped', 'human')
+      return 'sess-raced'
+    })
+
+    await manager.launch(task.id)
+
+    const assignment = store.getTask(task.id)!.assignments[0]
+    expect(assignment?.workerSessionId, 'the cancelled session is still recorded').toBe('sess-raced')
+    expect(assignment?.state).toBe('ended')
+  })
+})

@@ -254,9 +254,17 @@ export class WorkerManager {
     if (outcome.kind === 'launched') return
 
     if (outcome.kind === 'stopped') {
-      // stop() already cancelled the Session (if any) and released the slot;
-      // here we only drop the assignment link so the Task stays clean.
-      if (outcome.sessionId !== undefined) this.detachSession(task)
+      // The Session EXISTS on disk even though the run was cancelled — cancelling
+      // interrupts a turn, it does not delete anything. Dropping the link left the
+      // Task claiming it never launched while the conversation sat in the sidebar
+      // (task-ff34af0fe1). Record it as `ended`: `sessionOf()` ignores an ended
+      // assignment, so nothing is delivered to it, but the panel can open it.
+      const assignment = task.assignments[0]
+      if (assignment !== undefined && outcome.sessionId !== undefined) {
+        assignment.workerSessionId = outcome.sessionId
+        assignment.state = 'ended'
+        assignment.endedAt ??= Date.now()
+      }
       this.releaseSlot(taskId)
       return
     }
@@ -320,7 +328,11 @@ export class WorkerManager {
           // assignment link does not exist yet, so cancel the fresh one here.
           if (this.store.isTerminal(taskId)) {
             this.cancelQuietly(created)
-            return { kind: 'stopped', sessionId: undefined }
+            // RECORD IT ANYWAY. Cancelling interrupts the turn; it does not
+            // delete the Session, which stays on disk and in the sidebar. A Task
+            // that points at nothing then reads as "never launched" while the
+            // user can see the conversation (task-ff34af0fe1 was exactly that).
+            return { kind: 'stopped', sessionId: created }
           }
           sessionId = created
           this.attachSession(task, sessionId)

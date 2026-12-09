@@ -37,7 +37,7 @@ import { registerRemote } from './host/remote.ts'
 import { registerPanelRoute } from './host/panel-route.ts'
 import { TaskStore } from './core/store.ts'
 import { decideFastPath } from './core/routing.ts'
-import { createOpenableSessionIndex } from './host/session-index.ts'
+import { createOpenableSessionIndex, matchTaskFromSessionHeader } from './host/session-index.ts'
 import { TurnReportWatch } from './host/turn-report-watch.ts'
 import { Watchdog } from './host/watchdog.ts'
 import { debugLog } from './core/debug.ts'
@@ -1007,7 +1007,7 @@ export async function apply(
   const relinkWorkerSessions = async (): Promise<void> => {
     const persistence = (ctx as unknown as {
       sessionPersistence?: {
-        list?: () => Promise<readonly { header?: { id?: unknown; cwd?: unknown; createdAt?: unknown } }[]>
+        list?: () => Promise<readonly { header?: { id?: unknown; cwd?: unknown; createdAt?: unknown; title?: unknown } }[]>
       }
     }).sessionPersistence
     if (typeof persistence?.list !== 'function') return
@@ -1018,15 +1018,14 @@ export async function apply(
         const id = String(header?.id ?? '')
         const cwd = header?.cwd
         if (id.length === 0 || typeof cwd !== 'string') continue
-        // `<root>/tasks/<taskId>` — the directory IS the Task identity.
-        const match = /[\\/]tasks[\\/](task-[A-Za-z0-9]+)$/.exec(cwd)
-        if (match === null) continue
+        const match = matchTaskFromSessionHeader(header)
+        if (match === undefined) continue
         const createdAt = typeof header?.createdAt === 'number' ? header.createdAt : 0
-        const known = byTask.get(match[1])
+        const known = byTask.get(match)
         // A retried Task may have several Sessions; the newest one is the live
         // attempt.
         if (known === undefined || createdAt > known.createdAt) {
-          byTask.set(match[1], { sessionId: id, createdAt })
+          byTask.set(match, { sessionId: id, createdAt })
         }
       }
     } catch (error) {

@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { describe, it, expect, vi } from 'vitest'
 import * as plugin from '../src/index.ts'
+import { matchTaskFromSessionHeader } from '../src/host/session-index.ts'
 import { TaskStore } from '../src/core/store.ts'
 import { makeTestCtx, mapKv, persisted, seedStore } from './fake-ctx.ts'
 
@@ -853,6 +854,33 @@ describe('report relay retry, wired through the plugin', () => {
       // The queued delivery is retired once it lands.
       expect(runtime.relay.pendingCount).toBe(0)
     })
+  })
+})
+
+describe('recovery: a Worker session that exists but lost its link', () => {
+  // task-ff34af0fe1: the Session was created (63ms after the Task), the user
+  // stopped the run while the Host was still creating it, and the Task was left
+  // pointing at nothing while the conversation stayed visible in the sidebar.
+  //
+  // The rule that decides "which Task does this Session belong to" is what got
+  // it wrong: it only accepted `<root>/tasks/<taskId>` cwds, and Worker Sessions
+  // have had the WORKSPACE ROOT as their cwd since the grouping change.
+  it('finds the task from a workspace-root session by its title', () => {
+    expect(matchTaskFromSessionHeader({
+      cwd: 'E:\\AIWork\\Deepseek\\SuperAgent',
+      title: '新建 strome24.txt · task-ff34af0fe1',
+    })).toBe('task-ff34af0fe1')
+  })
+
+  it('still understands the old task-directory cwd', () => {
+    expect(matchTaskFromSessionHeader({
+      cwd: 'E:\\AIWork\\Deepseek\\SuperAgent\\tasks\\task-abc123',
+    })).toBe('task-abc123')
+  })
+
+  it('ignores a session that belongs to neither shape', () => {
+    expect(matchTaskFromSessionHeader({ cwd: 'E:\\AIWork\\Deepseek\\SuperAgent' })).toBeUndefined()
+    expect(matchTaskFromSessionHeader({ cwd: '/home/x', title: 'unrelated chat' })).toBeUndefined()
   })
 })
 
