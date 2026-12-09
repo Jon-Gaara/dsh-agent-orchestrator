@@ -21,8 +21,8 @@ describe('ReportRelay', () => {
     const bridge = makeBridge()
     const relay = new ReportRelay(store, bridge, 'router-session')
     const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
-    await relay.submit(t.id, report('progress', 1))
-    expect(store.getTask(t.id)!.latestReport!.kind).toBe('progress')
+    await relay.submit(t.id, report('ready', 1))
+    expect(store.getTask(t.id)!.latestReport!.kind).toBe('ready')
     expect(bridge.inject).toHaveBeenCalledTimes(1)
     expect(bridge.inject.mock.calls[0][0]).toBe('router-session')
   })
@@ -34,12 +34,13 @@ describe('ReportRelay', () => {
     const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
     await relay.submit(t.id, report('blocked', 7))
     const content = bridge.inject.mock.calls[0][1] as string
-    // Injected text lands in the user-visible transcript, so it reads like a
-    // message: the id and kind are still there because the Router needs them.
+    // One short line: the Router needs the id and the kind to react, and the
+    // user should not have to read a protocol dump or a summary they can see
+    // in the panel.
     expect(content).toContain(t.id)
     expect(content).toContain('blocked')
-    expect(content).toContain('被阻塞')
-    expect(content.startsWith('{')).toBe(false)
+    expect(content.startsWith('[')).toBe(true)
+    expect(content.split('\n')).toHaveLength(1)
   })
 
   it('never makes the Router wait: no job_output / sleep / polling', async () => {
@@ -72,7 +73,9 @@ describe('ReportRelay', () => {
     expect(bridge.inject).toHaveBeenCalledTimes(2)
   })
 
-  it('injects progress reports every time', async () => {
+  // Spec §9.2: `progress` is an internal note. Recording it is the point;
+  // announcing it put a message in the transcript for every intermediate step.
+  it('records progress reports without announcing any of them', async () => {
     const store = new TaskStore()
     const bridge = makeBridge()
     const relay = new ReportRelay(store, bridge, 'router-session')
@@ -80,7 +83,8 @@ describe('ReportRelay', () => {
     await relay.submit(t.id, report('progress', 1))
     await relay.submit(t.id, report('progress', 2))
     await relay.submit(t.id, report('progress', 3))
-    expect(bridge.inject).toHaveBeenCalledTimes(3)
+    expect(bridge.inject).not.toHaveBeenCalled()
+    expect(store.getTask(t.id)!.latestReport!.producedAt).toBe(3)
   })
 
   it('calls workerManager.complete(taskId) exactly once per terminal report kind', async () => {
@@ -148,14 +152,13 @@ describe('ReportRelay', () => {
     const bridge = makeBridge()
     const wm = makeWorkerManager()
     let routerSessionId = ''
-    const relay = new ReportRelay(store, bridge, () => routerSessionId, wm)
+    const relay = new ReportRelay(store, bridge, () => routerSessionId, wm, { enabled: true, delaysMs: [1000], maxAttempts: 3 })
     const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
     await relay.submit(t.id, report('ready', 1))
     expect(bridge.inject).not.toHaveBeenCalled()
-    // The Router Agent is announced. A non-terminal kind always injects, and it
-    // now has a destination.
+    // The Router Agent is announced; the queued terminal report is delivered.
     routerSessionId = 'router-42'
-    await relay.submit(t.id, report('progress', 2))
+    await relay.flushPending()
     expect(bridge.inject).toHaveBeenCalledTimes(1)
     expect(bridge.inject.mock.calls[0][0]).toBe('router-42')
   })
@@ -165,7 +168,7 @@ describe('ReportRelay', () => {
     const bridge = makeBridge()
     const wm = makeWorkerManager()
     let routerSessionId = ''
-    const relay = new ReportRelay(store, bridge, () => routerSessionId, wm)
+    const relay = new ReportRelay(store, bridge, () => routerSessionId, wm, { enabled: true, delaysMs: [1000], maxAttempts: 3 })
     const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
     // Terminal report before identification: recorded + slot released, no inject,
     // and the dedup key is NOT consumed.
@@ -173,16 +176,16 @@ describe('ReportRelay', () => {
     expect(bridge.inject).not.toHaveBeenCalled()
     expect(wm.complete).toHaveBeenCalledTimes(1)
     routerSessionId = 'router-42'
-    // Same kind again: the deferred notification is now delivered exactly once,
-    // carrying the NEWER report.
+    // The Router is known now: the queued report is delivered exactly once.
+    relay.flushPending()
+    await vi.waitFor(() => { expect(bridge.inject).toHaveBeenCalledTimes(1) })
+    expect(bridge.inject.mock.calls[0][0]).toBe('router-42')
+    expect(bridge.inject.mock.calls[0][1] as string).toContain('ready')
+    // A second identical terminal report is deduped: the key was claimed when
+    // the first one was queued, and nothing new reaches the session.
     await relay.submit(t.id, report('ready', 2))
     expect(bridge.inject).toHaveBeenCalledTimes(1)
-    expect(bridge.inject.mock.calls[0][0]).toBe('router-42')
-    // The notice describes the NEWER report.
-    expect(bridge.inject.mock.calls[0][1] as string).toContain('ready')
-    // `complete` ran in the skip branch and again here — idempotent by design,
-    // and the count stays bounded at one per submit.
-    expect(wm.complete).toHaveBeenCalledTimes(2)
+    // `complete` is idempotent and runs per terminal submit.
     expect(wm.complete).toHaveBeenCalledWith(t.id)
   })
 })

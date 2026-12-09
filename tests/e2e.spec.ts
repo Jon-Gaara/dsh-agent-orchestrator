@@ -208,8 +208,9 @@ describe('end-to-end in-memory flow', () => {
     const notice = routerInbox[0]
     expect(notice).toContain(taskId)
     expect(notice).toContain('ready')
-    expect(notice).toContain('已完成')
-    expect(notice.startsWith('{')).toBe(false)
+    expect(notice.startsWith('[Worker]')).toBe(true)
+    // One line: the summary stays in the panel, not in the transcript.
+    expect(notice.split('\n')).toHaveLength(1)
     expect(slots.runningCount()).toBe(0)
 
     // A second terminal report of the same kind does NOT re-notify the Router.

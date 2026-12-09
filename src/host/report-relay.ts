@@ -57,32 +57,21 @@ const NOTIFIED_LIMIT = 1024
  * @param report - what the Worker said.
  * @returns a short, human-readable notice that still names the id and kind.
  */
-export const renderReportNotice = (
-  taskId: string,
-  report: { kind: string; summary: string; attention?: unknown },
-): string => {
-  const label: Record<string, string> = {
-    progress: '进度',
-    waiting: '等待你决定',
-    ready: '已完成',
-    blocked: '被阻塞',
-    failed: '失败',
-  }
-  const lines = [
-    `【Worker 报告】${taskId}`,
-    '',
-    `状态：${report.kind}（${label[report.kind] ?? report.kind}）`,
-    `摘要：${report.summary}`,
-  ]
-  if (report.attention !== undefined) {
-    lines.push('', '需要你决定：', '```json', JSON.stringify(report.attention, null, 2), '```')
-  }
-  lines.push(
-    '',
-    '用 `router_read` 查看任务详情；用 `router_reply` 把结果告诉用户。',
-  )
-  return lines.join('\n')
-}
+/**
+ * Render the ONE-LINE notice the Router session receives.
+ *
+ * Injected text is user-visible, and the user does not want a protocol dump (or
+ * a long summary they can read in the panel) in their conversation. The notice
+ * therefore carries only what the Router needs to react — which Task reached
+ * which state — and points at `router_read` for the rest.
+ *
+ * @param taskId - the Task the report is about.
+ * @param report - what the Worker said.
+ * @returns a single short line.
+ */
+export const renderReportNotice = (taskId: string, report: { kind: string }): string =>
+  `[Worker] ${taskId} · ${report.kind} — 用 \`router_read\` 查看详情，再用 \`router_reply\` 回复用户。`
+
 export const DEFAULT_RELAY_DELAYS_MS: readonly number[] = [1_000, 5_000, 30_000, 300_000]
 
 /** Delivery-retry settings (see `config.ts`). */
@@ -209,6 +198,10 @@ export class ReportRelay {
   async submit(taskId: string, report: Report): Promise<void> {
     // Throws TaskTerminalError for a stopped Task — surfaced, not swallowed.
     this.store.setReport(taskId, report)
+    // Spec §9.2: `progress` is an internal note, never an announcement. The
+    // report is recorded above; injecting it only put a message in the user's
+    // transcript for every intermediate step.
+    if (report.kind === 'progress') return
     const terminal = TERMINAL_KINDS.includes(report.kind)
 
     const key = terminal ? `${taskId}:${report.kind}` : `${taskId}:${report.kind}:${++this.sequence}`

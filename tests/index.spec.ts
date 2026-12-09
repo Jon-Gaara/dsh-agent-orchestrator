@@ -412,7 +412,8 @@ describe('plugin entry', () => {
     const task = runtime.store.createTask({ text: 'x', ref: 'r1' }, 'general')
 
     // No Router yet: the notification cannot be injected, so it waits.
-    await runtime.relay.submit(task.id, { kind: 'progress', summary: 'working', producedAt: 1 })
+    // (`progress` would be recorded silently — it is never announced.)
+    await runtime.relay.submit(task.id, { kind: 'ready', summary: 'done', producedAt: 1 })
     expect((ctx.sessionController.prompt as any).mock.calls.length).toBe(0)
     expect(runtime.relay.pendingCount).toBe(1)
 
