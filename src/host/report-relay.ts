@@ -47,6 +47,42 @@ const TERMINAL_KINDS: readonly ReportKind[] = ['ready', 'blocked', 'failed']
 /** Terminal keys kept for de-duplication (oldest evicted past this). */
 const NOTIFIED_LIMIT = 1024
 
+/**
+ * Render a Worker report as the text the Router session receives.
+ *
+ * Injected text is user-visible, so it must read like a message. A JSON
+ * envelope made a real session show `{"type":"worker-report",…}` to the user.
+ *
+ * @param taskId - the Task the report is about.
+ * @param report - what the Worker said.
+ * @returns a short, human-readable notice that still names the id and kind.
+ */
+export const renderReportNotice = (
+  taskId: string,
+  report: { kind: string; summary: string; attention?: unknown },
+): string => {
+  const label: Record<string, string> = {
+    progress: '进度',
+    waiting: '等待你决定',
+    ready: '已完成',
+    blocked: '被阻塞',
+    failed: '失败',
+  }
+  const lines = [
+    `【Worker 报告】${taskId}`,
+    '',
+    `状态：${report.kind}（${label[report.kind] ?? report.kind}）`,
+    `摘要：${report.summary}`,
+  ]
+  if (report.attention !== undefined) {
+    lines.push('', '需要你决定：', '```json', JSON.stringify(report.attention, null, 2), '```')
+  }
+  lines.push(
+    '',
+    '用 `router_read` 查看任务详情；用 `router_reply` 把结果告诉用户。',
+  )
+  return lines.join('\n')
+}
 export const DEFAULT_RELAY_DELAYS_MS: readonly number[] = [1_000, 5_000, 30_000, 300_000]
 
 /** Delivery-retry settings (see `config.ts`). */
@@ -185,7 +221,11 @@ export class ReportRelay {
     // releasing the slot never depends on the notification succeeding.
     if (terminal) this.slots?.complete(taskId)
 
-    const message = JSON.stringify({ type: 'worker-report', taskId, report })
+    // A READABLE notice, not a JSON envelope: whatever is injected lands in the
+    // Router session's transcript, which the user reads. The task id and kind
+    // are still present — the Router needs them to act — but the text reads like
+    // a message instead of a protocol dump.
+    const message = renderReportNotice(taskId, report)
     const delivery: PendingDelivery = { key, taskId, kind: report.kind, message, attempts: 0 }
 
     if (!this.retryEnabled) {

@@ -198,31 +198,38 @@ describe('end-to-end in-memory flow', () => {
     expect(reportOut.refused).toBeFalsy()
 
     // Observable: the report is in the store, the Router session received
-    // exactly ONE worker-report envelope, and the slot was released.
+    // exactly ONE readable notice (not a JSON envelope — that text is
+    // user-visible), and the slot was released.
     const stored = store.getTask(taskId)!.latestReport!
     expect(stored.kind).toBe('ready')
     expect(stored.summary).toContain('暗色模式')
     const routerInbox = injected(controller, routerSessionId)
     expect(routerInbox).toHaveLength(1)
-    const envelope = JSON.parse(routerInbox[0]) as { type: string; taskId: string; report: { kind: string } }
-    expect(envelope.type).toBe('worker-report')
-    expect(envelope.taskId).toBe(taskId)
-    expect(envelope.report.kind).toBe('ready')
+    const notice = routerInbox[0]
+    expect(notice).toContain(taskId)
+    expect(notice).toContain('ready')
+    expect(notice).toContain('已完成')
+    expect(notice.startsWith('{')).toBe(false)
     expect(slots.runningCount()).toBe(0)
 
     // A second terminal report of the same kind does NOT re-notify the Router.
     await relay.submit(taskId, { kind: 'ready', summary: '重复里程碑', producedAt: Date.now() })
     expect(injected(controller, routerSessionId)).toHaveLength(1)
 
-    // --- 4. The Router replies into its own session ------------------------
+    // --- 4. The Router replies ---------------------------------------------
+    // `router_reply` answers in its TOOL RESULT and injects nothing: injecting
+    // an envelope made the Router answer its own message, so the user saw a
+    // JSON blob followed by a redundant "done in 5s".
+    const before = injected(controller, routerSessionId).length
     const reply = await routeDefs.router_reply!.execute(
-      { purpose: 'result', text: '暗色模式已完成。' },
+      { taskId, purpose: 'result', text: '暗色模式已完成。' },
       {} as never,
-    ) as { replied?: boolean }
+    ) as { replied?: boolean; taskId?: string; purpose?: string }
     expect(reply.replied).toBe(true)
-    const replyEnvelope = JSON.parse(injected(controller, routerSessionId)[1]) as { type: string; purpose: string; text: string }
-    expect(replyEnvelope.type).toBe('router-reply')
-    expect(replyEnvelope.purpose).toBe('result')
+    expect(reply.taskId).toBe(taskId)
+    expect(reply.purpose).toBe('result')
+    // Nothing new reached the session's inbox.
+    expect(injected(controller, routerSessionId)).toHaveLength(before)
   })
 
   it('slot exhaustion queues a task and the Fast Path wake starts it when a slot frees', async () => {

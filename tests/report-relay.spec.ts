@@ -27,18 +27,19 @@ describe('ReportRelay', () => {
     expect(bridge.inject.mock.calls[0][0]).toBe('router-session')
   })
 
-  it('injects a structured message identifying the task and report', async () => {
+  it('injects a readable notice naming the task and its state', async () => {
     const store = new TaskStore()
     const bridge = makeBridge()
     const relay = new ReportRelay(store, bridge, 'router-session')
     const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
     await relay.submit(t.id, report('blocked', 7))
     const content = bridge.inject.mock.calls[0][1] as string
-    const parsed = JSON.parse(content) as { type: string; taskId: string; report: Report }
-    expect(parsed.type).toBe('worker-report')
-    expect(parsed.taskId).toBe(t.id)
-    expect(parsed.report.kind).toBe('blocked')
-    expect(parsed.report.producedAt).toBe(7)
+    // Injected text lands in the user-visible transcript, so it reads like a
+    // message: the id and kind are still there because the Router needs them.
+    expect(content).toContain(t.id)
+    expect(content).toContain('blocked')
+    expect(content).toContain('被阻塞')
+    expect(content.startsWith('{')).toBe(false)
   })
 
   it('never makes the Router wait: no job_output / sleep / polling', async () => {
@@ -177,7 +178,8 @@ describe('ReportRelay', () => {
     await relay.submit(t.id, report('ready', 2))
     expect(bridge.inject).toHaveBeenCalledTimes(1)
     expect(bridge.inject.mock.calls[0][0]).toBe('router-42')
-    expect(JSON.parse(bridge.inject.mock.calls[0][1] as string).report.producedAt).toBe(2)
+    // The notice describes the NEWER report.
+    expect(bridge.inject.mock.calls[0][1] as string).toContain('ready')
     // `complete` ran in the skip branch and again here — idempotent by design,
     // and the count stays bounded at one per submit.
     expect(wm.complete).toHaveBeenCalledTimes(2)

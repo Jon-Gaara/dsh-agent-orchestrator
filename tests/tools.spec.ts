@@ -195,16 +195,17 @@ describe('router_read', () => {
 })
 
 describe('router_reply', () => {
-  it('injects the reply into the Router session', async () => {
+  // `router_reply` answers in its TOOL RESULT and injects NOTHING. Injecting an
+  // envelope made the Router answer its own message, so a real session showed
+  // the user a JSON blob followed by a redundant "done in 5s".
+  it('answers in the tool result without injecting into the session', async () => {
     const store = new TaskStore()
     const deps = makeTestDeps(store)
     const { router_reply } = defsOf(deps, makeRouterTools)
     const out: any = await router_reply.execute({ purpose: 'answer', text: 'here is the answer' }, exec)
     expect(out.replied).toBe(true)
-    expect(deps.bridge.inject).toHaveBeenCalledWith('router-session', expect.any(String))
-    const payload = JSON.parse(deps.bridge.inject.mock.calls[0][1] as string)
-    expect(payload.text).toBe('here is the answer')
-    expect(payload.purpose).toBe('answer')
+    expect(out.purpose).toBe('answer')
+    expect(deps.bridge.inject).not.toHaveBeenCalled()
   })
 
   it('passes humanAction through as structured question', async () => {
@@ -222,55 +223,52 @@ describe('router_reply', () => {
     expect(out.humanAction.question).toBe('which env?')
   })
 
-  it('injects a JSON envelope carrying purpose and humanAction', async () => {
+  it('returns the structured question without injecting anything', async () => {
     const store = new TaskStore()
     const task = store.createTask({ text: 'x', ref: 'r-env2' }, 'general')
     const deps = makeTestDeps(store)
     const { router_reply } = defsOf(deps, makeRouterTools)
-    await router_reply.execute({
+    const out: any = await router_reply.execute({
       taskId: task.id,
       purpose: 'attention',
       text: 'need input',
       humanAction: { question: 'which env?', options: ['staging', 'prod'] },
     }, exec)
-    expect(deps.bridge.inject).toHaveBeenCalledTimes(1)
-    const payload = JSON.parse(deps.bridge.inject.mock.calls[0][1] as string)
-    expect(payload).toMatchObject({
-      type: 'router-reply',
+    expect(deps.bridge.inject).not.toHaveBeenCalled()
+    expect(out).toMatchObject({
+      replied: true,
       purpose: 'attention',
-      text: 'need input',
+      taskId: task.id,
       humanAction: { question: 'which env?', options: ['staging', 'prod'] },
     })
   })
 
-  it('injects an envelope without humanAction for a plain answer', async () => {
+  it('omits humanAction from the result for a plain answer', async () => {
     const store = new TaskStore()
     const deps = makeTestDeps(store)
     const { router_reply } = defsOf(deps, makeRouterTools)
-    await router_reply.execute({ purpose: 'answer', text: 'here is the answer' }, exec)
-    const payload = JSON.parse(deps.bridge.inject.mock.calls[0][1] as string)
-    expect(payload).toEqual({ type: 'router-reply', purpose: 'answer', text: 'here is the answer' })
+    const out: any = await router_reply.execute({ purpose: 'answer', text: 'here is the answer' }, exec)
+    expect(out).toEqual({ replied: true, purpose: 'answer' })
+    expect(deps.bridge.inject).not.toHaveBeenCalled()
   })
 
   // CRITICAL #1: the Router session id is learned at `agent/created` time, so
   // the tool dep must be a READER. A frozen '' made every reply throw inside
   // SessionBridge ("sessionId must be a non-empty string").
-  it('injects into the LEARNED router session id, not a frozen empty one', async () => {
+  it('refuses before the Router is identified and answers after', async () => {
     const store = new TaskStore()
     let routerSessionId = ''
     const deps = { ...makeTestDeps(store), routerSessionId: () => routerSessionId }
     const { router_reply } = defsOf(deps, makeRouterTools)
-    // Before identification: refuse cleanly, never inject into ''.
+    // Before identification: refuse cleanly instead of replying into nothing.
     const early: any = await router_reply.execute({ purpose: 'answer', text: 'too early' }, exec)
     expect(early.replied).toBe(false)
     expect(early.refused).toBe(true)
-    expect(deps.bridge.inject).not.toHaveBeenCalled()
-    // The session is identified later; the reply now lands THERE.
+    // The session is identified later; the reply is accepted.
     routerSessionId = 'router-42'
     const late: any = await router_reply.execute({ purpose: 'answer', text: 'now it works' }, exec)
     expect(late.replied).toBe(true)
-    expect(deps.bridge.inject).toHaveBeenCalledTimes(1)
-    expect(deps.bridge.inject.mock.calls[0][0]).toBe('router-42')
+    expect(deps.bridge.inject).not.toHaveBeenCalled()
   })
 })
 
@@ -638,7 +636,7 @@ describe('router_reply task anchoring (spec §9.1)', () => {
     expect(result.refused).toBe(true)
   })
 
-  it('carries taskId into the injected envelope', async () => {
+  it('carries taskId in the result (no envelope is injected)', async () => {
     const store = new TaskStore()
     const t = store.createTask({ text: 'x', ref: 'r-reply' }, 'general')
     const deps = makeTestDeps(store)
@@ -647,15 +645,13 @@ describe('router_reply task anchoring (spec §9.1)', () => {
     const result = await defs.router_reply.execute(
       { taskId: t.id, purpose: 'attention', text: '用哪个配色？', humanAction: { question: '配色？' } },
       exec,
-    ) as { replied?: boolean; taskId?: string }
+    ) as { replied?: boolean; taskId?: string; purpose?: string; humanAction?: { question?: string } }
 
     expect(result.replied).toBe(true)
     expect(result.taskId).toBe(t.id)
-    const [, payload] = (deps.bridge.inject as any).mock.calls[0]
-    const envelope = JSON.parse(payload)
-    expect(envelope.taskId).toBe(t.id)
-    expect(envelope.purpose).toBe('attention')
-    expect(envelope.humanAction.question).toBe('配色？')
+    expect(result.purpose).toBe('attention')
+    expect(result.humanAction?.question).toBe('配色？')
+    expect(deps.bridge.inject).not.toHaveBeenCalled()
   })
 
   it('still accepts a reply with no task (acknowledgement of a batch)', async () => {

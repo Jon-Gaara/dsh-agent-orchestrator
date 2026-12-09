@@ -357,18 +357,14 @@ export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
           purpose,
         }
       }
-      // A JSON envelope, mirroring ReportRelay's `worker-report` message: the
-      // Router model must see `purpose` and the structured `humanAction`
-      // question, not just the prose. The tool result still carries them too,
-      // but the tool result is consumed by the model that made the call — the
-      // envelope is what reaches the Router session's own turn.
-      await deps.bridge.inject(routerSessionId, JSON.stringify({
-        type: 'router-reply',
-        purpose,
-        text,
-        ...(taskId === undefined ? {} : { taskId }),
-        ...(humanAction ? { humanAction } : {}),
-      }))
+      // NO injection. The reply's content is already in this tool result, which
+      // the calling model reads; injecting an envelope as well only produced a
+      // SECOND turn in which the Router answered its own message (a live session
+      // showed the user a `{type:'router-reply',…}` blob followed by
+      // "done in 5s, nothing further needed"). `routerSessionId` is still
+      // resolved above so an unidentified Router is reported instead of the
+      // reply vanishing silently.
+      void routerSessionId
       return {
         replied: true,
         purpose,
