@@ -710,6 +710,19 @@ export async function apply(
       return
     }
     const preset = presetHint ?? presetsOf?.presetForSession?.(agent.session) ?? ''
+
+    // A session that WAS the Router and has switched to another preset must
+    // LOSE the role. The id is otherwise set once and kept for the life of the
+    // process, so a session the user changed to `standard` kept receiving
+    // report injections (and, worse, kept its unrestricted tool surface while
+    // still being treated as the router). Checked BEFORE the early return
+    // below, which is exactly what made this invisible: a non-plugin preset
+    // returned before any cleanup could run.
+    if (runtime.routerSessionId !== '' && runtime.routerSessionId === sessionId && preset !== cfg.routerPreset) {
+      debugLog('classify: the router session changed preset; clearing the id', { sessionId, preset })
+      runtime.routerSessionId = ''
+    }
+
     if (preset !== cfg.routerPreset && preset !== cfg.workerPreset) {
       debugLog('classify: preset not ours', { sessionId, preset })
       return

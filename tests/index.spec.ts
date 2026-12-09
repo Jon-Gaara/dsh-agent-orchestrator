@@ -891,3 +891,38 @@ describe('spec §11: a turn that ends without a report', () => {
     }).not.toThrow()
   })
 })
+
+describe('router role follows the preset', () => {
+  // Real session b550c28c: it started as the router preset, the user switched it
+  // to `standard`, switched back, then to `standard` again. The plugin kept the
+  // FIRST identification forever, so Worker reports were still injected into a
+  // session the user considered ordinary — and that session, being `standard`,
+  // also had an unrestricted tool surface.
+  it('drops the router role when its session switches to another preset', async () => {
+    const fake = makeTestCtx()
+    await plugin.apply(fake.ctx, {}, { onRuntime: (r) => { fake.ctx.__runtime = r } })
+    const runtime = fake.runtime()!
+
+    fireAgentCreated(fake, 'router-a')
+    expect(runtime.routerSessionId).toBe('router-a')
+
+    // The user switches that session to `standard`; the preset-commit signal
+    // carries the new preset.
+    firePresetSelected(fake, 'router-a', 'standard')
+    expect(runtime.routerSessionId, 'the role must not survive a preset change').toBe('')
+
+    // Switching back re-identifies it.
+    firePresetSelected(fake, 'router-a', 'dsh-agent-orchestrator-router')
+    expect(runtime.routerSessionId).toBe('router-a')
+  })
+
+  it('keeps the role when an unrelated session changes preset', async () => {
+    const fake = makeTestCtx()
+    await plugin.apply(fake.ctx, {}, { onRuntime: (r) => { fake.ctx.__runtime = r } })
+    const runtime = fake.runtime()!
+
+    fireAgentCreated(fake, 'router-b')
+    firePresetSelected(fake, 'someone-else', 'standard')
+    expect(runtime.routerSessionId).toBe('router-b')
+  })
+})
