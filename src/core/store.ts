@@ -307,6 +307,22 @@ export class TaskStore {
    *
    * @param taskId - the Task whose assignment ended.
    */
+  /**
+   * Record that this Task's Worker session cannot be shown.
+   *
+   * Called when a person opened it and found an empty page: the projection
+   * cache cannot detect that case, because the data is genuinely complete. The
+   * panel stops offering the button afterwards.
+   *
+   * @param taskId - the Task whose session is unusable.
+   */
+  markWorkerSessionBroken(taskId: string): void {
+    const task = this.tasks.get(taskId)
+    if (task === undefined || task.workerSessionBroken === true) return
+    task.workerSessionBroken = true
+    task.updatedAt = Date.now()
+    this.persist()
+  }
   endAssignment(taskId: string): void {
     const task = this.tasks.get(taskId)
     const assignment = task?.assignments[0]

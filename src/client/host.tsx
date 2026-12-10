@@ -63,6 +63,8 @@ export interface PanelContainerProps {
   deleteTask?: (taskId: string) => Promise<boolean> | boolean
   /** Remove every finished task whose Worker session cannot be opened. */
   pruneUnopenable?: () => Promise<number | null> | number | null
+  /** Mark a Worker session that renders blank, so the row stops offering it. */
+  markSessionBroken?: (taskId: string) => void | Promise<void>
   /** Decide a pending approval for a task. */
   answerApproval?: (taskId: string, decision: 'allow' | 'deny') => void | Promise<void>
 }
@@ -146,6 +148,11 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
       void props.deleteTask?.(taskId)
     },
     pruneUnopenable: () => { void props.pruneUnopenable?.() },
+    markSessionBroken: (taskId: string) => {
+      // The person reports it; the Host records it and the next snapshot
+      // stops offering the button.
+      void props.markSessionBroken?.(taskId)
+    },
     answerApproval: (taskId: string, decision: 'allow' | 'deny') => {
       void props.answerApproval?.(taskId, decision)
     },

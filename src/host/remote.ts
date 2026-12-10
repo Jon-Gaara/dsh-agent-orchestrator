@@ -70,7 +70,16 @@ const panelTask = (
   task: Task,
   now: number,
   storedSessions?: ReadonlySet<string>,
+  /**
+   * Extra verdict on whether a Worker session is worth OPENING.
+   *
+   * `storedSessions` only says the session is listed. A session can be listed,
+   * be in the workspace, and still come up blank — `openable` has to mean the
+   * GUI can show something, or the panel offers a button that leads nowhere.
+   * Supplied by the entry; omitted means "trust the stored list".
+   */
   pendingApprovals?: ReadonlyMap<string, string>,
+  sessionOpenable?: (sessionId: string) => boolean,
 ): PanelTask => {
   const raw = task.latestReport?.summary
   const truncated = raw !== undefined && raw.length > SUMMARY_LIMIT
@@ -90,7 +99,15 @@ const panelTask = (
           // the flag stays absent so the panel does not disable a row on a guess.
           ...(storedSessions === undefined
             ? {}
-            : { workerSessionOpenable: storedSessions.has(task.assignments[0].workerSessionId) }),
+            : {
+                // Both checks must pass: the session is listed AND is worth
+                // opening. A listed-but-blank session still gets no button.
+                workerSessionOpenable:
+                  storedSessions.has(task.assignments[0].workerSessionId)
+                  && (sessionOpenable?.(task.assignments[0].workerSessionId) ?? true)
+                  // A person who found an empty page is the authority.
+                  && task.workerSessionBroken !== true,
+              }),
         }
       : {}),
     ...(raw !== undefined ? { summary: truncated ? raw.slice(0, SUMMARY_LIMIT) : raw } : {}),
@@ -127,10 +144,12 @@ export function makeSnapshot(
   storedSessions?: ReadonlySet<string>,
   /** Task id → tool name for approvals currently waiting on a human. */
   pendingApprovals?: () => ReadonlyMap<string, string>,
+  /** Extra verdict on whether a Worker session is worth opening (see panelTask). */
+  sessionOpenable?: (sessionId: string) => boolean,
 ): PanelSnapshot {
   const now = Date.now()
   const approvals = pendingApprovals?.()
-  const projected = store.listTasks().map(t => panelTask(t, now, storedSessions, approvals))
+  const projected = store.listTasks().map(t => panelTask(t, now, storedSessions, approvals, sessionOpenable))
   const counts = liveCounts?.() ?? { running: 0, queued: 0 }
   return {
     // IMPORTANT #8: the live slot counters come from the entry's
@@ -155,6 +174,13 @@ export interface RemoteDeps {
    */
   liveCounts?: () => { running: number; queued: number }
   /** Called after the panel selects a task, so the next message can Fast Path to it. */
+  /**
+   * Whether a stored Worker session is actually worth opening.
+   *
+   * storedSessions answers "is it listed"; this answers "will the GUI show
+   * anything", which is the question the button actually needs.
+   */
+  sessionOpenable?: (sessionId: string) => boolean
   onSelectTarget?: (taskId: string) => void
   /** Stop a task from the panel (spec §13 叫停优先). */
   onStopTask?: (taskId: string) => void
@@ -209,7 +235,10 @@ class RouterWorkerPanel extends TypertRemoteService {
 
   async snapshot(): Promise<PanelSnapshot> {
     const storedSessions = await this.deps.listStoredSessions?.().catch(() => undefined)
-    const snapshot = makeSnapshot(this.deps.store, this.deps.cfg, this.deps.liveCounts, storedSessions, this.deps.pendingApprovals)
+    const snapshot = makeSnapshot(
+      this.deps.store, this.deps.cfg, this.deps.liveCounts, storedSessions,
+      this.deps.pendingApprovals, this.deps.sessionOpenable,
+    )
     // Served-snapshot diagnostics: this line distinguishes "the Client never
     // called" (a Client-half loading problem) from "the Client called and got
     // an empty projection" (a Host store/restore problem) — the two look
@@ -278,6 +307,24 @@ class RouterWorkerPanel extends TypertRemoteService {
    * @param taskId - the Task to remove.
    * @returns whether the store removed it.
    */
+  /**
+   * Record that this Task's Worker session shows an empty page.
+   *
+   * The projection cache cannot detect it — the session's data is complete — so
+   * the person who opened it is the one who reports it. Afterwards the panel
+   * stops offering the button.
+   *
+   * @param taskId - the Task whose session is unusable.
+   * @returns whether the store took the mark.
+   */
+  async markSessionBroken(taskId: string): Promise<{ marked: boolean }> {
+    try {
+      this.deps.store.markWorkerSessionBroken(taskId)
+      return { marked: true }
+    } catch {
+      return { marked: false }
+    }
+  }
   async deleteTask(taskId: string): Promise<{ deleted: boolean }> {
     try {
       this.deps.store.removeTask(taskId)

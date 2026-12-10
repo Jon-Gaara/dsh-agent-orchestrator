@@ -53,6 +53,8 @@ export interface PanelActions {
   deleteTask: (taskId: string) => void | Promise<void>
   /** Remove every finished task whose Worker session cannot be opened. */
   pruneUnopenable: () => void | Promise<void>
+  /** Hide the open button for a Worker session that renders as an empty page. */
+  markSessionBroken: (taskId: string) => void | Promise<void>
   /** Decide a pending tool approval for one task. */
   answerApproval: (taskId: string, decision: 'allow' | 'deny') => void | Promise<void>
   /** Show the original request behind the task. */
@@ -325,6 +327,22 @@ export function Panel(props: PanelProps): ReactElement {
               ? t('task.openWorkerUnlinked')
               : t('task.openWorkerUnavailable'),
         ),
+        // Only offered when the row CLAIMS the session is openable: that is the
+        // case where a click can land on an empty page. The projection cache
+        // cannot detect it (the data is complete), so the person reports it.
+        openable
+          ? h(
+              'button',
+              {
+                key: 'markBroken',
+                type: 'button',
+                className: 'dsrw-action dsrw-action-quiet',
+                title: t('task.markSessionBrokenHint'),
+                onClick: () => { void actions.markSessionBroken(task.id) },
+              },
+              t('task.markSessionBroken'),
+            )
+          : null,
         // Disabled on a stopped Task, with the reason as its tooltip: the
         // button must never promise a delivery the Host will refuse.
         h(

@@ -66,7 +66,10 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
       switch (action) {
         case 'snapshot': {
           const storedSessions = await deps.listStoredSessions?.().catch(() => undefined)
-          const snapshot = makeSnapshot(deps.store, deps.cfg, deps.liveCounts, storedSessions, deps.pendingApprovals)
+          const snapshot = makeSnapshot(
+            deps.store, deps.cfg, deps.liveCounts, storedSessions, deps.pendingApprovals,
+            deps.sessionOpenable,
+          )
           debugLog('route: snapshot served', {
             tasks: snapshot.tasks.length,
             maxWorkers: snapshot.maxWorkers,
@@ -89,6 +92,12 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
           const taskId = url.searchParams.get('taskId') ?? ''
           deps.onOpenWorker?.(taskId)
           return json(200, { opened: taskId })
+        }
+        case 'markSessionBroken': {
+          const taskId = url.searchParams.get('taskId') ?? ''
+          if (deps.store.getTask(taskId) === undefined) return json(404, { error: 'no such task' })
+          deps.store.markWorkerSessionBroken(taskId)
+          return json(200, { marked: taskId })
         }
         case 'viewSource': {
           const taskId = url.searchParams.get('taskId') ?? ''

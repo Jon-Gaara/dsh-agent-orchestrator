@@ -75,7 +75,8 @@ describe('Panel render', () => {
       viewSource: vi.fn(async () => undefined),
       viewReport: vi.fn(async () => undefined),
       deleteTask: vi.fn(async () => undefined),
-      pruneUnopenable: vi.fn(async () => undefined),
+      pruneUnopenable: vi.fn(async () => undefined),
+  markSessionBroken: vi.fn(async () => {}),
       answerApproval: vi.fn(async () => undefined),
     }
     await act(async () => {

@@ -414,6 +414,11 @@ export const PANEL_CSS = `/*
    only exists while there is a dead task to remove. */
 /* Opt-in desktop notifications. Off by default and deliberately quiet: muted
    text, no colour, so it reads as a setting rather than a call to action. */
+/* A secondary action: present, but not competing with the primary buttons. */
+.dsrw-action-quiet {
+  opacity: 0.7;
+  font-size: 0.85em;
+}
 .dsrw-notify {
   display: flex;
   align-items: center;

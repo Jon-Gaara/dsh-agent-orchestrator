@@ -35,6 +35,7 @@ import { makeWorkerTools } from './host/worker-tools.ts'
 import { registerRouterPrompt, registerWorkerPrompt } from './host/prompts.ts'
 import { registerRemote } from './host/remote.ts'
 import { registerPanelRoute } from './host/panel-route.ts'
+import { createSessionHealthChecker } from './host/session-health.ts'
 import { TaskStore } from './core/store.ts'
 import { decideFastPath } from './core/routing.ts'
 import { createOpenableSessionIndex, matchTaskFromSessionHeader, readStoredSessionTitle } from './host/session-index.ts'
@@ -490,6 +491,9 @@ export async function apply(
         onStopTask: (taskId) => { workerManager.stop(taskId, 'human') },
         listStoredSessions,
         pendingApprovals: pendingApprovalsFor,
+        // A listed session is not the same as a loadable one: this asks the
+        // projection cache whether the GUI will show anything.
+        sessionOpenable: createSessionHealthChecker(),
         answerApproval,
       })
       return () => {

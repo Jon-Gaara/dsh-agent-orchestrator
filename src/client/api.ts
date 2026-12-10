@@ -57,7 +57,7 @@ export const REMOTE_NAMESPACE = 'routerWorkerPanel'
 /** The endpoint suffix of each Remote method. */
 export type RemoteMethod =
   | 'snapshot' | 'selectTarget' | 'stopTask' | 'openWorker' | 'viewSource' | 'viewReport'
-  | 'deleteTask' | 'pruneUnopenable' | 'answerApproval'
+  | 'deleteTask' | 'pruneUnopenable' | 'answerApproval' | 'markSessionBroken'
 
 /**
  * MINOR: log a transport failure once per method, so a wire-format mismatch is
@@ -322,4 +322,20 @@ export async function answerApproval(
   decision: 'allow' | 'deny',
 ): Promise<boolean> {
   return (await callRemote(ctx, 'answerApproval', { taskId, decision })) !== null
+}
+
+/**
+ * Mark a Task's Worker session as unusable (it opened to an empty page).
+ *
+ * The Host cannot detect this on its own: the session's data is complete, so
+ * only the person who opened it can say. Afterwards the row stops offering the
+ * button.
+ *
+ * @param ctx - the Remote context.
+ * @param taskId - the Task to mark.
+ * @returns true when the Host accepted the mark.
+ */
+export async function markSessionBroken(ctx: RemoteContext, taskId: string): Promise<boolean> {
+  const value = await callRemote(ctx, 'markSessionBroken', { taskId })
+  return value !== null
 }

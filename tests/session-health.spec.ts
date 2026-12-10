@@ -1,0 +1,72 @@
+/**
+ * "Openable" must mean the GUI will SHOW something, not merely that the session
+ * is listed. A listed session with no projection, or one the GUI itself calls
+ * blank, is a button that leads to an empty page.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { sessionHealth, forgetSessionHealth } from '../src/host/session-health.ts'
+
+const home = 'C:/tmp/dsh-health-test'
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>()
+  return { ...actual, readFileSync: vi.fn() }
+})
+import { readFileSync } from 'node:fs'
+
+const projection = (rows: Record<string, unknown>): string =>
+  JSON.stringify({ version: 1, record: { identity: {}, rows } })
+
+beforeEach(() => {
+  vi.mocked(readFileSync).mockReset()
+  process.env.DSH_HOME = home
+  forgetSessionHealth('session-a')
+  forgetSessionHealth('session-b')
+  forgetSessionHealth('session-c')
+})
+
+describe('session health', () => {
+  it('is openable when the projection has turns and is not blank', () => {
+    vi.mocked(readFileSync).mockReturnValue(
+      projection({
+        sessionListMetadata: { val: { blank: false } },
+        sessionStats: { val: { turns: 2 } },
+      }) as never,
+    )
+    expect(sessionHealth('session-a')).toEqual({ openable: true })
+  })
+
+  it('refuses a session the GUI itself calls blank', () => {
+    vi.mocked(readFileSync).mockReturnValue(
+      projection({
+        sessionListMetadata: { val: { blank: true } },
+        sessionStats: { val: { turns: 0 } },
+      }) as never,
+    )
+    expect(sessionHealth('session-b')).toEqual({ openable: false, reason: 'blank' })
+  })
+
+  it('refuses a session that never completed a turn', () => {
+    vi.mocked(readFileSync).mockReturnValue(
+      projection({
+        sessionListMetadata: { val: { blank: false } },
+        sessionStats: { val: { turns: 0 } },
+      }) as never,
+    )
+    expect(sessionHealth('session-c')).toEqual({ openable: false, reason: 'no-turns' })
+  })
+
+  it('refuses a session with no projection at all', () => {
+    vi.mocked(readFileSync).mockImplementation(() => { throw new Error('ENOENT') })
+    expect(sessionHealth('session-d')).toEqual({ openable: false, reason: 'no-projection' })
+  })
+
+  it('caches a verdict so the panel does not stat every poll', () => {
+    vi.mocked(readFileSync).mockReturnValue(
+      projection({ sessionListMetadata: { val: { blank: false } }, sessionStats: { val: { turns: 1 } } }) as never,
+    )
+    sessionHealth('session-a')
+    sessionHealth('session-a')
+    expect(vi.mocked(readFileSync)).toHaveBeenCalledTimes(1)
+  })
+})

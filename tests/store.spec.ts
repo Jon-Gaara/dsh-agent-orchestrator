@@ -215,3 +215,22 @@ describe('report state machine', () => {
     }
   })
 })
+
+describe('a Worker session the person reports as blank', () => {
+  // The projection check cannot detect this: the session's data is complete and
+  // the GUI still renders nothing, so the only reliable witness is the person
+  // who opened it.
+  it('records the mark once and keeps it idempotent', () => {
+    const store = new TaskStore()
+    const task = store.createTask({ text: 'x', ref: 'r-broken' }, 'general')
+    expect(store.getTask(task.id)!.workerSessionBroken).toBeUndefined()
+
+    store.markWorkerSessionBroken(task.id)
+    expect(store.getTask(task.id)!.workerSessionBroken).toBe(true)
+
+    // A second click must not rewrite the timestamp.
+    const before = store.getTask(task.id)!.updatedAt
+    store.markWorkerSessionBroken(task.id)
+    expect(store.getTask(task.id)!.updatedAt).toBe(before)
+  })
+})

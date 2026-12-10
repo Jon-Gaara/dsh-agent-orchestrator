@@ -15,6 +15,8 @@
   "panel.taskTotal": "任务总数",
   "panel.offline": "无法连接 Host（Super Agent 后端未加载）。请检查插件是否已启用。",
   "panel.maxWorkers": "最大并发",
+  "task.markSessionBroken": "会话打不开",
+  "task.markSessionBrokenHint": "打开 Worker 会话却是空白页？标记一下，这个按钮就不再出现。",
   "task.openWorker": "打开 Worker 会话",
   "task.openWorkerUnavailable": "会话已结束，无法打开",
   "task.openWorkerUnlinked": "该任务没有关联的 Worker 会话",

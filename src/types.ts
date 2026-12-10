@@ -18,6 +18,16 @@ export interface Assignment {
 }
 export interface Task {
   id: string; threadId: string; type: string
+  /**
+   * Set when the Worker session that this Task points at cannot be shown.
+   *
+   * The projection check answers "is the session listed and healthy"; that
+   * cannot catch a session whose data is complete but which the GUI renders as
+   * an empty page. The person who opened it is the only reliable witness, so
+   * they can mark it — and the panel then stops offering a button that leads
+   * nowhere.
+   */
+  workerSessionBroken?: boolean
   source: SourceRef; routingNote?: string
   /**
    * The Router session that accepted this Task.
