@@ -184,7 +184,19 @@ export async function buildRuntime(
   // Spec §11: a Worker turn that ends without a terminal report gets ONE ask,
   // then the Task fails. Without it the Task sits `running` until the
   // Watchdog's silence window expires.
-  runtime.turnReport = new TurnReportWatch({ store, bridge, onError: recordError })  // ReportRelay takes the Router session id by value; the holder is re-read
+  runtime.turnReport = new TurnReportWatch({
+    store,
+    bridge,
+    onError: recordError,
+    // Giving up is a FAILURE, and a failure has three consequences: the report is
+    // recorded, the slot goes back to the pool, and the Router hears about it.
+    // The relay does all three (it is the documented path for a terminal report);
+    // calling `setReport` here instead did only the first — three give-ups
+    // deadlocked a maxWorkers pool permanently.
+    onGaveUp: (taskId, report) => {
+      void runtime.relay.submit(taskId, report, 'host').catch((error: unknown) => recordError(error))
+    },
+  })  // ReportRelay takes the Router session id by value; the holder is re-read
   // through this small indirection, which is the ONE mutable seam the Relay
   // needs (a second id would silently report to the wrong session).
   // Delivery retries need a timer. `ctx.setTimeout` belongs to the fiber, so a

@@ -196,6 +196,29 @@ const launchAfterDecision = (taskId: string | undefined, deps: ToolDeps): void =
   void deps.workerManager.launch(taskId).catch((error: unknown) => deps.onError?.(error))
 }
 
+/**
+ * Deliver a follow-up to a Task that already has a live Worker, else launch one.
+ *
+ * `launch` is a no-op when the Task already owns a session (`sessionOf` returns
+ * it), so an `attach` to a running or revived Task dispatched NOTHING: the Input
+ * row was written and the Worker never saw the message. Fast Path was unaffected
+ * because it delivers directly, which is why this only showed up on the Slow
+ * Path.
+ *
+ * @param taskId - the Task the message belongs to.
+ * @param content - the message (never empty; the caller refuses that case).
+ * @param deps - tool dependencies.
+ */
+const deliverOrLaunch = (taskId: string | undefined, content: string, deps: ToolDeps): void => {
+  if (!taskId) return
+  void deps.workerManager
+    .deliver(taskId, content)
+    // No live session (a revived Task still waiting for a slot, or one that was
+    // never launched): start it, and the queued Input is what it picks up.
+    .catch(() => launchAfterDecision(taskId, deps))
+    .catch((error: unknown) => deps.onError?.(error))
+}
+
 export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
   const { store } = deps
 
@@ -249,8 +272,15 @@ export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
         // The Router session that accepted it: the sidebar badges count a
         // session's own Tasks, which needs this direction of the relation.
         const result = routeDecision(raw as RouteItem, store, resolveRouterSessionId(deps.routerSessionId))
-        if (!result.refused && (result.kind === 'accept' || result.kind === 'attach')) {
+        if (!result.refused && result.kind === 'accept') {
           launchAfterDecision(result.taskId, deps)
+        }
+        if (!result.refused && result.kind === 'attach') {
+          // An attach revives a finished Task (routeDecision already moved it to
+          // `running`), so its terminal keys are stale by definition.
+          if (result.taskId !== undefined) deps.relay.forgetTask(result.taskId)
+          const routed = raw as RouteItem | undefined
+          deliverOrLaunch(result.taskId, routed?.request ?? routed?.title ?? '', deps)
         }
         // A Router stop must actually STOP: transition alone left the Worker
         // session running (still burning tokens, still writing files) and its
@@ -445,6 +475,10 @@ export async function handleFastPath(
   if (revived !== undefined && revived.state !== 'running' && !deps.store.isTerminal(taskId)) {
     try {
       deps.store.transition(taskId, 'running', 'router')
+      // A revived Task will finish AGAIN, and its terminal key was consumed by
+      // the previous run: without this the second `ready` was stored and never
+      // announced, so the follow-up looked like it vanished.
+      deps.relay.forgetTask(taskId)
     } catch (error) {
       deps.onError?.(error)
     }

@@ -35,6 +35,18 @@ export interface TurnReportWatchDeps {
   store: TaskStore
   bridge: Pick<SessionBridge, 'inject'>
   /**
+   * Called when the watcher gives up on a Task.
+   *
+   * Everything a failure must do lives here, because the watcher only knows the
+   * Task id: `setReport` alone changed the state and NOTHING else — the slot was
+   * never released (three give-ups deadlocked a maxWorkers pool for good) and the
+   * Router was never told. Supplied by the entry as `reportRelay.submit(…, 'host')`,
+   * which records the report, releases the slot and notifies.
+   *
+   * Omitted only in unit tests that assert the decision itself.
+   */
+  onGaveUp?: (taskId: string, report: { kind: 'failed'; summary: string; producedAt: number }) => void
+  /**
    * Give up after this many turn ends without a terminal report.
    *
    * 2 = ask once, then fail on the next one (spec §11). Kept configurable so a
@@ -83,14 +95,21 @@ export class TurnReportWatch {
     if (strikes >= this.giveUpAfter) {
       this.strikes.delete(taskId)
       debugLog('turn-report: giving up after an unanswered ask', { taskId, strikes })
+      const report = {
+        kind: 'failed' as const,
+        summary:
+          `Worker 的 turn 已结束 ${strikes} 次，仍未提交终态报告（已催报一次）。` +
+          '任务被判定为失败；可在面板里重新设为追问目标以继续。',
+        producedAt: Date.now(),
+      }
       try {
-        this.deps.store.setReport(taskId, {
-          kind: 'failed',
-          summary:
-            `Worker 的 turn 已结束 ${strikes} 次，仍未提交终态报告（已催报一次）。` +
-            '任务被判定为失败；可在面板里重新设为追问目标以继续。',
-          producedAt: Date.now(),
-        })
+        if (this.deps.onGaveUp !== undefined) {
+          this.deps.onGaveUp(taskId, report)
+        } else {
+          // No hand-off configured (unit tests): still record the verdict, with
+          // the right attribution, so the state change is at least honest.
+          this.deps.store.setReport(taskId, report, 'host')
+        }
       } catch (error) {
         this.deps.onError?.(error)
       }

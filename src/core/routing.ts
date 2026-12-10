@@ -133,7 +133,14 @@ export function routeDecision(item: RouteItem, store: TaskStore, routerSessionId
         return { ...base, reason: 'attach target is terminal', refused: true }
       }
       if (task.state !== 'running') store.transition(task.id, 'running', 'router')
-      store.addInput(task.id, 'fan-out', item.reason ?? '')
+      // The INPUT is the user's message. Recording `reason` here meant the
+      // Worker was handed the Router's justification ("clearly the same topic")
+      // instead of what the person actually asked.
+      const content = item.request ?? item.title ?? ''
+      if (content.trim().length === 0) {
+        return { ...base, reason: 'attach requires the original request text', refused: true }
+      }
+      store.addInput(task.id, 'fan-out', content)
       return { ...base, decision: 'attached', taskId: task.id, reason: item.reason ?? '' }
     }
     case 'stop': {

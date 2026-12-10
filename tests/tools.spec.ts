@@ -57,7 +57,12 @@ const makeTestDeps = (store: TaskStore, actingTaskId?: string): TestDeps => {
     stop: vi.fn(),
     complete: vi.fn(),
   }
-  const relay = { submit: vi.fn(async () => {}) }
+  const relay = {
+    submit: vi.fn(async () => {}),
+    // The tools clear a revived Task's terminal keys; a mock without this
+    // crashed the attach path instead of failing the assertion.
+    forgetTask: vi.fn(),
+  }
   return {
     store,
     slots: new WorkerSlots(3),
@@ -140,7 +145,7 @@ describe('router_route', () => {
     await expect(router_route.execute({ items: [] }, exec)).rejects.toThrow()
   })
 
-  it('attach revival relaunches the worker so the input is consumed', async () => {
+  it('attach DELIVERS the message to the worker that already owns a session', async () => {
     const store = new TaskStore()
     const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
     store.transition(t.id, 'running', 'router')
@@ -148,11 +153,28 @@ describe('router_route', () => {
     const deps = makeTestDeps(store)
     const { router_route } = defsOf(deps, makeRouterTools)
     const out: any = await router_route.execute({ items: [
-      { sourceRef: 'r2', kind: 'attach', targetTaskId: t.id, reason: 'follow up' },
+      { sourceRef: 'r2', kind: 'attach', targetTaskId: t.id, request: 'follow up' },
     ] }, exec)
     expect(out.results[0].decision).toBe('attached')
     expect(store.getTask(t.id)!.state).toBe('running')
-    expect(deps.workerManager.launch).toHaveBeenCalledWith(t.id)
+    // `launch` is a no-op once a session exists, so dispatching it alone sent
+    // nothing; the attach has to DELIVER.
+    expect(deps.workerManager.deliver).toHaveBeenCalledWith(t.id, 'follow up')
+  })
+
+  it('attach falls back to launching when the task has no live session', async () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    store.transition(t.id, 'running', 'router')
+    store.transition(t.id, 'ready', 'worker')
+    const deps = makeTestDeps(store)
+    // No session to deliver into.
+    ;(deps.workerManager as any).deliver = vi.fn(async () => { throw new Error('no session') })
+    const { router_route } = defsOf(deps, makeRouterTools)
+    await router_route.execute({ items: [
+      { sourceRef: 'r2', kind: 'attach', targetTaskId: t.id, request: 'follow up' },
+    ] }, exec)
+    await vi.waitFor(() => { expect(deps.workerManager.launch).toHaveBeenCalledWith(t.id) })
   })
 
   it('handback origin blocks re-attach to the same task', async () => {
@@ -660,5 +682,25 @@ describe('router_reply task anchoring (spec §9.1)', () => {
     const result = await defs.router_reply.execute(
       { purpose: 'acknowledgement', text: '收到' }, exec) as { replied?: boolean }
     expect(result.replied).toBe(true)
+  })
+})
+
+describe('a revived task must be able to report again', () => {
+  // A terminal key is `taskId:kind` and lives forever. A revived Task finishes a
+  // SECOND time, so the old key matched and the new `ready` was stored but never
+  // announced — the follow-up looked like it vanished.
+  it('clears the terminal keys when a follow-up revives the task', async () => {
+    const store = new TaskStore()
+    const deps = makeTestDeps(store)
+    const t = store.createTask({ text: 'x', ref: 'r-revive' }, 'general')
+    store.transition(t.id, 'running', 'router')
+    store.setReport(t.id, { kind: 'ready', summary: 'first run', producedAt: 1 })
+    expect(store.getTask(t.id)!.state).toBe('ready')
+
+    const { handleFastPath } = await import('../src/index.ts')
+    await handleFastPath('再补一句', t.id, deps as never)
+
+    expect(store.getTask(t.id)!.state).toBe('running')
+    expect(deps.relay.forgetTask).toHaveBeenCalledWith(t.id)
   })
 })

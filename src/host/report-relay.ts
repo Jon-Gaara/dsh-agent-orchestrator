@@ -169,6 +169,23 @@ export class ReportRelay {
       dropped++
     }
   }
+  /**
+   * Forget every de-duplication key for one Task.
+   *
+   * A terminal key is `taskId:kind` and lives forever, which is right for a
+   * Task that finishes once. A REVIVED Task finishes again: after a follow-up
+   * it reports `ready` a second time, the old key matched, and the Router was
+   * never told the follow-up completed (the report was stored, the notification
+   * silently dropped). Called wherever a Task is revived to `running`.
+   *
+   * @param taskId - the Task that started a new run.
+   */
+  forgetTask(taskId: string): void {
+    const prefix = `${taskId}:`
+    for (const key of [...this.notified]) {
+      if (key.startsWith(prefix)) this.notified.delete(key)
+    }
+  }
   private sessionId(): string {
     return typeof this.routerSessionId === 'function' ? this.routerSessionId() : this.routerSessionId
   }
@@ -195,9 +212,18 @@ export class ReportRelay {
     return this.pending.size
   }
 
-  async submit(taskId: string, report: Report): Promise<void> {
+  /**
+   * Record a report, release the slot it implies, and tell the Router.
+   *
+   * @param taskId - the Task the report is about.
+   * @param report - what was reported.
+   * @param by - who reported. The Worker is the default; the plugin's own
+   *   verdicts pass `host` / `watchdog` so the panel does not read them as the
+   *   Worker's own claim.
+   */
+  async submit(taskId: string, report: Report, by = 'worker'): Promise<void> {
     // Throws TaskTerminalError for a stopped Task — surfaced, not swallowed.
-    this.store.setReport(taskId, report)
+    this.store.setReport(taskId, report, by)
     // Spec §9.2: `progress` is an internal note, never an announcement. The
     // report is recorded above; injecting it only put a message in the user's
     // transcript for every intermediate step.

@@ -138,21 +138,32 @@ export async function domainKv(
  */
 function attach(store: TaskStore, kv: InjectableKv): TaskStore {
   let dirty = false
-  let writing = false
   let latest: { tasks: unknown[]; dispositions: unknown[] } = { tasks: [], dispositions: [] }
+  /**
+   * The write currently in progress, if any.
+   *
+   * A second `flush()` during a write must JOIN it, not report success: returning
+   * a resolved promise made the caller treat a still-pending (and possibly
+   * failing) write as done, which cleared `TaskStore.lastPersistError` before the
+   * failure landed — the store then believed a failed write had succeeded.
+   */
+  let inFlight: Promise<void> | undefined
   const flush = async (): Promise<void> => {
-    if (writing) return
-    writing = true
-    try {
-      while (dirty) {
-        dirty = false
-        // `latest` is the NEWEST snapshot; intermediate states are skipped
-        // deliberately — they were superseded before the disk saw them.
-        await kv.set(KEY, JSON.stringify(latest))
+    if (inFlight !== undefined) return inFlight
+    const run = (async (): Promise<void> => {
+      try {
+        while (dirty) {
+          dirty = false
+          // `latest` is the NEWEST snapshot; intermediate states are skipped
+          // deliberately — they were superseded before the disk saw them.
+          await kv.set(KEY, JSON.stringify(latest))
+        }
+      } finally {
+        inFlight = undefined
       }
-    } finally {
-      writing = false
-    }
+    })()
+    inFlight = run
+    return run
   }
   store.onPersist((tasks, dispositions) => {
     latest = { tasks, dispositions }

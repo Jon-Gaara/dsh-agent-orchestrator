@@ -102,3 +102,46 @@ describe('turn-report watch', () => {
     expect(onError).toHaveBeenCalled()
   })
 })
+
+describe('giving up hands the failure over', () => {
+  // `setReport` alone changed the state and nothing else: the slot was never
+  // released (three give-ups deadlocked a maxWorkers pool for good) and the
+  // Router was never told. The hand-off is where the relay does all three.
+  it('calls onGaveUp instead of writing the report itself', () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'x', ref: 'r-giveup' }, 'general')
+    store.transition(t.id, 'running', 'router')
+    t.assignments.push({ id: 'a', taskId: t.id, state: 'running', workerSessionId: 's1' } as never)
+    const onGaveUp = vi.fn()
+    const watch = new TurnReportWatch({
+      store,
+      bridge: { inject: async () => {} } as never,
+      onGaveUp,
+    })
+
+    watch.onTurnStopping('s1')
+    expect(watch.onTurnStopping('s1')).toBe('failed')
+    expect(onGaveUp).toHaveBeenCalledTimes(1)
+    const [taskId, report] = onGaveUp.mock.calls[0] as [string, { kind: string }]
+    expect(taskId).toBe(t.id)
+    expect(report.kind).toBe('failed')
+    // The watcher must NOT have written it: doing both would double-record.
+    expect(store.getTask(t.id)!.latestReport).toBeUndefined()
+    expect(store.getTask(t.id)!.state).toBe('running')
+  })
+
+  it('attributes its own verdict to the host when no hand-off is configured', () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'x', ref: 'r-giveup2' }, 'general')
+    store.transition(t.id, 'running', 'router')
+    t.assignments.push({ id: 'a', taskId: t.id, state: 'running', workerSessionId: 's2' } as never)
+    const watch = new TurnReportWatch({ store, bridge: { inject: async () => {} } as never })
+
+    watch.onTurnStopping('s2')
+    watch.onTurnStopping('s2')
+    const task = store.getTask(t.id)!
+    expect(task.state).toBe('failed')
+    // Not 'worker': the Worker never said this.
+    expect(task.ended?.by).toBe('host')
+  })
+})
