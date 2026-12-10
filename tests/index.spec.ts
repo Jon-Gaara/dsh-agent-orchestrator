@@ -878,6 +878,32 @@ describe('recovery: a Worker session that exists but lost its link', () => {
     })).toBe('task-abc123')
   })
 
+  // The real shape of task-ff34af0fe1: a Session created inside the stop-race
+  // never got the Task id in its title (rename runs after the race returns), so
+  // DSH named it after the user's request. That makes the request text a usable
+  // key — for a Task that owns no session of its own.
+  it('falls back to the original request when the title carries no task id', () => {
+    const unlinked = [{ id: 'task-111', source: { text: '帮我新建个strome24.txt文件，在文件里写hello world1234' } }]
+    expect(matchTaskFromSessionHeader(
+      { cwd: 'E:\\AIWork\\Deepseek\\SuperAgent', title: '帮我新建个strome24.txt文件，在文件里写hello world1234' },
+      unlinked,
+    )).toBe('task-111')
+  })
+
+  it('refuses the fallback when two Tasks asked the same thing', () => {
+    const unlinked = [
+      { id: 'task-111', source: { text: 'same request' } },
+      { id: 'task-222', source: { text: 'same request' } },
+    ]
+    // A coin flip would attach the conversation to the wrong Task.
+    expect(matchTaskFromSessionHeader({ title: 'same request' }, unlinked)).toBeUndefined()
+  })
+
+  it('prefers the task id in the title over the request text', () => {
+    const unlinked = [{ id: 'task-111', source: { text: 'x' } }]
+    expect(matchTaskFromSessionHeader({ title: 'x · task-999' }, unlinked)).toBe('task-999')
+  })
+
   it('ignores a session that belongs to neither shape', () => {
     expect(matchTaskFromSessionHeader({ cwd: 'E:\\AIWork\\Deepseek\\SuperAgent' })).toBeUndefined()
     expect(matchTaskFromSessionHeader({ cwd: '/home/x', title: 'unrelated chat' })).toBeUndefined()

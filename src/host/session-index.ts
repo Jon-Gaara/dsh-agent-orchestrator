@@ -130,11 +130,26 @@ export const createStoredSessionIndex = createOpenableSessionIndex
  */
 export const matchTaskFromSessionHeader = (
   header: { cwd?: unknown; title?: unknown } | undefined,
+  /**
+   * Tasks that currently own NO session, for the last-resort title match.
+   *
+   * A Session created inside the launch's stop-race never gets the Task id in
+   * its title: `rename` runs after the point where the race returns, so DSH
+   * falls back to naming it after the user's request. That fallback is exactly
+   * what makes the request text a usable key — but only for a Task with no link
+   * of its own, otherwise a re-delivered request would steal a live Session.
+   */
+  unlinked?: readonly { id: string; source: { text: string } }[],
 ): string | undefined => {
   const cwd = typeof header?.cwd === 'string' ? header.cwd : ''
   const fromCwd = /[\\/]tasks[\\/](task-[A-Za-z0-9]+)$/.exec(cwd)
   if (fromCwd !== null) return fromCwd[1]
   const title = typeof header?.title === 'string' ? header.title : ''
   const fromTitle = /(task-[A-Za-z0-9]+)/.exec(title)
-  return fromTitle?.[1]
+  if (fromTitle !== null) return fromTitle[1]
+  if (title.length === 0 || unlinked === undefined) return undefined
+  const exact = unlinked.filter((task) => task.source.text === title)
+  // Ambiguous (two Tasks asked the same thing): pick nothing rather than a
+  // coin flip, which would attach the conversation to the wrong Task.
+  return exact.length === 1 ? exact[0]!.id : undefined
 }

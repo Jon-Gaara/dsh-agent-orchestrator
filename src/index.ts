@@ -1012,13 +1012,15 @@ export async function apply(
     }).sessionPersistence
     if (typeof persistence?.list !== 'function') return
     const byTask = new Map<string, { sessionId: string; createdAt: number }>()
+    // Tasks with no session link, for the title fallback below.
+    const unlinked = store.listTasks().filter((t) => t.assignments[0]?.workerSessionId === undefined)
     try {
       for (const snapshot of await persistence.list()) {
         const header = snapshot?.header
         const id = String(header?.id ?? '')
         const cwd = header?.cwd
         if (id.length === 0 || typeof cwd !== 'string') continue
-        const match = matchTaskFromSessionHeader(header)
+        const match = matchTaskFromSessionHeader(header, unlinked)
         if (match === undefined) continue
         const createdAt = typeof header?.createdAt === 'number' ? header.createdAt : 0
         const known = byTask.get(match)

@@ -304,7 +304,12 @@ export class TaskStore {
     if (assignment === undefined) return false
     if (assignment.workerSessionId !== undefined) return false
     assignment.workerSessionId = workerSessionId
-    assignment.state = 'running'
+    // Follow the TASK's state rather than assuming it is live: recovery can
+    // relink a Task that has already finished, and marking that assignment
+    // `running` would make `sessionOf()` claim a live Worker for a dead Task.
+    const inFlight = task.state === 'running' || task.state === 'pending' || task.state === 'waiting'
+    assignment.state = inFlight ? 'running' : 'ended'
+    if (!inFlight) assignment.endedAt ??= Date.now()
     assignment.startedAt ??= Date.now()
     task.updatedAt = Date.now()
     this.persist()
