@@ -1,3 +1,13 @@
+/*
+ * Retained as documentation of an attempt that did NOT work, and of why.
+ *
+ * The idea was: after navigating, count  and report a
+ * conversation with none. It cannot work. When opening a session fails, DSH
+ * leaves the PREVIOUS conversation on screen, so the selector finds its turns
+ * and the check concludes "rendered fine". The module is kept because the
+ * reasoning is worth keeping, but nothing calls it:  no longer
+ * watches, and the panel no longer offers a manual mark either.
+ */
 /**
  * The render check, which is the only automatic signal for a session whose data
  * is complete but which the GUI paints empty.

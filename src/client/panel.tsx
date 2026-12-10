@@ -222,8 +222,6 @@ export function Panel(props: PanelProps): ReactElement {
     // Stop is only meaningful while the Task can still run.
     const stoppable = state !== 'stopped'
     const openable = task.workerSessionId !== undefined && task.workerSessionOpenable !== false
-    // The person's verdict, when they have given one.
-    const broken = task.workerSessionBroken === true
     // Mirrors TaskStore.removeTask: the store refuses an in-flight Task.
     const deletable = state !== 'running' && state !== 'pending' && state !== 'waiting'
     const children: unknown[] = [
@@ -331,23 +329,6 @@ export function Panel(props: PanelProps): ReactElement {
               ? t('task.openWorkerUnlinked')
               : t('task.openWorkerUnavailable'),
         ),
-        // A TOGGLE, because the person can be wrong: marking a working session
-        // used to hide it with no way back (a mis-click on `task-aa77b37cf2`
-        // did exactly that). The label states the current verdict so a second
-        // click is obviously "undo".
-        task.workerSessionId === undefined
-          ? null
-          : h(
-              'button',
-              {
-                key: 'markBroken',
-                type: 'button',
-                className: 'dsrw-action dsrw-action-quiet',
-                title: broken ? t('task.markSessionOkHint') : t('task.markSessionBrokenHint'),
-                onClick: () => { void actions.markSessionBroken(task.id, !broken) },
-              },
-              broken ? t('task.markSessionOk') : t('task.markSessionBroken'),
-            ),
         // Disabled on a stopped Task, with the reason as its tooltip: the
         // button must never promise a delivery the Host will refuse.
         h(
@@ -423,7 +404,7 @@ export function Panel(props: PanelProps): ReactElement {
         // BUILD MARKER: proves at a glance which Client bundle the browser is
         // running. Without it a stale bundle is indistinguishable from a broken
         // transport: both render the empty panel.
-        h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b6')),
+        h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b7')),
     ),
     // A row whose Worker session can never be opened is dead weight: offer the
     // bulk cleanup exactly when such a row exists.
