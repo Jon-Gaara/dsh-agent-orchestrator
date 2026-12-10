@@ -335,7 +335,11 @@ export async function answerApproval(
  * @param taskId - the Task to mark.
  * @returns true when the Host accepted the mark.
  */
-export async function markSessionBroken(ctx: RemoteContext, taskId: string): Promise<boolean> {
-  const value = await callRemote(ctx, 'markSessionBroken', { taskId })
+export async function markSessionBroken(
+  ctx: RemoteContext,
+  taskId: string,
+  broken = true,
+): Promise<boolean> {
+  const value = await callRemote(ctx, 'markSessionBroken', { taskId, broken: broken ? '1' : '0' })
   return value !== null
 }

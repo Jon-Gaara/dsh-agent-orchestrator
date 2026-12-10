@@ -96,8 +96,11 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
         case 'markSessionBroken': {
           const taskId = url.searchParams.get('taskId') ?? ''
           if (deps.store.getTask(taskId) === undefined) return json(404, { error: 'no such task' })
-          deps.store.markWorkerSessionBroken(taskId)
-          return json(200, { marked: taskId })
+          // Reversible on purpose: a mis-click must not permanently hide a
+          // session that works.
+          const broken = url.searchParams.get('broken') !== '0'
+          deps.store.markWorkerSessionBroken(taskId, broken)
+          return json(200, { marked: broken ? taskId : null, taskId })
         }
         case 'viewSource': {
           const taskId = url.searchParams.get('taskId') ?? ''

@@ -316,10 +316,12 @@ export class TaskStore {
    *
    * @param taskId - the Task whose session is unusable.
    */
-  markWorkerSessionBroken(taskId: string): void {
+  markWorkerSessionBroken(taskId: string, broken = true): void {
     const task = this.tasks.get(taskId)
-    if (task === undefined || task.workerSessionBroken === true) return
-    task.workerSessionBroken = true
+    if (task === undefined) return
+    if ((task.workerSessionBroken === true) === broken) return
+    if (broken) task.workerSessionBroken = true
+    else delete task.workerSessionBroken
     task.updatedAt = Date.now()
     this.persist()
   }

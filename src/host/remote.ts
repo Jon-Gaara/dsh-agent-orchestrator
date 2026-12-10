@@ -317,9 +317,9 @@ class RouterWorkerPanel extends TypertRemoteService {
    * @param taskId - the Task whose session is unusable.
    * @returns whether the store took the mark.
    */
-  async markSessionBroken(taskId: string): Promise<{ marked: boolean }> {
+  async markSessionBroken(taskId: string, broken = true): Promise<{ marked: boolean }> {
     try {
-      this.deps.store.markWorkerSessionBroken(taskId)
+      this.deps.store.markWorkerSessionBroken(taskId, broken)
       return { marked: true }
     } catch {
       return { marked: false }

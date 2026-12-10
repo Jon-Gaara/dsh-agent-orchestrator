@@ -31,6 +31,8 @@ export { setReact } from './react.ts'
 export type PanelTaskLike = PanelTask & {
   /** Set when the latest report asked a question. */
   attention?: { question: string } | undefined
+  /** The person marked this Worker session as unusable (it opened blank). */
+  workerSessionBroken?: boolean | undefined
 }
 
 /** The four actions a row offers. Every one of them is optional-safe. */
@@ -54,7 +56,7 @@ export interface PanelActions {
   /** Remove every finished task whose Worker session cannot be opened. */
   pruneUnopenable: () => void | Promise<void>
   /** Hide the open button for a Worker session that renders as an empty page. */
-  markSessionBroken: (taskId: string) => void | Promise<void>
+  markSessionBroken: (taskId: string, broken?: boolean) => void | Promise<void>
   /** Decide a pending tool approval for one task. */
   answerApproval: (taskId: string, decision: 'allow' | 'deny') => void | Promise<void>
   /** Show the original request behind the task. */
@@ -220,6 +222,8 @@ export function Panel(props: PanelProps): ReactElement {
     // Stop is only meaningful while the Task can still run.
     const stoppable = state !== 'stopped'
     const openable = task.workerSessionId !== undefined && task.workerSessionOpenable !== false
+    // The person's verdict, when they have given one.
+    const broken = task.workerSessionBroken === true
     // Mirrors TaskStore.removeTask: the store refuses an in-flight Task.
     const deletable = state !== 'running' && state !== 'pending' && state !== 'waiting'
     const children: unknown[] = [
@@ -327,22 +331,23 @@ export function Panel(props: PanelProps): ReactElement {
               ? t('task.openWorkerUnlinked')
               : t('task.openWorkerUnavailable'),
         ),
-        // Only offered when the row CLAIMS the session is openable: that is the
-        // case where a click can land on an empty page. The projection cache
-        // cannot detect it (the data is complete), so the person reports it.
-        openable
-          ? h(
+        // A TOGGLE, because the person can be wrong: marking a working session
+        // used to hide it with no way back (a mis-click on `task-aa77b37cf2`
+        // did exactly that). The label states the current verdict so a second
+        // click is obviously "undo".
+        task.workerSessionId === undefined
+          ? null
+          : h(
               'button',
               {
                 key: 'markBroken',
                 type: 'button',
                 className: 'dsrw-action dsrw-action-quiet',
-                title: t('task.markSessionBrokenHint'),
-                onClick: () => { void actions.markSessionBroken(task.id) },
+                title: broken ? t('task.markSessionOkHint') : t('task.markSessionBrokenHint'),
+                onClick: () => { void actions.markSessionBroken(task.id, !broken) },
               },
-              t('task.markSessionBroken'),
-            )
-          : null,
+              broken ? t('task.markSessionOk') : t('task.markSessionBroken'),
+            ),
         // Disabled on a stopped Task, with the reason as its tooltip: the
         // button must never promise a delivery the Host will refuse.
         h(
@@ -418,7 +423,7 @@ export function Panel(props: PanelProps): ReactElement {
         // BUILD MARKER: proves at a glance which Client bundle the browser is
         // running. Without it a stale bundle is indistinguishable from a broken
         // transport: both render the empty panel.
-        h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b4')),
+        h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b5')),
     ),
     // A row whose Worker session can never be opened is dead weight: offer the
     // bulk cleanup exactly when such a row exists.

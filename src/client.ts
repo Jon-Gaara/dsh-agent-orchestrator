@@ -139,7 +139,7 @@ function PanelHost(): unknown {
     // The person is the only witness for a session whose data is complete but
     // which the GUI renders as an empty page: they report it, the Host records
     // it, and the next snapshot stops offering the open button.
-    markSessionBroken: (taskId: string) => { void markSessionBroken(ctx, taskId) },
+    markSessionBroken: (taskId: string, broken?: boolean) => { void markSessionBroken(ctx, taskId, broken) },
     // Deciding an approval from the panel: the shipped approval UI lives in the
     // conversation composer, which an unopenable Worker session never reaches.
     answerApproval: (taskId: string, decision: 'allow' | 'deny') => {
