@@ -184,6 +184,7 @@ export class Watchdog {
             'so nothing can make progress. Attach to retry it, or stop the task.',
           producedAt: now,
         }, 'watchdog')
+        this.deps.store.endAssignment(task.id)
       } catch (error) {
         this.deps.onError?.(error)
       }
@@ -231,6 +232,7 @@ export class Watchdog {
             'and released the slot. Attach to revive it, or stop the task.'),
         producedAt: now,
       }, 'watchdog')
+        this.deps.store.endAssignment(task.id)
     } catch (error) {
       this.deps.onError?.(error)
       debugLog('watchdog: recording the silence failed', { taskId: task.id, message: String(error) })

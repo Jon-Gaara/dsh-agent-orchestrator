@@ -297,6 +297,26 @@ export class TaskStore {
    * @param workerSessionId - the Session that serves it.
    * @returns true when the link was written.
    */
+  /**
+   * Mark the Task's assignment finished while KEEPING its session id.
+   *
+   * `detachSession` deletes the id, which is right when a relaunch must mint a
+   * fresh one. It is wrong when the Worker stopped working but the Session still
+   * exists: the panel should still be able to open it. `sessionOf()` ignores an
+   * `ended` assignment, so nothing is delivered there.
+   *
+   * @param taskId - the Task whose assignment ended.
+   */
+  endAssignment(taskId: string): void {
+    const task = this.tasks.get(taskId)
+    const assignment = task?.assignments[0]
+    if (task === undefined || assignment === undefined) return
+    if (assignment.state === 'ended') return
+    assignment.state = 'ended'
+    assignment.endedAt ??= Date.now()
+    task.updatedAt = Date.now()
+    this.persist()
+  }
   relinkWorkerSession(taskId: string, workerSessionId: string): boolean {
     const task = this.tasks.get(taskId)
     if (task === undefined || workerSessionId.length === 0) return false

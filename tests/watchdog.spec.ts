@@ -71,6 +71,12 @@ describe('Watchdog: silent Worker recovery', () => {
     // as a worker report made the panel show a `blocked` the Worker never sent.
     expect(h.store.getTask(taskId)!.ended?.by).toBe('watchdog')
     expect(h.store.getTask(taskId)!.latestReport?.summary).toMatch(/silent/i)
+
+    // The Session still exists, so the assignment keeps its id — only its state
+    // changes. `sessionOf()` ignores an ended assignment, so nothing is delivered
+    // to a Worker the Watchdog has already given up on.
+    expect(h.store.getTask(taskId)!.assignments[0]?.state).toBe('ended')
+    expect(h.store.getTask(taskId)!.assignments[0]?.workerSessionId).toBeTruthy()
     // The action also carries how long it had been silent; assert the part
     // that identifies the decision, not the exact millisecond.
     expect(actions).toHaveLength(1)
