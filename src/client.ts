@@ -58,6 +58,7 @@ import {
 import type { ClientContext } from './client/types-client.ts'
 import { TaskBadge } from './client/session-badge.tsx'
 import { configureTaskFeed } from './client/task-feed.ts'
+import { countRenderedTurns, watchOpenedConversation } from './client/open-watch.ts'
 import { PANEL_CSS, STYLE_ELEMENT_ID } from './client/styles.ts'
 
 /**
@@ -115,7 +116,18 @@ function PanelHost(): unknown {
     // takes the Session id the task row already shows; the Host has nothing to
     // do for it, so going through a round-trip (the old behaviour) did nothing.
     openWorker: (taskId: string, workerSessionId?: string) => {
-      if (workerSessionId !== undefined && openSessionTranscript(ctx, workerSessionId)) return
+      if (workerSessionId !== undefined && openSessionTranscript(ctx, workerSessionId)) {
+        // The button is only offered while the projection says this session has
+        // turns, so "data has content, DOM shows none" means the render failed —
+        // and that is the one case the Host cannot see. Report it so the row
+        // stops offering a button that leads to an empty page.
+        watchOpenedConversation({
+          count: () => countRenderedTurns(typeof document === 'undefined' ? undefined : document),
+          projectionHasTurns: true,
+          onUnrendered: () => { void markSessionBroken(ctx, taskId) },
+        })
+        return
+      }
       void openWorker(ctx, taskId)
     },
     selectTarget: (taskId: string) => { void selectTarget(ctx, taskId) },
