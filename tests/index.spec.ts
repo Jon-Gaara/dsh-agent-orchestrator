@@ -899,6 +899,19 @@ describe('recovery: a Worker session that exists but lost its link', () => {
     expect(matchTaskFromSessionHeader({ title: 'same request' }, unlinked)).toBeUndefined()
   })
 
+  // The header has NO title: `sessionPersistence.list()`/`stat()` return only the
+  // log's first line, and the title is a later event whose projection sits in the
+  // session cache. Without reading it, the title rule could never fire.
+  it('accepts a title read from the projection cache', () => {
+    const unlinked = [{ id: 'task-ff34af0fe1', source: { text: '帮我新建个strome24.txt文件，在文件里写hello world1234' } }]
+    // Header carries neither a task id nor a title — exactly the broken shape.
+    expect(matchTaskFromSessionHeader(
+      { cwd: 'E:\\AIWork\\Deepseek\\SuperAgent' },
+      unlinked,
+      '帮我新建个strome24.txt文件，在文件里写hello world1234',
+    )).toBe('task-ff34af0fe1')
+  })
+
   it('prefers the task id in the title over the request text', () => {
     const unlinked = [{ id: 'task-111', source: { text: 'x' } }]
     expect(matchTaskFromSessionHeader({ title: 'x · task-999' }, unlinked)).toBe('task-999')

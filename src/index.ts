@@ -37,7 +37,7 @@ import { registerRemote } from './host/remote.ts'
 import { registerPanelRoute } from './host/panel-route.ts'
 import { TaskStore } from './core/store.ts'
 import { decideFastPath } from './core/routing.ts'
-import { createOpenableSessionIndex, matchTaskFromSessionHeader } from './host/session-index.ts'
+import { createOpenableSessionIndex, matchTaskFromSessionHeader, readStoredSessionTitle } from './host/session-index.ts'
 import { TurnReportWatch } from './host/turn-report-watch.ts'
 import { Watchdog } from './host/watchdog.ts'
 import { debugLog } from './core/debug.ts'
@@ -1020,7 +1020,7 @@ export async function apply(
         const id = String(header?.id ?? '')
         const cwd = header?.cwd
         if (id.length === 0 || typeof cwd !== 'string') continue
-        const match = matchTaskFromSessionHeader(header, unlinked)
+        const match = matchTaskFromSessionHeader(header, unlinked, readStoredSessionTitle(id))
         if (match === undefined) continue
         const createdAt = typeof header?.createdAt === 'number' ? header.createdAt : 0
         const known = byTask.get(match)

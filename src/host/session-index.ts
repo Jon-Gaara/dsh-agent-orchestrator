@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 /**
  * Which Worker sessions can the panel actually OPEN?
  *
@@ -140,11 +143,13 @@ export const matchTaskFromSessionHeader = (
    * of its own, otherwise a re-delivered request would steal a live Session.
    */
   unlinked?: readonly { id: string; source: { text: string } }[],
+  /** Title read from the projection cache; the header does not carry one. */
+  titleOverride?: string,
 ): string | undefined => {
   const cwd = typeof header?.cwd === 'string' ? header.cwd : ''
   const fromCwd = /[\\/]tasks[\\/](task-[A-Za-z0-9]+)$/.exec(cwd)
   if (fromCwd !== null) return fromCwd[1]
-  const title = typeof header?.title === 'string' ? header.title : ''
+  const title = titleOverride ?? (typeof header?.title === 'string' ? header.title : '')
   const fromTitle = /(task-[A-Za-z0-9]+)/.exec(title)
   if (fromTitle !== null) return fromTitle[1]
   if (title.length === 0 || unlinked === undefined) return undefined
@@ -152,4 +157,31 @@ export const matchTaskFromSessionHeader = (
   // Ambiguous (two Tasks asked the same thing): pick nothing rather than a
   // coin flip, which would attach the conversation to the wrong Task.
   return exact.length === 1 ? exact[0]!.id : undefined
+}
+
+/**
+ * The title of a stored Session, read from the projection cache.
+ *
+ * The session header does NOT carry it: `sessionPersistence.list()` and `stat()`
+ * both return only the header line of the log, and the title is written later as
+ * a `session/title` event whose projection lives in
+ * `<DSH_HOME>/storages/session_projcache/sessions/<id>.json`. Matching a Session
+ * to a Task by title therefore has to read that file — without it the title rule
+ * never fires, which is why the first relink attempt repaired nothing.
+ *
+ * @param sessionId - the stored Session.
+ * @returns the title, or undefined when the cache is unreadable.
+ */
+export const readStoredSessionTitle: (sessionId: string) => string | undefined = (sessionId) => {
+  try {
+    const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
+    const file = join(home, 'storages', 'session_projcache', 'sessions', `${sessionId}.json`)
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as {
+      record?: { rows?: { title?: { val?: unknown } } }
+    }
+    const title = parsed?.record?.rows?.title?.val
+    return typeof title === 'string' && title.length > 0 ? title : undefined
+  } catch {
+    return undefined
+  }
 }
