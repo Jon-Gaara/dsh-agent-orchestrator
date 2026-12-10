@@ -64,7 +64,13 @@ export interface PanelContainerProps {
   /** Remove every finished task whose Worker session cannot be opened. */
   pruneUnopenable?: () => Promise<number | null> | number | null
   /** Mark a Worker session that renders blank, so the row stops offering it. */
-  markSessionBroken?: (taskId: string) => void | Promise<void>
+  /**
+   * REQUIRED, not optional: the action is offered by `Panel`, so the container
+   * must be given a way to perform it. Making it optional is what let
+   * `client.ts` forget to pass it — `props.markSessionBroken?.()` then silently
+   * did nothing and the button looked dead.
+   */
+  markSessionBroken: (taskId: string) => void | Promise<void>
   /** Decide a pending approval for a task. */
   answerApproval?: (taskId: string, decision: 'allow' | 'deny') => void | Promise<void>
 }

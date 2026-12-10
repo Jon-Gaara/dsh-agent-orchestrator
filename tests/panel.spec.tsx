@@ -196,6 +196,7 @@ describe('Panel render', () => {
     const root = createRoot(container)
     await act(async () => {
       root.render(React.createElement(PanelContainer, {
+                    markSessionBroken: vi.fn(async () => undefined),
         load: async () => baseSnapshot([row]),
         loadSource: async () => null,
         actions,
@@ -383,6 +384,7 @@ describe('PanelContainer (the reactive state holder)', () => {
     const root = createRoot(container)
     await act(async () => {
       root.render(React.createElement(PanelContainer, {
+                    markSessionBroken: vi.fn(async () => undefined),
         load,
         loadSource: async () => null,
         actions: {
@@ -415,6 +417,7 @@ describe('PanelContainer (the reactive state holder)', () => {
     const root = createRoot(container)
     await act(async () => {
       root.render(React.createElement(PanelContainer, {
+                    markSessionBroken: vi.fn(async () => undefined),
         load: async () => baseSnapshot([task({ id: 't7', state: 'waiting', needsHuman: true })]),
         loadSource,
         loadReport: vi.fn(async () => null),
@@ -448,6 +451,7 @@ describe('PanelContainer (the reactive state holder)', () => {
     const root = createRoot(container)
     await act(async () => {
       root.render(React.createElement(PanelContainer, {
+                    markSessionBroken: vi.fn(async () => undefined),
         load,
         loadSource: async () => null,
         loadReport: vi.fn(async () => null),

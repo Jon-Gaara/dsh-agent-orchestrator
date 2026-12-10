@@ -47,6 +47,7 @@ import {
   deleteTask,
   openWorker,
   pruneUnopenable,
+  markSessionBroken,
   answerApproval,
   selectTarget,
   snapshot,
@@ -135,6 +136,10 @@ function PanelHost(): unknown {
       }
       void pruneUnopenable(ctx)
     },
+    // The person is the only witness for a session whose data is complete but
+    // which the GUI renders as an empty page: they report it, the Host records
+    // it, and the next snapshot stops offering the open button.
+    markSessionBroken: (taskId: string) => { void markSessionBroken(ctx, taskId) },
     // Deciding an approval from the panel: the shipped approval UI lives in the
     // conversation composer, which an unopenable Worker session never reaches.
     answerApproval: (taskId: string, decision: 'allow' | 'deny') => {
