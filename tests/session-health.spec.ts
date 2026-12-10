@@ -4,7 +4,7 @@
  * blank, is a button that leads to an empty page.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { sessionHealth, forgetSessionHealth } from '../src/host/session-health.ts'
+import { sessionHealth, forgetSessionHealth, forgetArchivedSessions } from '../src/host/session-health.ts'
 
 const home = 'C:/tmp/dsh-health-test'
 
@@ -68,5 +68,40 @@ describe('session health', () => {
     sessionHealth('session-a')
     sessionHealth('session-a')
     expect(vi.mocked(readFileSync)).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('archived sessions', () => {
+  // An archived session keeps its log and its healthy projection, so every other
+  // rule says "openable" — while opening it shows an empty page, because the GUI
+  // does not load archived transcripts. `session-9e16ec13` was exactly that.
+  it('refuses an archived session even when its data is complete', () => {
+    vi.mocked(readFileSync).mockImplementation((path: unknown) => {
+      if (String(path).includes('workspace.json')) {
+        return JSON.stringify({
+          global: { archivedSessionIds: ['session-archived'] },
+        }) as never
+      }
+      return projection({
+        sessionListMetadata: { val: { blank: false } },
+        sessionStats: { val: { turns: 3 } },
+      }) as never
+    })
+    forgetArchivedSessions()
+    expect(sessionHealth('session-archived')).toEqual({ openable: false, reason: 'archived' })
+  })
+
+  it('still allows a session that is not in the archive list', () => {
+    vi.mocked(readFileSync).mockImplementation((path: unknown) => {
+      if (String(path).includes('workspace.json')) {
+        return JSON.stringify({ global: { archivedSessionIds: ['other'] } }) as never
+      }
+      return projection({
+        sessionListMetadata: { val: { blank: false } },
+        sessionStats: { val: { turns: 2 } },
+      }) as never
+    })
+    forgetArchivedSessions()
+    expect(sessionHealth('session-fine')).toEqual({ openable: true })
   })
 })

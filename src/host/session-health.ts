@@ -27,7 +27,7 @@ export interface SessionHealth {
   /** False when the GUI cannot usefully open it. */
   openable: boolean
   /** Why not, for the panel/log. */
-  reason?: 'no-projection' | 'blank' | 'no-turns'
+  reason?: 'no-projection' | 'blank' | 'no-turns' | 'archived'
 }
 
 /** Cached verdicts: the projection only changes when the session does. */
@@ -58,6 +58,10 @@ export const forgetSessionHealth = (sessionId: string): void => {
 }
 
 const readHealth = (sessionId: string): SessionHealth => {
+  // Archiving is the FIRST thing to check: an archived session has a complete
+  // log and a healthy projection, so every other rule says "openable" while the
+  // GUI shows an empty page.
+  if (archivedSessionIds().has(sessionId)) return { openable: false, reason: 'archived' }
   try {
     const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
     const file = join(home, 'storages', 'session_projcache', 'sessions', `${sessionId}.json`)
@@ -90,3 +94,41 @@ const readHealth = (sessionId: string): SessionHealth => {
  */
 export const createSessionHealthChecker = (): ((sessionId: string) => boolean) => (sessionId) =>
   sessionHealth(sessionId).openable
+
+/** Cached archive set; the file changes only when the user archives something. */
+let archivedCache: { at: number; ids: ReadonlySet<string> } | undefined
+const ARCHIVE_TTL_MS = 30_000
+
+/**
+ * Ids of sessions the user archived.
+ *
+ * Archiving is a GUI action, but the set lives in the Host store at
+ * `<DSH_HOME>/storages/workspace.json` → `global.archivedSessionIds`. An
+ * archived session still appears in `sessionPersistence.list()` (its log is
+ * intact), so "is it listed" says yes — and opening it shows an empty page,
+ * because the GUI does not load archived transcripts.
+ *
+ * @param now - clock seam for tests.
+ * @returns the archived ids (empty when the file cannot be read).
+ */
+export const archivedSessionIds = (now = Date.now()): ReadonlySet<string> => {
+  if (archivedCache !== undefined && now - archivedCache.at < ARCHIVE_TTL_MS) return archivedCache.ids
+  let ids: ReadonlySet<string> = new Set()
+  try {
+    const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
+    const parsed = JSON.parse(readFileSync(join(home, 'storages', 'workspace.json'), 'utf8')) as {
+      global?: { archivedSessionIds?: unknown }
+    }
+    const list = parsed?.global?.archivedSessionIds
+    if (Array.isArray(list)) ids = new Set(list.filter((x): x is string => typeof x === 'string'))
+  } catch {
+    // No workspace store: nothing is known to be archived.
+  }
+  archivedCache = { at: now, ids }
+  return ids
+}
+
+/** Forget the cached archive set (tests, or after the user archives something). */
+export const forgetArchivedSessions = (): void => {
+  archivedCache = undefined
+}

@@ -404,7 +404,7 @@ export function Panel(props: PanelProps): ReactElement {
         // BUILD MARKER: proves at a glance which Client bundle the browser is
         // running. Without it a stale bundle is indistinguishable from a broken
         // transport: both render the empty panel.
-        h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b7')),
+        h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b8')),
     ),
     // A row whose Worker session can never be opened is dead weight: offer the
     // bulk cleanup exactly when such a row exists.
