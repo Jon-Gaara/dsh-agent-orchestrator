@@ -46,6 +46,21 @@ export interface Disposition { sourceRef: string; kind: string; taskId?: string;
 export interface PanelTask {
   id: string; type: string; state: TaskState; elapsedMs: number
   workerSessionId?: string; summary?: string; truncated?: boolean
+  /**
+   * A short human-readable name, from the first line of the original request.
+   *
+   * A courtesy, not an identifier: the id is the truth. Computed by the Host so
+   * the sidebar session name and this card cannot disagree (see
+   * `core/short-title.ts`).
+   */
+  title?: string
+  /**
+   * The structured question a Worker asked, when the latest report carries one.
+   *
+   * Separate from `summary` because the panel shows it as a banner: a person has
+   * to READ it to answer, whereas the summary is optional context.
+   */
+  attentionQuestion?: string
   /** The Router session this Task belongs to (see `Task.routerSessionId`). */
   routerSessionId?: string
   /**

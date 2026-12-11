@@ -28,6 +28,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { TaskStore } from '../core/store.ts'
+import { shortTitle, SHORT_TITLE_MAX } from '../core/short-title.ts'
 import { debugLog } from '../core/debug.ts'
 import type { PluginConfig } from '../config.ts'
 import type { PanelSnapshot, PanelTask, Task } from '../types.ts'
@@ -60,11 +61,21 @@ const SUMMARY_LIMIT = 600
  * A Task needs a human when it is `waiting`, `blocked`, `failed`, or its
  * latest report carries an `attention` question (spec §13).
  */
-const needsHuman = (task: Task): boolean =>
-  task.state === 'waiting' ||
-  task.state === 'blocked' ||
-  task.state === 'failed' ||
-  task.latestReport?.attention !== undefined
+const needsHuman = (task: Task): boolean => {
+  // A STOPPED Task never needs a human, whatever it was asking before.
+  //
+  // The attention check below reads latestReport, and stopping a Task does not
+  // clear that report: a waiting Task that still carried a question was counted
+  // as needing a human AFTER being stopped, so it appeared under both "needs
+  // you" and "finished" in the panel filters.
+  if (task.state === 'stopped') return false
+  return (
+    task.state === 'waiting' ||
+    task.state === 'blocked' ||
+    task.state === 'failed' ||
+    task.latestReport?.attention !== undefined
+  )
+}
 
 const panelTask = (
   task: Task,
@@ -111,6 +122,15 @@ const panelTask = (
         }
       : {}),
     ...(raw !== undefined ? { summary: truncated ? raw.slice(0, SUMMARY_LIMIT) : raw } : {}),
+    // The short name, from the request itself. Same helper the sidebar uses,
+    // so one Task cannot read as two different things.
+    title: shortTitle(task.source.text, SHORT_TITLE_MAX, task.id),
+    // The question, only when it really is a non-empty string: the panel renders
+    // it as a banner, and an empty one would be a banner about nothing.
+    ...(typeof task.latestReport?.attention?.question === 'string'
+      && task.latestReport.attention.question.trim().length > 0
+      ? { attentionQuestion: task.latestReport.attention.question }
+      : {}),
     ...(truncated ? { truncated: true } : {}),
     // The REF only. The panel never renders the request text from the snapshot
     // (it fetches it on demand with `viewSource`), and shipping it meant every

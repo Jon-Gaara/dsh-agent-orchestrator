@@ -32,6 +32,7 @@ import { join } from 'node:path'
 import type { RoleConfig, PluginConfig, RetryConfig } from '../config.ts'
 import { makeAssignmentId } from '../ids.ts'
 import { debugLog } from '../core/debug.ts'
+import { shortTitle, SHORT_TITLE_MAX } from '../core/short-title.ts'
 import type { Assignment, Task } from '../types.ts'
 import { TaskStore, TaskTerminalError } from '../core/store.ts'
 import type { WorkerSlots } from '../core/slots.ts'
@@ -649,10 +650,14 @@ export class WorkerManager {
    * @param task - the Task the session serves.
    * @returns at most 40 characters, single line.
    */
+  /**
+   * The session name, derived from the request.
+   *
+   * Delegates to core/short-title.ts so the sidebar row and the panel card cannot
+   * disagree: two truncation rules would make one Task look like two.
+   */
   private sessionTitleFor(task: Task): string {
-    const firstLine = task.source.text.split(/\r?\n/).find(line => line.trim().length > 0) ?? task.id
-    const trimmed = firstLine.trim()
-    return trimmed.length <= 40 ? trimmed : `${trimmed.slice(0, 39)}…`
+    return shortTitle(task.source.text, SHORT_TITLE_MAX, task.id)
   }
   private async ensureTaskDirectory(taskId: string): Promise<string> {
     const dir = join(await this.resolveWorkspaceRoot(), 'tasks', taskId)

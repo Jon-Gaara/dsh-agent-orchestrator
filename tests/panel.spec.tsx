@@ -639,3 +639,14 @@ describe('panel route security', () => {
     expect(registered[0].path).toBe('/api/dsh-agent-orchestrator/panel')
   })
 })
+
+describe('locale parity', () => {
+  // The two dictionaries are hand-maintained. A key added to one and forgotten in
+  // the other does not fail anywhere: `t()` falls back to the key itself, so the
+  // UI silently shows `task.cancelTarget` instead of a sentence.
+  it('zh and en declare exactly the same keys', () => {
+    const zh = Object.keys(require('../locale/zh.json')).sort()
+    const en = Object.keys(require('../locale/en.json')).sort()
+    expect(zh).toEqual(en)
+  })
+})
