@@ -194,10 +194,10 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
     // The click must visibly take effect: the Host only stores the target, so
     // the panel mirrors it to highlight the card and relabel the button.
     selectTarget: (taskId: string | undefined) => {
-      // undefined CLEARS it; the local mirror must clear too, or the highlight
-      // outlives the Host target until the next poll.
-      // (setSelectedTaskId and the actions call follow)
-      setSelectedTaskId(taskId)
+      // The Host owns the arm/clear decision (it knows which Router holds the
+      // Task). The local mirror only needs to show the result of a click: clear it
+      // when the clicked row was already the armed one.
+      setSelectedTaskId((prev) => (prev === taskId ? undefined : taskId))
       props.actions.selectTarget(taskId)
     },
     deleteTask: (taskId: string) => {

@@ -554,14 +554,23 @@ export async function apply(
    * @param taskId - the Task the panel selected.
    */
   const selectTargetForOwnTask = (taskId: string | undefined): void => {
-    // `undefined` clears: the registry treats it as a deletion, '' as a Task id
-    // nothing has. The empty string must therefore never reach it.
+    const registry = runtime.routerRegistry
+    // `undefined` is the HTTP form of "clear the current target".
     if (taskId === undefined) {
-      runtime.routerRegistry.setSelectedTarget(undefined)
+      registry.setSelectedTarget(undefined)
       return
     }
-    const owner = store.getTask(taskId)?.routerSessionId
-    runtime.routerRegistry.setSelectedTarget(taskId, owner)
+    // TOGGLE BY TASK ID, not by "the primary Router".
+    //
+    // Clearing used to fall through to `setSelectedTarget(undefined)`, which
+    // disarms whichever Router registered last. With two open, cancelling a target
+    // on Router A's Task disarmed Router B and left A highlighted. The Task is what
+    // the person clicked, so it is what to match on.
+    if (registry.isSelected(taskId)) {
+      registry.clearSelectedTask(taskId)
+      return
+    }
+    registry.setSelectedTarget(taskId, store.getTask(taskId)?.routerSessionId)
   }
   ctx.effect(() => {
     // The Client reaches this only when the service is actually mounted; a

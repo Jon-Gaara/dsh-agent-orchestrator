@@ -131,6 +131,34 @@ export class RouterRegistry {
    *
    * @param taskId - the Task to forget.
    */
+  /**
+   * Clear any Router whose armed target is this Task.
+   *
+   * Clearing used to mean "clear the most recently registered Router", which is
+   * the wrong one whenever the panel acts on a Task that belongs to another. The
+   * Task is the thing the person clicked, so it is the thing to match on.
+   *
+   * @param taskId - the Task to disarm everywhere.
+   * @returns true when at least one Router had it armed.
+   */
+  clearSelectedTask(taskId: string): boolean {
+    let cleared = false
+    for (const [router, selected] of this.selected) {
+      if (selected !== taskId) continue
+      this.selected.delete(router)
+      cleared = true
+    }
+    return cleared
+  }
+
+  /** Whether any Router has this Task armed. */
+  isSelected(taskId: string): boolean {
+    for (const selected of this.selected.values()) {
+      if (selected === taskId) return true
+    }
+    return false
+  }
+
   clearSelectedTaskIfMatches(taskId: string): void {
     for (const [router, selected] of this.selected) {
       if (selected === taskId) this.selected.delete(router)

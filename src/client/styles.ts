@@ -1041,4 +1041,44 @@ export const PANEL_CSS = `/*
     transition: none;
   }
 }
+/* The drawer's header row: label on the left, a way out on the right. */
+.dsrw-source-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dsrw-drawer-close {
+  border: 0;
+  background: transparent;
+  padding: 1px 4px;
+  border-radius: 4px;
+  color: var(--dsw-alias-label-secondary, currentColor);
+  font-family: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+  opacity: 0.7;
+  transition: opacity 120ms ease, background 120ms ease;
+}
+
+.dsrw-drawer-close:hover {
+  opacity: 1;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+
+/* With the attention banner above it, the summary is context: one line. */
+.dsrw-task-summary-line .dsrw-summary-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Buttons carry icons now; the label keeps its spacing. */
+.dsrw-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 `

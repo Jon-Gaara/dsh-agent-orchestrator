@@ -189,7 +189,7 @@ describe('filter tabs', () => {
 describe('clearing a target', () => {
   // It could be armed but never disarmed — the same defect the session marking
   // had: a state you can enter and not leave eventually costs someone data.
-  it('clicking an armed row asks the Host to clear it, not to re-arm it', async () => {
+  it('clicking an armed row asks the Host to toggle it off', async () => {
     const { container, actions } = await mount(
       { tasks: [task({ id: 't1', state: 'ready' })], selectedTargets: { '': 't1' } },
     )
@@ -197,6 +197,93 @@ describe('clearing a target', () => {
       .find((b) => b.textContent?.includes('取消追问目标'))
     expect(button, 'the armed row offers a way out').toBeTruthy()
     await act(async () => { (button as HTMLButtonElement).click() })
-    expect(actions.selectTarget).toHaveBeenCalledWith(undefined)
+    // The id, always: the HOST toggles, because it is the side that knows which
+    // Router holds this Task. Sending `undefined` from here cleared whichever
+    // Router registered last.
+    expect(actions.selectTarget).toHaveBeenCalledWith('t1')
+  })
+})
+
+describe('regressions found by the closing review', () => {
+  it('a pending approval counts as needing a human', async () => {
+    // A Worker blocked on a tool approval is still `running`, so without this it
+    // sat under "in progress" while the panel showed its banner.
+    const { container } = await mount({
+      tasks: [task({ id: 't1', state: 'running', pendingApprovalTool: 'write' })],
+    }, { filter: 'needs' })
+    expect(container.querySelectorAll('.dsrw-task')).toHaveLength(1)
+  })
+
+  it('the tabs never overlap, even with an approval in flight', async () => {
+    // Counting each tab separately and then checking the sum catches the class of
+    // bug that made the three numbers add to more than the total.
+    const rows = [
+      task({ id: 'a', state: 'running', pendingApprovalTool: 'write' }),
+      task({ id: 'b', state: 'running' }),
+      task({ id: 'c', state: 'ready' }),
+    ]
+    const counts: number[] = []
+    for (const f of ['needs', 'active', 'done'] as const) {
+      const { container } = await mount({ tasks: rows }, { filter: f })
+      counts.push(container.querySelectorAll('.dsrw-task').length)
+    }
+    expect(counts.reduce((a, b) => a + b, 0), 'tabs partition the list').toBe(3)
+    expect(counts).toEqual([1, 1, 1])
+  })
+
+  it('renders the slot strip', async () => {
+    const { container } = await mount({ tasks: [], running: 2, maxWorkers: 3 })
+    expect(container.querySelectorAll('.dsrw-slot-bar')).toHaveLength(3)
+    expect(container.querySelectorAll('.dsrw-slot-bar-on')).toHaveLength(2)
+  })
+
+  it('draws no strip when the Host has not reported capacity', async () => {
+    const { container } = await mount({ tasks: [], running: 0, maxWorkers: 0 })
+    expect(container.querySelector('.dsrw-slot-bars')).toBeNull()
+    expect(container.querySelector('.dsrw-slot-track')).toBeNull()
+    expect(container.textContent).not.toContain('NaN')
+  })
+
+  it('the report drawer can be closed, like the source one', async () => {
+    const { container } = await mount(
+      { tasks: [task({ id: 't1', state: 'ready' })] },
+      { reports: { t1: '完整报告正文' } },
+    )
+    // Not in the open set: hidden even though its text is cached.
+    expect(container.querySelector('.dsrw-source-text')).toBeNull()
+
+    const { container: open } = await mount(
+      { tasks: [task({ id: 't1', state: 'ready' })] },
+      { reports: { t1: '完整报告正文' }, openReports: new Set(['t1']) },
+    )
+    expect(open.querySelector('.dsrw-source-text')?.textContent).toBe('完整报告正文')
+    expect(open.querySelector('.dsrw-drawer-close'), 'and has a way out').toBeTruthy()
+  })
+
+  it('never repeats "already selected" twice on one card', async () => {
+    const { container } = await mount({
+      tasks: [task({ id: 't1', state: 'ready' })],
+      selectedTargets: { '': 't1' },
+    })
+    expect(container.querySelector('.dsrw-selected-note')).toBeNull()
+    expect(container.querySelectorAll('.dsrw-badge-target')).toHaveLength(1)
+  })
+
+  it('the open button names the session when it IS openable', async () => {
+    const { container } = await mount({
+      tasks: [task({ id: 't1', state: 'ready', workerSessionId: 'ses_42', workerSessionOpenable: true })],
+    })
+    const open = Array.from(container.querySelectorAll('button'))
+      .find((b) => b.textContent?.includes('打开 Worker 会话'))
+    // It used to say "the session has ended, cannot open" on a live button.
+    expect(open?.getAttribute('title')).toContain('ses_42')
+  })
+
+  it('the cleanup count does not follow the filter', async () => {
+    const dead = task({ id: 'dead', state: 'stopped', workerSessionId: 's1', workerSessionOpenable: false })
+    const run = task({ id: 'run', state: 'running', workerSessionId: 's2', workerSessionOpenable: true })
+    // Under "active" the dead row is hidden, but the cleanup button still counts it.
+    const { container } = await mount({ tasks: [dead, run] }, { filter: 'active' })
+    expect(container.textContent).toContain('清理无效任务 (1)')
   })
 })

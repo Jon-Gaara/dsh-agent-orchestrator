@@ -31,7 +31,7 @@ const base = (size: number): Record<string, unknown> => ({
   strokeLinejoin: 'round',
   'aria-hidden': true,
   focusable: 'false',
-  class: 'dsrw-icon',
+  className: 'dsrw-icon',
 })
 
 /** The panel title mark: stacked layers, the Router/Worker idea. */

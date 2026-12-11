@@ -16,7 +16,8 @@ import { react } from './react.ts'
 import { en, zh, type PanelKey } from './locale.ts'
 import type { PanelSnapshot, PanelTask } from '../types.ts'
 import { notificationStatus, type NotificationStatus } from './notify.ts'
-import { IconBell, IconCheck, IconCopy, IconLayers, IconTrash, IconWarn, IconX } from './icons.ts'
+import { IconBell, IconCheck, IconCopy, IconDoc, IconExternal, IconLayers, IconStop, IconTarget, IconTrash, IconWarn, IconX } from './icons.ts'
+import { renderSlotBar } from './slot-bar.ts'
 
 /**
  * Install the React instance the panel renders with.
@@ -106,12 +107,22 @@ export type TaskFilter = 'all' | 'needs' | 'active' | 'done'
  */
 export function matchesFilter(task: PanelTaskLike, filter: TaskFilter): boolean {
   if (filter === 'all') return true
-  const inFlight = task.state === 'running' || task.state === 'pending'
-  if (filter === 'active') return inFlight
+  // ORDER MATTERS: "needs" is computed first and "active" is defined as
+  // in-flight AND NOT needing. Deciding "active" first let a `running` Task with
+  // a pending approval appear in both tabs at once, which made the per-tab counts
+  // sum to more than the total.
   const needs = deriveNeedsHuman(task) && task.state !== 'stopped'
-  return filter === 'needs' ? needs : !needs && !inFlight
+  if (filter === 'needs') return needs
+  const inFlight = !needs && (task.state === 'running' || task.state === 'pending')
+  if (filter === 'active') return inFlight
+  return !needs && !inFlight
 }
 export function deriveNeedsHuman(task: PanelTaskLike): boolean {
+  // A pending tool approval is the same situation as a `waiting` report: the
+  // Worker is alive but cannot continue without a person. It used to be missing
+  // here, so such a Task sat under "active" while the panel showed its banner —
+  // the tab said "in progress" about work that was stopped on a question.
+  if (task.pendingApprovalTool !== undefined) return true
   if (typeof task.needsHuman === 'boolean') return task.needsHuman
   const attention = task.attention
   return (
@@ -279,7 +290,15 @@ export function Panel(props: PanelProps): ReactElement {
 
   // An action that cannot apply must SAY so instead of looking clickable: a
   // stopped Task is terminal, so both "stop it" and "target it" are no-ops.
-  const button = (label: PanelKey, onClick: () => void, disabled = false, title?: string) =>
+  // `icon` is optional so a call site that has nothing meaningful to draw stays
+  // plain text; the label is always the accessible name.
+  const button = (
+    label: PanelKey,
+    onClick: () => void,
+    disabled = false,
+    title?: string,
+    icon?: unknown,
+  ) =>
     h(
       'button',
       {
@@ -292,11 +311,13 @@ export function Panel(props: PanelProps): ReactElement {
           onClick()
         },
       },
-      t(label),
+      ...(icon === undefined ? [] : [icon]),
+      h('span', { key: 'l' }, t(label)),
     )
 
-  // Rows the GUI can never open and that are finished enough to remove.
-  const unopenableCount = tasks.filter((task) =>
+  // Counted over EVERY task, not the visible tab: the cleanup button used to
+  // vanish when you switched to a tab that happened to hide the dead rows.
+  const unopenableCount = ordered.filter((task) =>
     task.state !== 'running' && task.state !== 'pending' && task.state !== 'waiting'
     && task.workerSessionId !== undefined
     && task.workerSessionOpenable === false).length
@@ -431,9 +452,8 @@ export function Panel(props: PanelProps): ReactElement {
               h('p', { key: 'q', className: 'dsrw-attention-question' }, task.attentionQuestion),
             ),
           ),
-      selectedIds.has(task.id)
-        ? h('div', { key: 'selected', className: 'dsrw-selected-note' }, t('task.selected'))
-        : null,
+      // The armed capsule lives on the meta line (see `badge-target`). This used
+      // to render a SECOND "already selected" note further down the same card.
       task.workerSessionId === undefined
         ? null
         : h(
@@ -449,7 +469,14 @@ export function Panel(props: PanelProps): ReactElement {
         ? null
         : h(
             'div',
-            { key: 'summary', className: 'dsrw-task-summary' },
+            {
+              key: 'summary',
+              // With the attention banner above it, the summary is context, not the
+              // message: one line, ellipsised.
+              className: task.attentionQuestion === undefined
+                ? 'dsrw-task-summary'
+                : 'dsrw-task-summary dsrw-task-summary-line',
+            },
             h('span', { key: 'text', className: 'dsrw-summary-text' }, task.summary),
             task.truncated === true
               ? h(
@@ -467,12 +494,27 @@ export function Panel(props: PanelProps): ReactElement {
               : null,
           ),
       // The full report summary, once fetched (IMPORTANT #11).
-      reports[task.id] === undefined
+      reports[task.id] === undefined || props.openReports?.has(task.id) !== true
         ? null
         : h(
             'div',
             { key: 'report', className: 'dsrw-task-source' },
-            h('span', { key: 'k', className: 'dsrw-key' }, t('task.fullReport')),
+            h(
+              'div',
+              { key: 'head', className: 'dsrw-source-head' },
+              h('span', { key: 'k', className: 'dsrw-key' }, t('task.fullReport')),
+              h(
+                'button',
+                {
+                  key: 'close',
+                  type: 'button',
+                  className: 'dsrw-drawer-close',
+                  title: t('task.collapse'),
+                  onClick: () => { void actions.viewReport(task.id) },
+                },
+                t('task.collapse'),
+              ),
+            ),
             h('span', { key: 'v', className: 'dsrw-source-text' }, reports[task.id]),
           ),
       // The original request, once fetched: READ-ONLY text. It is never a
@@ -506,7 +548,13 @@ export function Panel(props: PanelProps): ReactElement {
                 'task.openWorker',
                 () => { void actions.openWorker(task.id, task.workerSessionId) },
                 false,
-                task.workerSessionId === undefined ? t('task.openWorkerUnlinked') : t('task.openWorkerUnavailable'),
+                // The session id belongs HERE, on the live control: it was moved off
+                // the card, so this is the only place it is readable. The
+                // "unavailable" text on an enabled button was simply wrong.
+                task.workerSessionId === undefined
+                  ? t('task.openWorkerUnlinked')
+                  : `${t('task.workerSession')}: ${task.workerSessionId}`,
+                IconExternal(h),
               )
             : null,
           // A stopped Task is terminal: the Fast Path refuses it, so offering the
@@ -521,23 +569,25 @@ export function Panel(props: PanelProps): ReactElement {
                   className: selectedIds.has(task.id) ? 'dsrw-action dsrw-action-on' : 'dsrw-action',
                   title: selectedIds.has(task.id) ? t('task.cancelTarget') : t('task.selectTargetHint'),
                   onClick: () => {
-                    // Clicking an already-armed row clears it. A target that can be
-                    // set but not unset will eventually be set by mistake.
-                    void actions.selectTarget(selectedIds.has(task.id) ? undefined : task.id)
+                    // Always the id: the Host toggles by Task, so it clears the
+                    // Router that actually owns this row instead of whichever
+                    // Router registered last.
+                    void actions.selectTarget(task.id)
                   },
                 },
                 selectedIds.has(task.id) ? t('task.cancelTarget') : t('task.selectTarget'),
+                IconTarget(h),
               )
             : null,
           // Always available: reading is never refused.
-          button('task.viewSource', () => { void actions.viewSource(task.id) }),
+          button('task.viewSource', () => { void actions.viewSource(task.id) }, false, undefined, IconDoc(h)),
         ),
         h(
           'div',
           { key: 'right', className: 'dsrw-actions-right' },
           // Stop only exists while there is work to stop.
           stoppable
-            ? button('task.stop', () => { void actions.stopTask(task.id) })
+            ? button('task.stop', () => { void actions.stopTask(task.id) }, false, undefined, IconStop(h))
             : null,
           // Remove only exists once the Task owns no live work; a refused action
           // offered as a button is a promise, not a hint.
@@ -566,12 +616,13 @@ export function Panel(props: PanelProps): ReactElement {
   // One metric cell. The label keeps its trailing ": " and the value is a
   // separate node so the number can be emphasized without changing the text a
   // reader (or a test) sees.
-  const metric = (key: string, label: string, value: string, extra?: string, title?: string) =>
+  const metric = (key: string, label: string, value: string, extra?: string, title?: string, child?: unknown) =>
     h(
       'div',
       { key, className: extra === undefined ? 'dsrw-metric' : `dsrw-metric ${extra}`, ...(title === undefined ? {} : { title }) },
       h('span', { key: 'l', className: 'dsrw-metric-label' }, `${label}: `),
       h('span', { key: 'v', className: 'dsrw-metric-value' }, value),
+      ...(child === undefined ? [] : [child]),
     )
 
 const header = h(
@@ -658,6 +709,9 @@ const header = h(
         snapshot.maxWorkers > 0 ? `${snapshot.running} / ${snapshot.maxWorkers}` : `— / ${snapshot.maxWorkers}`,
         undefined,
         `${t('panel.slotsLabel')} — ${t('panel.running')} ${snapshot.running} / ${snapshot.maxWorkers}`,
+        // Occupancy as a shape under the number. `null` when the Host has not
+        // reported capacity, which is why the strip never divides 0 by 0.
+        renderSlotBar(h, snapshot.running, snapshot.maxWorkers),
       ),
       metric('queued', t('panel.queued'), String(snapshot.queued)),
       metric(
