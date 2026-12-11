@@ -317,7 +317,9 @@ export const PANEL_CSS = `/*
   /* The colour is set per state below. A literal fallback follows every token
      because a token that is absent in the active theme would otherwise leave
      the dot transparent — which is exactly how it looked (an invisible dot). */
-  background: #94a3b8;
+  // A TOKEN first: the literal was the reason the dot ignored the theme. It
+  // remains only as the last-resort fallback inside the var().
+  background: var(--dsw-alias-label-secondary, #94a3b8);
 }
 
 .dsrw-dot-running {
@@ -938,5 +940,105 @@ export const PANEL_CSS = `/*
 .dsrw-actions-right .dsrw-action:hover {
   color: var(--dsw-alias-status-danger, #d93a3a);
   border-color: color-mix(in srgb, var(--dsw-alias-status-danger, #d93a3a) 35%, transparent);
+}
+/* ---- polish pass ---- */
+
+/* The card's own padding already ends the rail, but the rail must reach the
+   rounded corners: the card is the positioning context and clips it. */
+.dsrw-task {
+  overflow: hidden;
+  padding-left: 14px;
+  gap: 0;
+}
+
+.dsrw-task-head {
+  gap: 7px;
+}
+
+/* The name takes the row; the tail never shrinks. */
+.dsrw-task-name {
+  flex: 1 1 auto;
+}
+
+/* Badge families: type is neutral, state carries the colour. */
+.dsrw-badge-type {
+  text-transform: lowercase;
+  letter-spacing: 0.01em;
+  opacity: 0.8;
+}
+
+.dsrw-badge-state {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The elapsed time is the quietest thing on the row. */
+.dsrw-task-elapsed {
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  opacity: 0.6;
+  min-width: 2.4em;
+  text-align: right;
+}
+
+/* A row that needs a person is legible as such before reading anything. */
+.dsrw-task-needs-human {
+  border-color: color-mix(in srgb, var(--dsw-alias-status-warning, #d9930d) 42%, transparent);
+}
+
+/* The armed row is the one the next message goes to; it should read as chosen,
+   not merely bordered. */
+.dsrw-task-selected {
+  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary, currentColor) 55%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, currentColor) 6%, var(--dsw-alias-bg-layer-1));
+}
+
+/* Drawers: bounded, monospace, scrollable — a 4000-character request must not
+   push the rest of the panel off screen. */
+.dsrw-task-source {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: color-mix(in srgb, currentColor 4%, transparent);
+}
+
+.dsrw-source-text {
+  max-height: 180px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-secondary, currentColor);
+}
+
+.dsrw-key {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  opacity: 0.55;
+}
+
+/* The list breathes: cards need room from each other, not just from the border. */
+.dsrw-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dsrw-task,
+  .dsrw-copy,
+  .dsrw-icon-btn,
+  .dsrw-badge {
+    transition: none;
+  }
 }
 `
