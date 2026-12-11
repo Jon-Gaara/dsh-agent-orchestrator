@@ -127,10 +127,11 @@ export function makeWorkerTools(deps: ToolDeps): { defs: ToolDefinition[] } {
         producedAt: Date.now(),
         ...(attention ? { attention: attention as Attention } : {}),
       }
-      // ReportRelay.submit writes the report, injects ONE message into the
-      // Router inbox, dedups terminal notifications, and calls
-      // workerManager.complete() — the sole slot-release owner.
-      await deps.relay.submit(taskId, report)
+      // The coordinator is the single writer: record, release the slot, notify.
+      // `relay.submit` remains the fallback for a deployment (or a tool-level
+      // test) that did not wire one, and does the same three things itself.
+      if (deps.coordinator !== undefined) await deps.coordinator.report(taskId, report)
+      else await deps.relay.submit(taskId, report)
       return { submitted: true, taskId, kind }
     },
   }
@@ -155,7 +156,9 @@ export function makeWorkerTools(deps: ToolDeps): { defs: ToolDefinition[] } {
       if (!ownTask(taskId, exec)) {
         return forbid(taskId, exec)
       }
-      const result = handback(taskId, inputId, reason, store)
+      const result = deps.coordinator !== undefined
+        ? deps.coordinator.handback(taskId, inputId, reason)
+        : handback(taskId, inputId, reason, store)
       if (result.requeue) {
         // The requeued message goes back to the Slow Path. It must NOT be
         // attached back to the origin task: router_route refuses that with the

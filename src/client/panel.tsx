@@ -187,6 +187,12 @@ export function Panel(props: PanelProps): ReactElement {
   const reports = props.reports ?? {}
   const tasks = orderTasks(snapshot.tasks as PanelTaskLike[])
 
+  // EVERY Router's target, not "the" target: with several conversations open,
+  // each has its own selection and all of them should read as armed. The
+  // single-value prop stays for callers that only know about one Router.
+  const selectedIds = new Set<string>(Object.values(snapshot.selectedTargets ?? {}))
+  if (props.selectedTaskId !== undefined) selectedIds.add(props.selectedTaskId)
+
 
   // An action that cannot apply must SAY so instead of looking clickable: a
   // stopped Task is terminal, so both "stop it" and "target it" are no-ops.
@@ -258,7 +264,7 @@ export function Panel(props: PanelProps): ReactElement {
               button('task.reject', () => { void actions.answerApproval(task.id, 'deny') }),
             ),
           ),
-      props.selectedTaskId === task.id
+      selectedIds.has(task.id)
         ? h('div', { key: 'selected', className: 'dsrw-selected-note' }, t('task.selected'))
         : null,
       task.workerSessionId === undefined
@@ -336,7 +342,7 @@ export function Panel(props: PanelProps): ReactElement {
           {
             key: 'select',
             type: 'button',
-            className: props.selectedTaskId === task.id ? 'dsrw-action dsrw-action-on' : 'dsrw-action',
+            className: selectedIds.has(task.id) ? 'dsrw-action dsrw-action-on' : 'dsrw-action',
             disabled: !selectable,
             title: selectable ? t('task.selectTargetHint') : t('task.selectTargetUnavailable'),
             onClick: () => {
@@ -346,7 +352,7 @@ export function Panel(props: PanelProps): ReactElement {
           },
           !selectable
             ? t('task.selectTargetUnavailable')
-            : props.selectedTaskId === task.id ? t('task.selected') : t('task.selectTarget'),
+            : selectedIds.has(task.id) ? t('task.selected') : t('task.selectTarget'),
         ),
         // A stopped Task is terminal: `WorkerManager.stop` would be a no-op on
         // the slot ledger, so the control is disabled with the reason.

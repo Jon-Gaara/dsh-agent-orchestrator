@@ -89,4 +89,11 @@ export interface PanelSnapshot {
    * that no longer existed. `undefined` means nothing is selected.
    */
   selectedTaskId?: string
+  /**
+   * Every Router's Fast Path target, as `routerSessionId → taskId`.
+   *
+   * With several Routers live there is no single "the selected Task": each
+   * conversation has its own, and the panel highlights all of them.
+   */
+  selectedTargets?: Record<string, string>
 }

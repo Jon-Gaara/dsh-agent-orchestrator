@@ -35,6 +35,7 @@ const harness = () => {
 const runningTask = (store: TaskStore, id = 'task-a') => {
   const t = store.createTask({ text: 'x', ref: `r-${id}` }, 'general')
   store.transition(t.id, 'running', 'router')
+  t.assignments.push({ id: `a-${id}`, taskId: t.id, state: 'running', workerSessionId: `ws-${t.id}` } as never)
   return t.id
 }
 
@@ -167,5 +168,34 @@ describe('handback', () => {
     const otherTask = runningTask(other.store)
     const otherInput = other.store.addInput(otherTask, 'fan-out', 'x')
     expect(other.coordinator.handback(otherTask, otherInput.id, 'r').requeue).toBe(true)
+  })
+})
+
+describe('the coordinator is what the tools call', () => {
+  // The tools used to call `relay.submit`, `workerManager.stop` and the
+  // module-level `handback` directly, each remembering its own subset of the
+  // consequences. Once a coordinator is wired they delegate, so the sequence
+  // exists in one place.
+  it('records a worker report through report()', async () => {
+    const { makeWorkerTools } = await import('../src/host/worker-tools.ts')
+    const h = harness()
+    const taskId = runningTask(h.store)
+    const report = vi.fn(async () => {})
+    const defs = Object.fromEntries(makeWorkerTools({
+      ...h,
+      // A class instance's methods live on the prototype, so spreading the real
+      // coordinator would leave this stub with no methods at all.
+      coordinator: { report } as never,
+      slots: {} as never,
+      bridge: {} as never,
+      config: { roleMap: {} } as never,
+      routerSessionId: 'router-1',
+    } as never).defs.map((d) => [d.name, d])) as Record<string, { execute: (a: unknown, e: unknown) => Promise<unknown> }>
+
+    await defs.worker_report!.execute(
+      { taskId, kind: 'ready', summary: 'done' },
+      { agent: { session: { id: `ws-${taskId}` } } },
+    )
+    expect(report).toHaveBeenCalled()
   })
 })

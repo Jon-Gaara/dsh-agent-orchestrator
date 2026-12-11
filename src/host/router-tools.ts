@@ -31,6 +31,7 @@ import type { PluginConfig } from '../config.ts'
 import type { SessionBridge } from './session-bridge.ts'
 import type { WorkerManager } from './worker-manager.ts'
 import type { ReportRelay } from './report-relay.ts'
+import type { Report } from '../types.ts'
 import { anyObject, jsonOutput, parse, renderJson } from './tool-kit.ts'
 
 export interface ToolDeps {
@@ -59,6 +60,21 @@ export interface ToolDeps {
    */
   actingTaskId?: string
   config: PluginConfig
+  /**
+   * The coordinator, when the entry wired one.
+   *
+   * `attach` and `stop` then go through the single writer (which also clears the
+   * terminal de-duplication keys, the give-up counter, queued retries and the
+   * panel selection). Optional so the tool-level tests can drive the tools alone.
+   */
+  coordinator?: {
+    attach: (params: {
+      taskId: string; content: string; sourceRef: string; via: 'fast-path' | 'slow-path'; routerSessionId?: string
+    }) => Promise<{ attached: boolean; reason?: string; delivery?: 'delivered' | 'queued' }>
+    stop: (taskId: string, by: 'human' | 'router') => void
+    report: (taskId: string, report: Report, by?: 'worker' | 'watchdog' | 'turn-watch') => Promise<void>
+    handback: (taskId: string, inputId: string, reason: string) => { requeue: boolean; originTaskId?: string }
+  }
   onSlowPath?: (content: string, sourceRef: string) => void
   onError?: (error: unknown) => void
 }
@@ -275,12 +291,19 @@ export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
         if (!result.refused && result.kind === 'accept') {
           launchAfterDecision(result.taskId, deps)
         }
-        if (!result.refused && result.kind === 'attach') {
-          // An attach revives a finished Task (routeDecision already moved it to
-          // `running`), so its terminal keys are stale by definition.
-          if (result.taskId !== undefined) deps.relay.forgetTask(result.taskId)
+        if (!result.refused && result.kind === 'attach' && result.taskId !== undefined) {
           const routed = raw as RouteItem | undefined
-          deliverOrLaunch(result.taskId, routed?.request ?? routed?.title ?? '', deps)
+          const content = routed?.request ?? routed?.title ?? ''
+          if (deps.coordinator !== undefined) {
+            // One writer: it clears the stale terminal keys and the give-up
+            // counter, records the Input and delivers.
+            void deps.coordinator
+              .attach({ taskId: result.taskId, content, sourceRef: result.sourceRef, via: 'slow-path' })
+              .catch((error: unknown) => deps.onError?.(error))
+          } else {
+            deps.relay.forgetTask(result.taskId)
+            deliverOrLaunch(result.taskId, content, deps)
+          }
         }
         // A Router stop must actually STOP: transition alone left the Worker
         // session running (still burning tokens, still writing files) and its
@@ -288,7 +311,10 @@ export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
         // idempotent and cancels, releases the slot and drains the queue.
         if (!result.refused && result.decision === 'stopped' && result.taskId !== undefined) {
           try {
-            deps.workerManager.stop(result.taskId, 'router')
+            // The coordinator also clears the watcher counter, queued retries and
+            // the panel selection; `workerManager.stop` alone leaves them behind.
+            if (deps.coordinator !== undefined) deps.coordinator.stop(result.taskId, 'router')
+            else deps.workerManager.stop(result.taskId, 'router')
           } catch (error) {
             deps.onError?.(error)
           }

@@ -348,6 +348,9 @@ export async function apply(
     // nothing.
     routerSessionId: () => runtime.routerSessionId,
     config: cfg,
+    // The single writer for lifecycle changes: attach/stop/report/handback go
+    // through it instead of each tool remembering which side effects to do.
+    coordinator: runtime.coordinator,
     onError: recordError,
   }
 
@@ -450,17 +453,37 @@ export async function apply(
   // identification are queued (never dropped) and flushed once the session is
   // known. Declared BEFORE `workerDeps` (whose `onSlowPath` closes over it).
   const SLOW_PATH_LIMIT = 256
-  const slowPathQueue: Array<{ content: string; sourceRef: string }> = []
-  const flushSlowPath = (): void => {
-    const sessionId = runtime.routerSessionId
-    if (!sessionId) return
-    while (slowPathQueue.length > 0) {
-      const { content, sourceRef } = slowPathQueue.shift()!
+  /**
+   * Messages handed back to the Slow Path while no Router could take them.
+   *
+   * `targetRouterSessionId` is the Router that OWNED the Task: with several
+   * Routers live, draining the whole queue when one of them appears would hand
+   * another Router's message to the wrong model.
+   */
+  const slowPathQueue: Array<{ content: string; sourceRef: string; targetRouterSessionId?: string }> = []
+  /**
+   * Deliver the backlog addressed to ONE Router (and unbound entries).
+   *
+   * @param routerSessionId - the Router that just became available.
+   */
+  const flushSlowPathFor = (routerSessionId: string): void => {
+    if (!routerSessionId) return
+    const keep: typeof slowPathQueue = []
+    for (const entry of slowPathQueue) {
+      const target = entry.targetRouterSessionId
+      if (target !== undefined && target !== routerSessionId) {
+        keep.push(entry)
+        continue
+      }
       void bridge
-        .inject(sessionId, JSON.stringify({ type: 'slow-path', sourceRef, content }))
+        .inject(routerSessionId, JSON.stringify({ type: 'slow-path', sourceRef: entry.sourceRef, content: entry.content }))
         .catch(recordError)
     }
+    slowPathQueue.length = 0
+    slowPathQueue.push(...keep)
   }
+  /** Drain anything addressed to the most recent Router (compatibility helper). */
+  const flushSlowPath = (): void => { flushSlowPathFor(runtime.routerSessionId) }
   const workerDeps: ToolDeps = {
     ...routerDeps,
     onSlowPath: (content, sourceRef) => {
@@ -476,7 +499,7 @@ export async function apply(
         // Bounded: a Router that is never identified must not let a queue of
       // handed-back messages grow without limit. The oldest are dropped — a
       // stale message is worth less than unbounded memory.
-      slowPathQueue.push({ content, sourceRef })
+      slowPathQueue.push({ content, sourceRef, ...(runtime.routerSessionId ? { targetRouterSessionId: runtime.routerSessionId } : {}) })
       if (slowPathQueue.length > SLOW_PATH_LIMIT) slowPathQueue.shift()
         return
       }
@@ -550,6 +573,7 @@ export async function apply(
         sessionOpenable: createSessionHealthChecker(),
         // The HOST owns the Fast Path target; the panel must not keep its own.
         selectedTaskId: () => runtime.selectedTaskId,
+        selectedTargets: () => runtime.routerRegistry.snapshotSelectedTargets(),
         answerApproval,
       })
       return () => {
@@ -800,7 +824,7 @@ export async function apply(
       if (fresh) {
         debugLog('classify: router registered', { sessionId, total: runtime.routerRegistry.hasActiveRouter() })
         // IMPORTANT #7: flush handed-back messages queued while unidentified.
-        flushSlowPath()
+        flushSlowPathFor(sessionId)
         // Only the deliveries ADDRESSED to this Router; flushing everything here
         // would send another Router's reports into this session.
         runtime.relay.flushForRouter(sessionId)
