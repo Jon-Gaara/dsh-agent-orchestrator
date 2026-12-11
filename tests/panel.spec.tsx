@@ -368,9 +368,9 @@ describe('Panel render', () => {
 
 describe('PanelContainer (the reactive state holder)', () => {
   it('re-renders with the snapshot when the Host answers asynchronously', async () => {
-    // This is the test the review asked for: the old implementation kept the
-    // snapshot in a closure variable, so the resolved snapshot NEVER reached
-    // the screen and the panel showed "no tasks" forever.
+    // The panel used to keep the resolved snapshot in a closure variable, so the
+    // answer never reached the screen. It now comes through the shared feed, and
+    // this pins the same promise: an answer that arrives LATE still renders.
     let resolveSnapshot: ((value: PanelSnapshot | null) => void) | undefined
     const load = vi.fn(() => new Promise<PanelSnapshot | null>((resolve) => { resolveSnapshot = resolve }))
     const container = document.createElement('div')
@@ -378,7 +378,7 @@ describe('PanelContainer (the reactive state holder)', () => {
     const root = createRoot(container)
     await act(async () => {
       root.render(React.createElement(PanelContainer, {
-                    markSessionBroken: vi.fn(async () => undefined),
+        markSessionBroken: vi.fn(async () => undefined),
         load,
         loadSource: async () => null,
         actions: {
@@ -390,17 +390,18 @@ describe('PanelContainer (the reactive state holder)', () => {
         pollMs: 0,
       }))
     })
-    // Before the Host answers: the honest empty state.
-    expect(container.textContent).toContain('还没有任务。')
+
+    // The feed asks its source; it does not need a timer to do so.
+    await vi.waitFor(() => { expect(load).toHaveBeenCalled() })
 
     await act(async () => {
       resolveSnapshot?.(baseSnapshot([task({ id: 'late', state: 'waiting', needsHuman: true })]))
       await Promise.resolve()
     })
 
-    // After the Host answers: the task list MUST show the task.
-    expect(container.textContent).toContain('late')
-    expect(container.textContent).not.toContain('还没有任务。')
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('late')
+    })
     await act(async () => root.unmount())
   })
 

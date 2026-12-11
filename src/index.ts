@@ -49,6 +49,8 @@ import { guardFileTools } from './host/tool-path-guard.ts'
 import type { ToolRegistryLike } from './host/tool-path-guard.ts'
 import { appendFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { fiberOn, fiberTimer } from './host/dsh-adapter.ts'
+import { installApprovalBridge } from './host/approval-bridge.ts'
 
 export const name = 'dsh-agent-orchestrator'
 
@@ -238,14 +240,12 @@ export async function buildRuntime(
   // Delivery retries need a timer. `ctx.setTimeout` belongs to the fiber, so a
   // pending retry cannot outlive a plugin reload.
   const scheduleRetry = (fn: () => void, ms: number): (() => void) => {
-    const timer = (ctx as unknown as {
-      setTimeout?: (callback: () => void, delay: number) => () => void
-    }).setTimeout
-    if (typeof timer !== 'function') {
+    const timer = fiberTimer(ctx)
+    if (timer === undefined) {
       debugLog('relay: no timeout service; delivery retries disabled')
       return () => {}
     }
-    return timer.call(ctx, fn, ms)
+    return timer(fn, ms)
   }
   const relay = new ReportRelay(store, bridge, () => runtime.routerSessionId, undefined, {
     ...cfg.relay,
@@ -371,95 +371,14 @@ export async function apply(
   // UI does exactly that) hides every listener registered after it. Registering
   // with `prepend` puts this one first, where it can observe the request, start
   // the native path with `next()`, and race the panel's answer against it.
-  const APPROVAL_LISTENER = { global: true as const, prepend: true as const }
-
   // --- Pending approvals --------------------------------------------------
   //
   // A Worker blocked on a tool the user has not approved is still `running`, so
   // the Task state cannot show it, and the shipped approval UI lives INSIDE the
   // conversation composer — which a Worker session whose transcript cannot be
-  // opened never reaches. This ledger is therefore also an ANSWER channel: the
-  // panel can decide the request itself.
-  //
-  // `approval/request` is a waterfall run AROUND the decision. We start the
-  // native path with `next()` and race it against the panel's answer, so both
-  // remain usable and whoever decides first wins.
-  type ApprovalOutcome = 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'
-  interface PendingApproval {
-    taskId: string
-    toolName: string
-    /** Resolves the request from the panel. */
-    answer: (outcome: ApprovalOutcome) => void
-  }
-  debugLog('approval: listener installed')
-  const pendingApprovals = new Map<string, string>()
-  const pendingApprovalRequests = new Map<string, PendingApproval>()
-  const pendingApprovalsFor = (): ReadonlyMap<string, string> => pendingApprovals
-
-  /** Decide one pending approval from the panel (or report that none is open). */
-  const answerApproval = (taskId: string, decision: 'allow' | 'deny'): boolean => {
-    const pending = pendingApprovalRequests.get(taskId)
-    if (pending === undefined) {
-      debugLog('approval: answer for a request that is no longer open', { taskId })
-      return false
-    }
-    const outcome: ApprovalOutcome = decision === 'allow' ? 'allowed-once' : 'rejected'
-    debugLog('approval: answered from the panel', { taskId, tool: pending.toolName, outcome })
-    pending.answer(outcome)
-    return true
-  }
-
-  ;(ctx as unknown as {
-    on: (event: string, listener: (...args: unknown[]) => unknown, options?: { global?: boolean }) => () => void
-  }).on('approval/request', async (request: unknown, next: unknown) => {
-    const req = request as { agent?: { id?: unknown }; toolName?: unknown } | undefined
-    const sessionId = String(req?.agent?.id ?? '')
-    const toolName = typeof req?.toolName === 'string' ? req.toolName : 'a tool'
-    // Only a Worker session maps to a Task; a Router approval has no task row
-    // and keeps the shipped behaviour untouched.
-    const taskId = sessionId.length > 0 ? store.findByWorkerSession(sessionId) : undefined
-    const callNext = next as () => Promise<ApprovalOutcome>
-    if (taskId === undefined) return callNext()
-
-    let resolvePanel: (outcome: ApprovalOutcome) => void = () => {}
-    const fromPanel = new Promise<ApprovalOutcome>((resolve) => { resolvePanel = resolve })
-    pendingApprovals.set(taskId, toolName)
-    pendingApprovalRequests.set(taskId, { taskId, toolName, answer: resolvePanel })
-    debugLog('approval: waiting on a human', { taskId, toolName })
-
-    // The native answerer keeps its own waiting too, but `unavailable` is NOT a
-    // decision: it means "no answerer could handle this" (the shipped UI lives
-    // in the conversation composer, which an unopenable Worker session never
-    // reaches). Treating it as final would close the request before the panel
-    // could answer — the exact case this channel exists for. So a real native
-    // outcome wins, `unavailable` is ignored, and the panel keeps the request
-    // open until it answers or the timeout below fires.
-    const native = callNext()
-      .catch((): ApprovalOutcome => 'unavailable')
-      .then((outcome): Promise<ApprovalOutcome> =>
-        outcome === 'unavailable' ? new Promise<ApprovalOutcome>(() => {}) : Promise.resolve(outcome))
-    const timeoutMs = 10 * 60 * 1000
-    // Keep the canceller: the timer belongs to the fibre and dies with the
-    // plugin, but one per approval that answers in a second would still hold a
-    // 10-minute timer each.
-    let cancelTimeout: (() => void) | undefined
-    const timedOut = new Promise<ApprovalOutcome>((resolve) => {
-      const schedule = (ctx as unknown as {
-        setTimeout?: (fn: () => void, ms: number) => () => void
-      }).setTimeout
-      if (typeof schedule !== 'function') return
-      cancelTimeout = schedule(() => resolve('unavailable'), timeoutMs)
-    })
-    try {
-      return await Promise.race([fromPanel, native, timedOut])
-    } finally {
-      // Whichever path settled it, the timeout must not outlive the request.
-      try { cancelTimeout?.() } catch { /* already fired */ }
-      pendingApprovals.delete(taskId)
-      pendingApprovalRequests.delete(taskId)
-      debugLog('approval: settled', { taskId })
-    }
-  }, APPROVAL_LISTENER)
+  // opened never reaches. `approval-bridge.ts` owns that ledger and the answer
+  // channel; this call is the only wiring it needs.
+  const { pendingApprovalsFor, answerApproval } = installApprovalBridge(ctx, store)
   // IMPORTANT #7: handed-back messages that arrive before Router
   // identification are queued (never dropped) and flushed once the session is
   // known. Declared BEFORE `workerDeps` (whose `onSlowPath` closes over it).

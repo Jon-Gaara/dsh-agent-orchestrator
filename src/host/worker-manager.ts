@@ -322,7 +322,7 @@ export class WorkerManager {
         // `running`; running -> running is illegal and unnecessary.
         if (task.state !== 'running') this.store.transition(taskId, 'running', 'router')
         // The Task's OWN directory: created here, and named in the assignment.
-        const workDir = await this.ensureTaskDirectory(taskId)
+        const workDir = await this.ensureTaskDirectory(task)
         if (!sessionId) {
           // The SESSION's cwd is the WORKSPACE ROOT, not the task directory. The
           // GUI groups sessions by workspace, so a child cwd is shown as
@@ -332,7 +332,7 @@ export class WorkerManager {
           const created = await this.bridge.createWorkerSession(
             taskId,
             this.config.workerPreset,
-            await this.resolveWorkspaceRoot(),
+            await this.resolveWorkspaceRoot(task),
           )
           // A stop may land while the Host is creating the Session; the
           // assignment link does not exist yet, so cancel the fresh one here.
@@ -616,10 +616,14 @@ export class WorkerManager {
    * `tasks/<id>` under the process cwd, which would put Task directories
    * outside the user's workspace.
    */
-  private async resolveWorkspaceRoot(): Promise<string> {
-    // The Router session's cwd is the user's workspace (the ONLY correct
-    // parent for task directories).
-    const routerId = this.deps.routerSessionId?.() ?? ''
+  private async resolveWorkspaceRoot(task?: Task): Promise<string> {
+    // The cwd of the Router that ACCEPTED this Task.
+    //
+    // Reading only the compatibility id meant every Worker's task directory was
+    // created under whichever Router registered most recently: with two workspaces
+    // open, a Task accepted in A got its files under B. A Task records its owner,
+    // so that is what to ask.
+    const routerId = task?.routerSessionId ?? this.deps.routerSessionId?.() ?? ''
     if (routerId.length > 0) {
       const cwd = await this.bridge.sessionCwd(routerId)
       if (cwd !== undefined) return cwd
@@ -659,8 +663,9 @@ export class WorkerManager {
   private sessionTitleFor(task: Task): string {
     return shortTitle(task.source.text, SHORT_TITLE_MAX, task.id)
   }
-  private async ensureTaskDirectory(taskId: string): Promise<string> {
-    const dir = join(await this.resolveWorkspaceRoot(), 'tasks', taskId)
+  private async ensureTaskDirectory(task: Task): Promise<string> {
+    const taskId = task.id
+    const dir = join(await this.resolveWorkspaceRoot(task), 'tasks', taskId)
     mkdirSync(dir, { recursive: true })
     // Reported so the plugin can ENFORCE it: the file tools a Worker sees are
     // wrapped to resolve relative paths here, because the session cwd is the

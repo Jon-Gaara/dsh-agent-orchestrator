@@ -19,6 +19,7 @@ import { Panel, type PanelActions, type PanelTaskLike , type TaskFilter } from '
 import type { PanelKey } from './locale.ts'
 import type { PanelSnapshot } from '../types.ts'
 import type { ReactElement } from 'react'
+import { getTaskFeed, setTaskFeedLoader, subscribeTaskFeed } from './task-feed.ts'
 
 /** The honest empty snapshot — what the panel shows before the Host answers. */
 export const EMPTY_SNAPSHOT: PanelSnapshot = {
@@ -131,53 +132,40 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
   R.useEffect(() => { setSelectedTaskId(snapshot.selectedTaskId) }, [snapshot])
 
   R.useEffect(() => {
-    let alive = true
-    // One request in flight at a time. Without this a slow Host let the 2 s poll
-    // stack requests, and answers could arrive out of order — an older snapshot
-    // overwriting a newer one.
-    let inFlight = false
-    const pull = (): void => {
-      if (inFlight) return
-      inFlight = true
-      void props.load()
-        .then((next) => {
-          // The setter is what makes the panel REACTIVE: the resolved snapshot
-          // re-renders the panel instead of dying in a closure.
-          if (!alive) return
-          setOffline(next === null)
-          if (next !== null) {
-            setSnapshot(next)
-            // Forget decided ids whose banner the Host has dropped: keeping them
-            // would leak the set for the life of the page, and a Task can be
-            // approved twice in one session when its Worker asks again.
-            setDeciding((prev) => {
-              if (prev.length === 0) return prev
-              const pending = new Set(
-                next.tasks.filter((t) => t.pendingApprovalTool !== undefined).map((t) => t.id),
-              )
-              const kept = prev.filter((id) => pending.has(id))
-              return kept.length === prev.length ? prev : kept
-            })
-          }
-        })
-        // A THROWING load used to leave the panel on its initial empty snapshot
-        // with `offline` still false: "no tasks yet" for a broken transport. A
-        // rejection is exactly as much "cannot reach the Host" as a null answer.
-        .catch((error: unknown) => {
-          if (!alive) return
-          setOffline(true)
-          console.warn('[dsh-agent-orchestrator] client: snapshot load failed', error)
-        })
-        .finally(() => { inFlight = false })
+    // ONE POLLER FOR THE WHOLE CLIENT.
+    //
+    // This container used to run its own `setInterval` on top of `task-feed`, so
+    // the sidebar badges and the panel asked the same endpoint on two independent
+    // cadences: two timers, two requests, two latencies for one snapshot. The feed
+    // already owns the request, the in-flight guard and the "newest answer wins"
+    // rule; the panel is just another subscriber.
+    const apply = (next: PanelSnapshot | null): void => {
+      setOffline(next === null)
+      // No answer means no data: keeping the previous snapshot would show Tasks
+      // from a Host that is no longer reachable, as if they were current.
+      if (next === null) {
+        setSnapshot(EMPTY_SNAPSHOT)
+        return
+      }
+      setSnapshot(next)
+      // Forget decided ids whose banner the Host has dropped: keeping them would
+      // leak the set for the life of the page, and a Task can be approved twice in
+      // one session when its Worker asks again.
+      setDeciding((prev) => {
+        if (prev.length === 0) return prev
+        const pending = new Set(
+          next.tasks.filter((t) => t.pendingApprovalTool !== undefined).map((t) => t.id),
+        )
+        const kept = prev.filter((id) => pending.has(id))
+        return kept.length === prev.length ? prev : kept
+      })
     }
-    pull()
-    const pollMs = props.pollMs ?? 2000
-    if (pollMs <= 0) return () => { alive = false }
-    const timer = setInterval(pull, pollMs)
-    return () => {
-      alive = false
-      clearInterval(timer)
-    }
+    // The container's loader becomes the feed's source, so the prop still works
+    // (a test injects a snapshot here) without starting a second poller.
+    setTaskFeedLoader(props.load)
+    // Paint the last known answer immediately, then follow the feed.
+    apply(getTaskFeed())
+    return subscribeTaskFeed(() => { apply(getTaskFeed()) })
   }, [])
 
   const actions: PanelActions = {
