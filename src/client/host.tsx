@@ -93,6 +93,10 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
   // show WHICH task the next message will reach — the Host only stores it.
   const [selectedTaskId, setSelectedTaskId] = R.useState<string | undefined>(undefined)
 
+  // A decision is remembered locally until the Host drops the banner: the panel
+  // polls, so without this the buttons stay live for a snapshot after the click.
+  const [deciding, setDeciding] = R.useState<string[]>([])
+
   // The HOST is authoritative: sending a message consumes the selection.
   // The local state stays for the optimistic highlight between the click and
   // the next poll, but every snapshot value wins.
@@ -129,7 +133,20 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
           // re-renders the panel instead of dying in a closure.
           if (!alive) return
           setOffline(next === null)
-          if (next !== null) setSnapshot(next)
+          if (next !== null) {
+            setSnapshot(next)
+            // Forget decided ids whose banner the Host has dropped: keeping them
+            // would leak the set for the life of the page, and a Task can be
+            // approved twice in one session when its Worker asks again.
+            setDeciding((prev) => {
+              if (prev.length === 0) return prev
+              const pending = new Set(
+                next.tasks.filter((t) => t.pendingApprovalTool !== undefined).map((t) => t.id),
+              )
+              const kept = prev.filter((id) => pending.has(id))
+              return kept.length === prev.length ? prev : kept
+            })
+          }
         })
         // A THROWING load used to leave the panel on its initial empty snapshot
         // with `offline` still false: "no tasks yet" for a broken transport. A
@@ -220,6 +237,8 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
     selectedTaskId,
     notify,
     onToggleNotify: toggleNotify,
+    decidingIds: new Set(deciding),
+    onDeciding: (taskId: string) => { setDeciding((prev) => prev.includes(taskId) ? prev : [...prev, taskId]) },
     // The id is copied by the container: the panel is pure and has no clipboard.
     onCopyId: (taskId: string) => {
       try {

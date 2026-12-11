@@ -742,4 +742,126 @@ export const PANEL_CSS = `/*
     transition: none;
   }
 }
+
+/* ---- approval banner ---- */
+.dsrw-approval-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-status-warning, #d9930d) 32%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-status-warning, #d9930d) 10%, transparent);
+}
+
+.dsrw-approval-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-primary);
+  min-width: 0;
+}
+
+.dsrw-approval-icon {
+  display: inline-flex;
+  color: var(--dsw-alias-status-warning, #d9930d);
+  flex: none;
+}
+
+.dsrw-approval-tool {
+  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.dsrw-approval-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.dsrw-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, opacity 120ms ease;
+}
+
+.dsrw-btn[disabled] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.dsrw-btn-approve {
+  background: var(--dsw-alias-brand-primary, currentColor);
+  color: var(--dsw-alias-label-inverse, #fff);
+}
+
+.dsrw-btn-approve:hover:not([disabled]) {
+  filter: brightness(1.06);
+}
+
+.dsrw-btn-reject {
+  border-color: color-mix(in srgb, var(--dsw-alias-status-danger, #d93a3a) 55%, transparent);
+  color: var(--dsw-alias-status-danger, #d93a3a);
+  background: transparent;
+}
+
+.dsrw-btn-reject:hover:not([disabled]) {
+  background: color-mix(in srgb, var(--dsw-alias-status-danger, #d93a3a) 10%, transparent);
+}
+
+/* ---- attention (waiting) banner ---- */
+.dsrw-attention-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary, currentColor) 26%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, currentColor) 8%, transparent);
+}
+
+.dsrw-attention-icon {
+  display: inline-flex;
+  margin-top: 1px;
+  color: var(--dsw-alias-brand-primary, currentColor);
+  flex: none;
+}
+
+.dsrw-attention-body {
+  min-width: 0;
+}
+
+.dsrw-attention-label {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: 0.7;
+  color: var(--dsw-alias-brand-primary, currentColor);
+}
+
+.dsrw-attention-question {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--dsw-alias-label-primary);
+}
 `

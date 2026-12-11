@@ -16,7 +16,7 @@ import { react } from './react.ts'
 import { en, zh, type PanelKey } from './locale.ts'
 import type { PanelSnapshot, PanelTask } from '../types.ts'
 import { notificationStatus, type NotificationStatus } from './notify.ts'
-import { IconBell, IconCopy, IconLayers, IconTrash } from './icons.ts'
+import { IconBell, IconCheck, IconCopy, IconLayers, IconTrash, IconWarn, IconX } from './icons.ts'
 
 /**
  * Install the React instance the panel renders with.
@@ -98,6 +98,20 @@ export function deriveNeedsHuman(task: PanelTaskLike): boolean {
  * @param ms - elapsed milliseconds.
  * @returns e.g. `45s`, `1m`, `2h`, `3d`.
  */
+/**
+ * Whether two pieces of text say the same thing, whitespace aside.
+ *
+ * Used to stop the `waiting` banner and the summary repeating one sentence.
+ *
+ * @param a - first text.
+ * @param b - second text; undefined never matches.
+ * @returns true when both are non-empty and equal after trimming.
+ */
+export const sameText = (a: string | undefined, b: string | undefined): boolean => {
+  const left = (a ?? '').trim()
+  const right = (b ?? '').trim()
+  return left.length > 0 && left === right
+}
 export function formatElapsed(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return '0s'
   const seconds = Math.floor(ms / 1000)
@@ -147,6 +161,17 @@ export interface PanelProps {
    * must stay renderable without a container.
    */
   onCopyId?: (taskId: string) => void
+  /**
+   * Task ids whose approval the person has already answered.
+   *
+   * The panel polls every couple of seconds, so a decided banner survives one or
+   * two snapshots after the click. Disabling the buttons for those ids is the only
+   * thing that stops a second press on a decision already made — the Host cannot
+   * report it faster than it polls.
+   */
+  decidingIds?: ReadonlySet<string>
+  /** Called the moment a decision is clicked, before the Host answers. */
+  onDeciding?: (taskId: string) => void
   /** Called when the user flips the switch; the container persists the answer. */
   onToggleNotify?: (on: boolean) => void
   /** The translate function; falls back to the bundled Chinese dictionary. */
@@ -235,6 +260,7 @@ export function Panel(props: PanelProps): ReactElement {
     // Stop is only meaningful while the Task can still run.
     const stoppable = state !== 'stopped'
     const openable = task.workerSessionId !== undefined && task.workerSessionOpenable !== false
+    const deciding = props.decidingIds?.has(task.id) === true
     // Mirrors TaskStore.removeTask: the store refuses an in-flight Task.
     const deletable = state !== 'running' && state !== 'pending' && state !== 'waiting'
     const children: unknown[] = [
@@ -284,20 +310,74 @@ export function Panel(props: PanelProps): ReactElement {
       ),
       // A Worker blocked on an approval is `running`, so the state badge cannot
       // show it; without this line the row looked busy rather than waiting.
+      // A Worker blocked on a tool approval is `running`, so the state badge cannot
+      // show it — and the shipped approval UI lives in the conversation composer,
+      // which an unopenable Worker session never reaches. This banner is where the
+      // decision happens.
       task.pendingApprovalTool === undefined
         ? null
         : h(
             'div',
-            { key: 'approval', className: 'dsrw-approval-note' },
-            h('span', { key: 'text' }, `${t('task.awaitingApproval')}: ${task.pendingApprovalTool}`),
-            // The shipped approval UI lives inside the conversation composer,
-            // which an unopenable Worker session never reaches; deciding here
-            // is what unblocks it.
+            { key: 'approval', className: 'dsrw-approval-banner' },
+            h(
+              'div',
+              { key: 'text', className: 'dsrw-approval-text' },
+              h('span', { key: 'icon', className: 'dsrw-approval-icon' }, IconWarn(h)),
+              h('span', { key: 'label' }, `${t('task.awaitingApproval')}: `),
+              h('code', { key: 'tool', className: 'dsrw-approval-tool' }, task.pendingApprovalTool),
+            ),
             h(
               'span',
               { key: 'actions', className: 'dsrw-approval-actions' },
-              button('task.approve', () => { void actions.answerApproval(task.id, 'allow') }),
-              button('task.reject', () => { void actions.answerApproval(task.id, 'deny') }),
+              // LOCAL DEBOUNCE: the panel polls, so the banner outlives the
+              // click by up to a snapshot. Disabling on click is what stops a
+              // second press on a decision that was already made.
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsrw-btn dsrw-btn-approve',
+                  disabled: deciding === true,
+                  title: t('task.approve'),
+                  onClick: () => {
+                    if (deciding === true) return
+                    props.onDeciding?.(task.id)
+                    void actions.answerApproval(task.id, 'allow')
+                  },
+                },
+                IconCheck(h),
+                h('span', { key: 'label' }, t('task.approve')),
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsrw-btn dsrw-btn-reject',
+                  disabled: deciding === true,
+                  title: t('task.reject'),
+                  onClick: () => {
+                    if (deciding === true) return
+                    props.onDeciding?.(task.id)
+                    void actions.answerApproval(task.id, 'deny')
+                  },
+                },
+                IconX(h),
+                h('span', { key: 'label' }, t('task.reject')),
+              ),
+            ),
+          ),
+      // The structured question, in full: this is what a person has to answer.
+      task.attentionQuestion === undefined
+        ? null
+        : h(
+            'div',
+            { key: 'attention', className: 'dsrw-attention-banner' },
+            h('span', { key: 'icon', className: 'dsrw-attention-icon' }, IconWarn(h)),
+            h(
+              'div',
+              { key: 'body', className: 'dsrw-attention-body' },
+              h('span', { key: 'label', className: 'dsrw-attention-label' }, t('task.attentionLabel')),
+              h('p', { key: 'q', className: 'dsrw-attention-question' }, task.attentionQuestion),
             ),
           ),
       selectedIds.has(task.id)
@@ -311,7 +391,10 @@ export function Panel(props: PanelProps): ReactElement {
             h('span', { key: 'k', className: 'dsrw-key' }, t('task.workerSession')),
             h('code', { key: 'v', className: 'dsrw-mono' }, task.workerSessionId),
           ),
-      task.summary === undefined
+      // Q9: a Worker reporting `waiting` frequently writes the same sentence into
+      // `summary` and `attention.question`. Rendering both puts identical text on
+      // two adjacent lines, so the summary yields to the banner in that case.
+      task.summary === undefined || sameText(task.summary, task.attentionQuestion)
         ? null
         : h(
             'div',
