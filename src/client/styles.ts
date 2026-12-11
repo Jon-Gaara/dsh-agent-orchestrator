@@ -613,4 +613,133 @@ export const PANEL_CSS = `/*
   gap: 6px;
   margin-left: 8px;
 }
+/* ---- slot occupancy ---- */
+.dsrw-slot-bars {
+  display: flex;
+  gap: 2px;
+  margin-top: 5px;
+}
+
+.dsrw-slot-bar {
+  flex: 1 1 0;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--dsw-alias-border-l1, color-mix(in srgb, currentColor 18%, transparent));
+}
+
+.dsrw-slot-bar-on {
+  background: var(--dsw-alias-brand-primary, currentColor);
+}
+
+.dsrw-slot-track {
+  position: relative;
+  height: 3px;
+  margin-top: 5px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--dsw-alias-border-l1, color-mix(in srgb, currentColor 18%, transparent));
+}
+
+.dsrw-slot-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--dsw-alias-brand-primary, currentColor);
+  transition: width 240ms ease;
+}
+
+/* ---- task card ---- */
+.dsrw-task-rail {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: transparent;
+}
+
+.dsrw-rail-running { background: var(--dsw-alias-brand-primary, currentColor); }
+.dsrw-rail-waiting { background: var(--dsw-alias-status-warning, #d9930d); }
+.dsrw-rail-blocked { background: var(--dsw-alias-status-warning, #d9930d); }
+.dsrw-rail-failed  { background: var(--dsw-alias-status-danger, #d93a3a); }
+.dsrw-rail-ready   { background: var(--dsw-alias-status-success, #2f9e44); }
+.dsrw-rail-stopped { background: var(--dsw-alias-border-l2, color-mix(in srgb, currentColor 25%, transparent)); }
+.dsrw-rail-pending { background: transparent; }
+
+.dsrw-task-name {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--dsw-alias-label-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.dsrw-task-tail {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.dsrw-task-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, currentColor);
+  opacity: 0.85;
+}
+
+.dsrw-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 3px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 120ms ease, background 120ms ease;
+}
+
+.dsrw-copy:hover {
+  opacity: 1;
+  background: var(--dsw-alias-interactive-bg-hover, color-mix(in srgb, currentColor 10%, transparent));
+}
+
+.dsrw-copy:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary, currentColor);
+  outline-offset: 1px;
+}
+
+.dsrw-badge-target {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, currentColor) 14%, transparent);
+  color: var(--dsw-alias-brand-primary, currentColor);
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary, currentColor) 28%, transparent);
+}
+
+/* The running dot breathes: a still dot is indistinguishable from a dead Worker. */
+@keyframes dsrw-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 45%, transparent); }
+  50%      { box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 0%, transparent); }
+}
+
+.dsrw-dot-pulse {
+  animation: dsrw-pulse 1.8s ease-out infinite;
+}
+
+/* Respect a stated preference: the dot still shows state, it just stops moving. */
+@media (prefers-reduced-motion: reduce) {
+  .dsrw-dot-pulse {
+    animation: none;
+  }
+  .dsrw-slot-fill {
+    transition: none;
+  }
+}
 `

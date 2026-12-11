@@ -677,3 +677,49 @@ describe('card highlight follows every Router target', () => {
     await act(async () => { root.unmount() })
   })
 })
+describe('card title', () => {
+  // The id was the only thing on the row; the Host now sends a short title derived
+  // from the request, and the id moves to the secondary line.
+  it('shows the human title as the primary text', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const actions = {
+      openWorker: vi.fn(), selectTarget: vi.fn(), stopTask: vi.fn(),
+      viewSource: vi.fn(), viewReport: vi.fn(), deleteTask: vi.fn(),
+      pruneUnopenable: vi.fn(), markSessionBroken: vi.fn(), answerApproval: vi.fn(),
+    }
+    await act(async () => {
+      root.render(React.createElement(Panel, {
+        snapshot: baseSnapshot([task({ id: 'task-abc', state: 'ready', title: '帮我建个文件' })]),
+        actions: actions as never,
+        t: (key: string) => (zh as Record<string, string>)[key] ?? key,
+      }))
+    })
+    const name = container.querySelector('.dsrw-task-name')
+    expect(name?.textContent).toBe('帮我建个文件')
+    // The id is still on the row, just not as the headline.
+    expect(container.querySelector('.dsrw-task-id')?.textContent).toBe('task-abc')
+    await act(async () => { root.unmount() })
+  })
+
+  it('falls back to the id when there is no title', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const actions = {
+      openWorker: vi.fn(), selectTarget: vi.fn(), stopTask: vi.fn(),
+      viewSource: vi.fn(), viewReport: vi.fn(), deleteTask: vi.fn(),
+      pruneUnopenable: vi.fn(), markSessionBroken: vi.fn(), answerApproval: vi.fn(),
+    }
+    await act(async () => {
+      root.render(React.createElement(Panel, {
+        snapshot: baseSnapshot([task({ id: 'task-xyz', state: 'ready' })]),
+        actions: actions as never,
+        t: (key: string) => (zh as Record<string, string>)[key] ?? key,
+      }))
+    })
+    expect(container.querySelector('.dsrw-task-name')?.textContent).toBe('task-xyz')
+    await act(async () => { root.unmount() })
+  })
+})

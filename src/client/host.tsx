@@ -220,6 +220,14 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
     selectedTaskId,
     notify,
     onToggleNotify: toggleNotify,
+    // The id is copied by the container: the panel is pure and has no clipboard.
+    onCopyId: (taskId: string) => {
+      try {
+        void navigator?.clipboard?.writeText(taskId)?.catch(() => {})
+      } catch {
+        // No clipboard API, or a denied permission: nothing to report.
+      }
+    },
     ...(props.t !== undefined ? { t: props.t } : {}),
   }) as ReactElement
 }

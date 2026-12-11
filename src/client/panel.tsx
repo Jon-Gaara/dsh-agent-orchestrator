@@ -16,7 +16,7 @@ import { react } from './react.ts'
 import { en, zh, type PanelKey } from './locale.ts'
 import type { PanelSnapshot, PanelTask } from '../types.ts'
 import { notificationStatus, type NotificationStatus } from './notify.ts'
-import { IconBell, IconLayers, IconTrash } from './icons.ts'
+import { IconBell, IconCopy, IconLayers, IconTrash } from './icons.ts'
 
 /**
  * Install the React instance the panel renders with.
@@ -141,6 +141,12 @@ export interface PanelProps {
    * hooks). `unsupported` hides the switch entirely.
    */
   notify?: NotificationStatus
+  /**
+   * Called when the person clicks the task id, so the container can put it on the
+   * clipboard and show that it worked. Optional: the panel is a pure component and
+   * must stay renderable without a container.
+   */
+  onCopyId?: (taskId: string) => void
   /** Called when the user flips the switch; the container persists the answer. */
   onToggleNotify?: (on: boolean) => void
   /** The translate function; falls back to the bundled Chinese dictionary. */
@@ -232,20 +238,49 @@ export function Panel(props: PanelProps): ReactElement {
     // Mirrors TaskStore.removeTask: the store refuses an in-flight Task.
     const deletable = state !== 'running' && state !== 'pending' && state !== 'waiting'
     const children: unknown[] = [
+      // Left rail: the state, at a glance, without reading the badge.
+      h('span', { key: 'rail', className: `dsrw-task-rail dsrw-rail-${state}`, 'aria-hidden': 'true' }),
       h(
         'div',
         { key: 'head', className: 'dsrw-task-head' },
-        // A status dot carries the state colour; the state TEXT stays for
-        // accessibility and for the tests that read the rendered words.
+        // A status dot carries the state colour; `running` breathes, because a
+        // still dot and a stopped Worker look identical otherwise. The state TEXT
+        // stays in the badge for accessibility and for the tests that read words.
         h('span', {
           key: 'dot',
-          className: `dsrw-dot dsrw-dot-${state}`,
+          className: state === 'running' ? `dsrw-dot dsrw-dot-${state} dsrw-dot-pulse` : `dsrw-dot dsrw-dot-${state}`,
           'aria-hidden': 'true',
         }),
+        // The title is the first line of what the person asked for; the id is the
+        // fallback because a Task with no text still needs a name.
+        h('span', { key: 'name', className: 'dsrw-task-name' }, task.title ?? task.id),
+        h(
+          'span',
+          { key: 'tail', className: 'dsrw-task-tail' },
+          h('span', { key: 'state', className: `dsrw-badge dsrw-badge-state dsrw-badge-${state}` }, state),
+          h('span', { key: 'elapsed', className: 'dsrw-task-elapsed' }, formatElapsed(task.elapsedMs)),
+        ),
+      ),
+      // Secondary identity: the id (machine), the type, and whether this row is
+      // armed as a Router's follow-up target. The Worker session id used to live
+      // here and took a whole line for something nobody reads — it is a tooltip on
+      // the open button now.
+      h(
+        'div',
+        { key: 'meta', className: 'dsrw-task-meta' },
         h('span', { key: 'id', className: 'dsrw-task-id' }, task.id),
+        h('button', {
+          key: 'copy',
+          type: 'button',
+          className: 'dsrw-copy',
+          title: t('task.copyId'),
+          'aria-label': t('task.copyId'),
+          onClick: () => { props.onCopyId?.(task.id) },
+        }, IconCopy(h)),
         h('span', { key: 'type', className: 'dsrw-badge dsrw-badge-type' }, task.type),
-        h('span', { key: 'state', className: `dsrw-badge dsrw-badge-state dsrw-badge-${state}` }, state),
-        h('span', { key: 'elapsed', className: 'dsrw-task-elapsed' }, formatElapsed(task.elapsedMs)),
+        selectedIds.has(task.id)
+          ? h('span', { key: 'sel', className: 'dsrw-badge dsrw-badge-target' }, t('task.selected'))
+          : null,
       ),
       // A Worker blocked on an approval is `running`, so the state badge cannot
       // show it; without this line the row looked busy rather than waiting.
