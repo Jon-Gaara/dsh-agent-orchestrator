@@ -68,7 +68,7 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
           const storedSessions = await deps.listStoredSessions?.().catch(() => undefined)
           const snapshot = makeSnapshot(
             deps.store, deps.cfg, deps.liveCounts, storedSessions, deps.pendingApprovals,
-            deps.sessionOpenable,
+            deps.sessionOpenable, deps.selectedTaskId?.(),
           )
           debugLog('route: snapshot served', {
             tasks: snapshot.tasks.length,

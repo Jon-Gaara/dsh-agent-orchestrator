@@ -146,12 +146,17 @@ export function makeSnapshot(
   pendingApprovals?: () => ReadonlyMap<string, string>,
   /** Extra verdict on whether a Worker session is worth opening (see panelTask). */
   sessionOpenable?: (sessionId: string) => boolean,
+  /** The Task currently selected as the Fast Path target (Host state). */
+  selectedTaskId?: string,
 ): PanelSnapshot {
   const now = Date.now()
   const approvals = pendingApprovals?.()
   const projected = store.listTasks().map(t => panelTask(t, now, storedSessions, approvals, sessionOpenable))
   const counts = liveCounts?.() ?? { running: 0, queued: 0 }
   return {
+    // The HOST owns this: sending a message consumes the selection, so a
+    // panel-side copy went on highlighting a target that no longer existed.
+    ...(selectedTaskId === undefined ? {} : { selectedTaskId }),
     // IMPORTANT #8: the live slot counters come from the entry's
     // WorkerSlots/WorkerManager (`runningCount` counts NORMAL slots only —
     // the documented meaning the panel shows as `running / maxWorkers`).
@@ -181,6 +186,8 @@ export interface RemoteDeps {
    * anything", which is the question the button actually needs.
    */
   sessionOpenable?: (sessionId: string) => boolean
+  /** The Task currently selected as the Fast Path target. */
+  selectedTaskId?: () => string | undefined,
   onSelectTarget?: (taskId: string) => void
   /** Stop a task from the panel (spec §13 叫停优先). */
   onStopTask?: (taskId: string) => void
@@ -238,6 +245,7 @@ class RouterWorkerPanel extends TypertRemoteService {
     const snapshot = makeSnapshot(
       this.deps.store, this.deps.cfg, this.deps.liveCounts, storedSessions,
       this.deps.pendingApprovals, this.deps.sessionOpenable,
+      this.deps.selectedTaskId?.(),
     )
     // Served-snapshot diagnostics: this line distinguishes "the Client never
     // called" (a Client-half loading problem) from "the Client called and got

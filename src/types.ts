@@ -81,4 +81,12 @@ export interface PanelTask {
 export interface PanelSnapshot {
   running: number; maxWorkers: number; queued: number; needsHuman: number
   tasks: PanelTask[]
+  /**
+   * The Task selected as the Fast Path target, from the Host.
+   *
+   * Authoritative, because the HOST is what clears it: sending a message
+   * consumes the selection, and the panel used to keep highlighting a target
+   * that no longer existed. `undefined` means nothing is selected.
+   */
+  selectedTaskId?: string
 }

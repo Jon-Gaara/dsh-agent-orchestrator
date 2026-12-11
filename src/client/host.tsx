@@ -93,6 +93,13 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
   // show WHICH task the next message will reach — the Host only stores it.
   const [selectedTaskId, setSelectedTaskId] = R.useState<string | undefined>(undefined)
 
+  // The HOST is authoritative: sending a message consumes the selection.
+  // The local state stays for the optimistic highlight between the click and
+  // the next poll, but every snapshot value wins — otherwise the panel kept
+  // highlighting a target the Host had already cleared.
+  const hostSelected = snapshot.selectedTaskId
+  R.useEffect(() => { setSelectedTaskId(hostSelected) }, [hostSelected])
+
   R.useEffect(() => {
     let alive = true
     // One request in flight at a time. Without this a slow Host let the 2 s poll

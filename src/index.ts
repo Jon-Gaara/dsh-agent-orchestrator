@@ -506,6 +506,8 @@ export async function apply(
         // A listed session is not the same as a loadable one: this asks the
         // projection cache whether the GUI will show anything.
         sessionOpenable: createSessionHealthChecker(),
+        // The HOST owns the Fast Path target; the panel must not keep its own.
+        selectedTaskId: () => runtime.selectedTaskId,
         answerApproval,
       })
       return () => {
