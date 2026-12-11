@@ -454,14 +454,9 @@ export function Panel(props: PanelProps): ReactElement {
           ),
       // The armed capsule lives on the meta line (see `badge-target`). This used
       // to render a SECOND "already selected" note further down the same card.
-      task.workerSessionId === undefined
-        ? null
-        : h(
-            'div',
-            { key: 'worker', className: 'dsrw-task-worker' },
-            h('span', { key: 'k', className: 'dsrw-key' }, t('task.workerSession')),
-            h('code', { key: 'v', className: 'dsrw-mono' }, task.workerSessionId),
-          ),
+      // The Worker session id is NOT shown here: it lives in the open button's
+      // tooltip, which is the control that acts on it. Rendering it twice spent a
+      // whole line of the card on an identifier nobody reads in passing.
       // Q9: a Worker reporting `waiting` frequently writes the same sentence into
       // `summary` and `attention.question`. Rendering both puts identical text on
       // two adjacent lines, so the summary yields to the banner in that case.
@@ -524,7 +519,22 @@ export function Panel(props: PanelProps): ReactElement {
         : h(
             'div',
             { key: 'source', className: 'dsrw-task-source' },
-            h('span', { key: 'k', className: 'dsrw-key' }, t('task.viewSource')),
+            h(
+              'div',
+              { key: 'head', className: 'dsrw-source-head' },
+              h('span', { key: 'k', className: 'dsrw-key' }, t('task.viewSource')),
+              h(
+                'button',
+                {
+                  key: 'close',
+                  type: 'button',
+                  className: 'dsrw-drawer-close',
+                  title: t('task.collapse'),
+                  onClick: () => { void actions.viewSource(task.id) },
+                },
+                t('task.collapse'),
+              ),
+            ),
             h('span', { key: 'v', className: 'dsrw-source-text' }, sources[task.id]),
           ),
       h(
@@ -575,8 +585,11 @@ export function Panel(props: PanelProps): ReactElement {
                     void actions.selectTarget(task.id)
                   },
                 },
-                selectedIds.has(task.id) ? t('task.cancelTarget') : t('task.selectTarget'),
+                // Icon first, label second — the same shape `button(…)` produces,
+                // so this hand-written control lines up with the others.
                 IconTarget(h),
+                h('span', { key: 'l' },
+                  selectedIds.has(task.id) ? t('task.cancelTarget') : t('task.selectTarget')),
               )
             : null,
           // Always available: reading is never refused.
@@ -592,7 +605,7 @@ export function Panel(props: PanelProps): ReactElement {
           // Remove only exists once the Task owns no live work; a refused action
           // offered as a button is a promise, not a hint.
           deletable
-            ? button('task.delete', () => { void actions.deleteTask(task.id) })
+            ? button('task.delete', () => { void actions.deleteTask(task.id) }, false, undefined, IconTrash(h))
             : null,
         ),
       ),
@@ -648,7 +661,7 @@ const header = h(
             // that tells them apart without opening devtools. At the end of the
             // subtitle it is always on screen and never competes with the title.
             h('span', { key: 'sep', className: 'dsrw-subtitle-sep' }, '·'),
-            h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b11'),
+            h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b12'),
           ),
         ),
       ),

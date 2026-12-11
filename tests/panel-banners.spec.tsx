@@ -287,3 +287,36 @@ describe('regressions found by the closing review', () => {
     expect(container.textContent).toContain('清理无效任务 (1)')
   })
 })
+
+describe('visual symmetry', () => {
+  it('shows the worker session id once, on the control that uses it', async () => {
+    const { container } = await mount({
+      tasks: [task({ id: 't1', state: 'ready', workerSessionId: 'ses_abcdef', workerSessionOpenable: true })],
+    })
+    // It used to appear twice: once as a card line, once in the tooltip.
+    const occurrences = (container.textContent ?? '').split('ses_abcdef').length - 1
+    expect(occurrences, 'the id is on the tooltip only').toBe(0)
+    const open = Array.from(container.querySelectorAll('button'))
+      .find((b) => b.textContent?.includes('打开 Worker 会话'))
+    expect(open?.getAttribute('title')).toContain('ses_abcdef')
+  })
+
+  it('puts every button icon before its label', async () => {
+    const { container } = await mount({ tasks: [task({ id: 't1', state: 'running' })] })
+    for (const b of Array.from(container.querySelectorAll('.dsrw-task-actions button'))) {
+      const first = b.firstElementChild
+      // Either an svg, or a text-only control with no icon at all.
+      expect(first?.tagName.toLowerCase()).toBe('svg')
+    }
+  })
+
+  it('both drawers offer the same header and a way out', async () => {
+    const { container } = await mount(
+      { tasks: [task({ id: 't1', state: 'ready' })] },
+      { sources: { t1: '原文' }, openSources: new Set(['t1']),
+        reports: { t1: '报告' }, openReports: new Set(['t1']) },
+    )
+    expect(container.querySelectorAll('.dsrw-source-head')).toHaveLength(2)
+    expect(container.querySelectorAll('.dsrw-drawer-close')).toHaveLength(2)
+  })
+})
