@@ -51,6 +51,8 @@ import { appendFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fiberOn, fiberTimer } from './host/dsh-adapter.ts'
 import { installApprovalBridge } from './host/approval-bridge.ts'
+import { createAgentClassifier } from './host/agent-classifier.ts'
+import { recoverOnStartup } from './host/recovery.ts'
 
 export const name = 'dsh-agent-orchestrator'
 
@@ -340,7 +342,6 @@ export async function apply(
   opts.onRuntime?.(runtime)
   const { store, slots, bridge, relay, workerManager, cfg } = runtime
   // IMPORTANT #5: a Router-preset agent that never appears is diagnosed once.
-  let routerWarned = false
 
   const listStoredSessions = createOpenableSessionIndex(ctx)
 
@@ -692,229 +693,19 @@ export async function apply(
   // `scoped` / `prompted` are one-shot; `pathGuarded` / `listed` are RETRIED,
   // because both depend on the Task->Session link which is written AFTER the
   // Host has already announced the Agent (see the retry block below).
-  const classified = new Map<
-    string,
-    { scoped?: boolean; prompted?: boolean; pathGuarded?: boolean; listed?: boolean }
-  >()
-  const presetsOf = (ctx as unknown as {
-    agentPresets?: { presetForSession?: (session: unknown) => string | null }
-  }).agentPresets
-
-  /**
-   * The global-tool allow list for one Worker session's Task type.
-   *
-   * The Worker never receives its Task id through a channel this module can
-   * read at classification time, so the assignment is the lookup: the Task that
-   * owns this Worker session carries the type that selects the role.
-   *
-   * @param sessionId - the Worker session being classified.
-   * @returns the allow list, or undefined when the type imposes none (an empty
-   *   list means "no restriction", matching the config default).
-   */
-  /**
-   * The Task directory of the Task that owns this Worker session.
-   *
-   * Mirrors `WorkerManager.ensureTaskDirectory`; a path is all this needs, so
-   * creating the directory here would only risk a race.
-   *
-   * @param sessionId - the Worker session.
-   * @returns the absolute task directory, or undefined when unknown.
-   */
-  const workerTaskDirectory = (sessionId: string): string | undefined => {
-    const taskId = store.findByWorkerSession(sessionId)
-    if (taskId === undefined) return undefined
-    // The directory WorkerManager actually created. Guessing it from
-    // `workingDirectory.defaultDirectory` would be WRONG: that is the profile
-    // directory, not the workspace.
-    return runtime.workDirs.get(taskId)
-  }
-  const workerAllowedTools = (sessionId: string): string[] | undefined => {
-    const taskId = store.findByWorkerSession(sessionId)
-    if (taskId === undefined) return undefined
-    const type = store.getTask(taskId)?.type
-    if (type === undefined) return undefined
-    const allow = cfg.roleMap[type]?.toolAllowList
-    return allow !== undefined && allow.length > 0 ? [...allow] : undefined
-  }
-  const classifyAgent = (
-    agent: { session?: { id?: unknown }; ctx?: Context } | null | undefined,
-    presetHint?: string,
-  ): void => {
-    const sessionId = String(agent?.session?.id ?? '')
-    if (!sessionId) {
-      debugLog('classify: no session id')
-      return
-    }
-    if (!agent?.ctx) {
-      // The trigger fired without a live agent context (e.g. a commit for a
-      // session whose agent was already disposed). Nothing to register on;
-      // a later trigger with the agent in hand will finish the job.
-      debugLog('classify: no agent ctx', { sessionId, presetHint })
-      return
-    }
-    const preset = presetHint ?? presetsOf?.presetForSession?.(agent.session) ?? ''
-
-    // A session that WAS the Router and has switched to another preset must
-    // LOSE the role. The id is otherwise set once and kept for the life of the
-    // process, so a session the user changed to `standard` kept receiving
-    // report injections (and, worse, kept its unrestricted tool surface while
-    // still being treated as the router). Checked BEFORE the early return
-    // below, which is exactly what made this invisible: a non-plugin preset
-    // returned before any cleanup could run.
-    if (runtime.routerRegistry.isRouter(sessionId) && preset !== cfg.routerPreset) {
-      debugLog('classify: the router session changed preset; unregistering it', { sessionId, preset })
-      runtime.routerRegistry.unregister(sessionId)
-    }
-
-    if (preset !== cfg.routerPreset && preset !== cfg.workerPreset) {
-      debugLog('classify: preset not ours', { sessionId, preset })
-      return
-    }
-    const done = classified.get(sessionId) ?? {}
-
-    // 1. EVERY router-preset session is a Router.
-    //
-    //    It used to be "the FIRST one only": the id was set once and every later
-    //    Router was ignored, so a second workspace's conversation routed nothing
-    //    and its reports went to the first workspace's inbox. `register` returns
-    //    true only for a NEW registration, so the backlog is flushed once.
-    if (preset === cfg.routerPreset) {
-      const fresh = runtime.routerRegistry.register(sessionId)
-      if (fresh) {
-        debugLog('classify: router registered', { sessionId, total: runtime.routerRegistry.hasActiveRouter() })
-        // IMPORTANT #7: flush handed-back messages queued while unidentified.
-        flushSlowPathFor(sessionId)
-        // Only the deliveries ADDRESSED to this Router; flushing everything here
-        // would send another Router's reports into this session.
-        runtime.relay.flushForRouter(sessionId)
-        debugLog('relay: flushed for the router', { sessionId, pending: runtime.relay.pendingCount })
-      }
-    }
-    if (!runtime.routerRegistry.hasActiveRouter() && !routerWarned && preset !== cfg.routerPreset) {
-      // A Worker-preset session was classified before any Router appeared. This
-      // is the diagnosis for an unidentified Router (a later commit can still
-      // name it), surfaced ONCE instead of staying silent.
-      routerWarned = true
-      console.error(
-        `[dsh-agent-orchestrator] no session with the router preset "${cfg.routerPreset}" was classified ` +
-          'yet; the Router session is unidentified, so replies and report relays are not being delivered.',
-      )
-    }
-
-    // 2. Tool scoping. `restrict` resolves its scope from the CONTEXT the tools
-    //    service is read through, so it must be the AGENT's own scoped context
-    //    — a plugin-global read is rejected ("requires a scoped context").
-    if (!done.scoped) {
-      const agentTools = (agent.ctx as unknown as {
-        tools?: { restrict?: (f: unknown) => unknown; register?: (d: unknown) => unknown }
-      }).tools
-      const deny = preset === cfg.routerPreset
-        ? [...WORKER_TOOLS]
-        : preset === cfg.workerPreset ? [...ROUTER_TOOLS] : undefined
-      if (deny && agentTools?.restrict) {
-        try {
-          // The preset mask ONLY. The per-task allow list is applied by the
-          // retry block below: it needs the Task link, which does not exist yet
-          // when `agent/created` fires during Session creation.
-          agentTools.restrict({ deny })
-          done.scoped = true
-          debugLog('classify: scoped', { sessionId, preset, deny })
-        } catch (error) {
-          // A preset whose agent context exposes no scope (or an already-torn-down
-          // agent) must not fail the announcement; the next trigger retries.
-          debugLog('classify: restrict threw', { sessionId, message: String(error) })
-          recordError(error)
-        }
-      } else {
-        debugLog('classify: no restrict service', { sessionId, hasTools: !!agentTools })
-      }
-    }
-
-    // 2b. Per-Task masks, RETRIED on every classification.
-    //
-    // Both need the Task -> Session link (`store.findByWorkerSession`), and the
-    // Host announces the Agent DURING `createWorkerSession`, i.e. BEFORE
-    // `attachSession` writes that link. Doing this inside the one-shot `scoped`
-    // block meant it never ran in a real launch: the Worker kept its relative
-    // paths landing in the workspace root (the bug `c1ebf78` meant to fix) and
-    // ignored `toolAllowList`. `agent/pre-step` re-classifies, so leaving these
-    // bits false retries once the link exists.
-    if (preset === cfg.workerPreset) {
-      const workerTools = (agent.ctx as unknown as {
-        tools?: { restrict?: (f: unknown) => unknown; register?: (d: unknown) => unknown }
-      }).tools
-      if (!done.listed && workerTools?.restrict) {
-        const allow = workerAllowedTools(sessionId)
-        if (allow !== undefined && allow.length > 0) {
-          try {
-            // `restrict` intersects, so this narrows the preset mask further.
-            workerTools.restrict({ allow })
-            done.listed = true
-            debugLog('classify: allow list applied', { sessionId, allow })
-          } catch (error) {
-            debugLog('classify: allow list threw', { sessionId, message: String(error) })
-          }
-        }
-      }
-      if (!done.pathGuarded && workerTools?.register) {
-        const workDir = workerTaskDirectory(sessionId)
-        if (workDir !== undefined) {
-          let guarded = 0
-          for (const definition of guardFileTools(
-            (ctx as unknown as { tools?: ToolRegistryLike }).tools,
-            workDir,
-          )) {
-            try {
-              workerTools.register(definition)
-              guarded++
-            } catch (error) {
-              debugLog('classify: path guard registration failed', {
-                sessionId, message: String(error),
-              })
-            }
-          }
-          done.pathGuarded = true
-          debugLog('classify: file paths guarded', { sessionId, workDir, guarded })
-        }
-      }
-    }
-
-    // 3. Per-preset system prompt section, registered on the AGENT's own
-    //    scoped ctx (dsh-doc practices.md) — NEVER on the plugin-global ctx: a
-    //    global registration would put BOTH instruction sets in front of every
-    //    Agent, and a Router that reads "你是 Worker" stops routing and starts
-    //    writing code.
-    if (!done.prompted) {
-      const agentPrompt = (agent.ctx as unknown as { systemPrompt?: { section?: (s: unknown) => unknown } }).systemPrompt
-      if (typeof agentPrompt?.section === 'function') {
-        try {
-          if (preset === cfg.routerPreset) registerRouterPrompt({ systemPrompt: agentPrompt })
-          else registerWorkerPrompt({ systemPrompt: agentPrompt }, cfg)
-          done.prompted = true
-          debugLog('classify: prompt registered', { sessionId, preset })
-        } catch (error) {
-          debugLog('classify: prompt registration threw', { sessionId, message: String(error) })
-          recordError(error)
-        }
-      } else {
-        debugLog('classify: no systemPrompt service', { sessionId, hasPrompt: !!agentPrompt })
-      }
-    }
-    classified.set(sessionId, done)
-  }
-
-  /** Classify from an Agent object (the shape every host event carries). */
-  const classifyFromAgent = (agent: unknown, presetHint?: string): void => {
-    // A listener must never throw into the host's dispatch: a failing `pre-step`
-    // waterfall would abort the step, and `agent/created` is serial, so a throw
-    // there fails agent registration outright.
-    try {
-      classifyAgent(agent as { session?: { id?: unknown }; ctx?: Context } | undefined, presetHint)
-    } catch (error) {
-      debugLog('classify: threw', { message: String(error) })
-      recordError(error)
-    }
-  }
+  // Classification lives in `host/agent-classifier.ts`: every rule about what a
+  // session IS, what it may do, and which retries are safe lives there.
+  const classifier = createAgentClassifier({
+    ctx,
+    store,
+    cfg,
+    registry: runtime.routerRegistry,
+    relay: runtime.relay,
+    workDirs: runtime.workDirs,
+    flushSlowPathFor,
+    onError: recordError,
+  })
+  const { classifyFromAgent } = classifier
 
 
   // --- Watchdog -----------------------------------------------------------
@@ -1008,7 +799,7 @@ export async function apply(
   ctx.on('agent/disposed', (payload: { agent?: { session?: { id?: unknown } } }) => {
     const id = String(payload?.agent?.session?.id ?? '')
     if (id.length === 0) return
-    classified.delete(id)
+    classifier.forget(id)
     if (runtime.routerRegistry.isRouter(id)) {
       runtime.routerRegistry.unregister(id)
       debugLog('classify: router session disposed; unregistered', { sessionId: id })
@@ -1053,81 +844,9 @@ export async function apply(
    * Without this, such a Task's row can never open its transcript (the panel has
    * no id to navigate to) and the Watchdog would treat it as never launched.
    */
-  const relinkWorkerSessions = async (): Promise<void> => {
-    const persistence = (ctx as unknown as {
-      sessionPersistence?: {
-        list?: () => Promise<readonly { header?: { id?: unknown; cwd?: unknown; createdAt?: unknown; title?: unknown } }[]>
-      }
-    }).sessionPersistence
-    if (typeof persistence?.list !== 'function') return
-    const byTask = new Map<string, { sessionId: string; createdAt: number }>()
-    // Tasks with no session link, for the title fallback below.
-    const unlinked = store.listTasks().filter((t) => t.assignments[0]?.workerSessionId === undefined)
-    try {
-      for (const snapshot of await persistence.list()) {
-        const header = snapshot?.header
-        const id = String(header?.id ?? '')
-        const cwd = header?.cwd
-        if (id.length === 0 || typeof cwd !== 'string') continue
-        const match = matchTaskFromSessionHeader(header, unlinked, readStoredSessionTitle(id))
-        if (match === undefined) continue
-        const createdAt = typeof header?.createdAt === 'number' ? header.createdAt : 0
-        const known = byTask.get(match)
-        // A retried Task may have several Sessions; the newest one is the live
-        // attempt.
-        if (known === undefined || createdAt > known.createdAt) {
-          byTask.set(match, { sessionId: id, createdAt })
-        }
-      }
-    } catch (error) {
-      recordError(error)
-      return
-    }
-    let repaired = 0
-    for (const task of store.listTasks()) {
-      if (task.assignments[0]?.workerSessionId !== undefined) continue
-      const found = byTask.get(task.id)
-      if (found === undefined) continue
-      try {
-        if (store.relinkWorkerSession(task.id, found.sessionId)) repaired++
-      } catch (error) {
-        recordError(error)
-      }
-    }
-    if (repaired > 0) debugLog('recovery: relinked worker sessions', { repaired })
-  }
-  await relinkWorkerSessions()
-  /**
-   * Restart recovery: a Task that was `running` whose Worker session cannot be
-   * confirmed alive becomes `blocked` (visible in the panel). No resume, no
-   * replay — the spec's simple implementation.
-   */
-  for (const task of store.listTasks()) {
-    if (task.state !== 'running') continue
-    const sessionId = task.assignments[0]?.workerSessionId
-    let alive = false
-    if (sessionId) {
-      try {
-        await bridge.resolveAgent(sessionId)
-        alive = true
-      } catch {
-        alive = false
-      }
-    }
-    if (!alive) {
-      // Two different situations, and reporting them the same way is how a Task
-      // that never launched looked identical to one whose session went away.
-      const reason = sessionId === undefined
-        ? 'launch never completed: this task owns no worker session'
-        : 'its worker session no longer exists'
-      try {
-        store.transition(task.id, 'blocked', 'host', reason)
-      } catch {
-        // A Task stopped mid-reconcile (叫停优先) is already terminal; leaving
-        // it alone is correct and must not abort the recovery loop.
-      }
-    }
-  }
+  // Startup recovery lives in `host/recovery.ts`: relink sessions the restart
+  // orphaned, then block anything still `running` that cannot be confirmed.
+  await recoverOnStartup({ ctx, store, bridge, onError: recordError })
 
   // Release the relay's pending deliveries when the plugin unloads. The timers
   // belong to this fiber and die with it, but the QUEUE would otherwise keep
