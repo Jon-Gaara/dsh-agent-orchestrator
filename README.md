@@ -1,8 +1,9 @@
 # dsh-agent-orchestrator
 
-在 DeepSeek Harness 里实现 **Router / Worker 超级代理架构**：一个主 Session 只做路由，把请求分派给独立的 Worker Session 执行，Worker 用结构化报告回传结果。
+在 DeepSeek Harness 里实现 **Router / Worker 超级代理架构**：Router Session 只做路由，把请求分派给独立的 Worker Session 执行，Worker 用结构化报告回传结果。
 
-- 主 Session（Router）**不写代码**：看请求、决定接/转/停/忽略，然后交给 Worker
+- Router **不写代码**：看请求、决定接/转/停/忽略，然后交给 Worker
+- **多个 Router 可以同时在线**：每个 Router 独立归属自己的任务和追问目标，报告按归属精准回传，`maxWorkers` 并发池全局共享
 - Worker 是**隔离会话**：只拿原始请求，不知道计划、不看历史
 - 复用优先（Fast Path）：已经在做同一件事的 Worker，直接追加消息，不重开
 - 报告是唯一回传通道，且**先落库再通知**，崩溃不丢状态
@@ -20,7 +21,7 @@ dsh plugin install dsh-agent-orchestrator
 指定版本：
 
 ```bash
-dsh plugin install dsh-agent-orchestrator@1.0.1
+dsh plugin install dsh-agent-orchestrator@1.2.0
 ```
 
 **从本地目录安装**（开发时）：
@@ -42,17 +43,33 @@ dsh plugin install file:/path/to/dsh-agent-orchestrator
 2. 直接说需求。Router 会判断并派发给 Worker
 3. 打开侧栏的 **Super Agent 面板**看任务
 
-面板（每个任务一行）：
+面板（每个任务一张卡片）：
 
-| 操作 | 作用 |
+**顶栏** —— 右上角是**桌面通知开关**（任务结束或需要人介入时弹窗，默认关闭）和**清理无效任务**按钮（只在存在"已结束且会话打不开"的任务时出现）。副标题末尾有客户端版本标记（如 `· b12`）：重装后刷新浏览器，一眼就能确认加载的是新包，不用开 DevTools。
+
+**指标与槽位** —— `运行中` 下方是并发槽位的图形化展示：`maxWorkers ≤ 8` 时是分段格，一眼数得清占了几个；`> 8` 时退化成连续条看占比。`待人工决定 > 0` 时用琥珀色标出。
+
+**筛选** —— 四个互斥的 Tab，各自带计数：
+
+| Tab | 包含 |
 |---|---|
-| 设为追问目标 | 后续消息直接进该 Worker（不新建任务） |
-| 打开 Worker 会话 | 跳到该 Worker 的记录 |
-| 查看原始请求 | 只读，看用户原话 |
-| 查看报告 | 最新一次 `worker_report` |
-| 停止 | 取消 Worker 的 turn，释放槽位 |
-| 移除 | 删除任务记录（只允许已结束的任务） |
-| 批准 / 拒绝 | 当 Worker 卡在工具审批时直接决定 |
+| 全部 | 所有任务 |
+| 待处理 | `waiting` / `blocked` / `failed`、带 `attention` 提问、或卡在工具审批（**不包含 `stopped`**：停下是你的动作，不是"在等你"） |
+| 进行中 | 不需要人、时间会推进的 `running` / `pending` |
+| 已结束 | 不需要人、也不会再动的 `ready` / `stopped` |
+
+**卡片** —— 主标题取原始请求首行前 40 字符（与侧栏 Worker 会话名一致）；任务 ID 在次要行，点旁边的图标即可复制；`Worker 会话 ID` 收在「打开 Worker 会话」按钮的悬停提示里。
+
+**操作按当前状态动态呈现** —— 不可执行的操作**直接不显示**，而不是置灰占位：
+
+| 操作 | 何时出现 |
+|---|---|
+| 设为追问目标 / 取消追问目标 | 未停止的任务；再次点击可取消 |
+| 打开 Worker 会话 | 会话存在且可打开时 |
+| 查看原始请求 / 完整报告 | 始终；抽屉可再次点击或点右上角「收起」关闭 |
+| 批准 / 拒绝 | 当 Worker 卡在工具审批时，以卡片顶部横幅呈现（点击后本地立即锁定，防连点） |
+| 停止 | 未停止的任务 |
+| 移除 | 已结束且不占活工作的任务 |
 
 侧栏的会话行还会显示**任务数徽章**（有任务才出现；琥珀色 = 有人等你处理），点击进入面板。
 
@@ -80,10 +97,15 @@ dsh plugin install file:/path/to/dsh-agent-orchestrator
         │ Router Session 收到报告        │──► router_reply ──► 用户
         └──────────────────────────────┘
 
-     TaskStore ── storageDomain（持久化）
-     Watchdog  ── 无响应 / 静默恢复
-     WorkerSlots ── maxWorkers 并发上限 + 排队
+     TaskCoordinator ── 生命周期的唯一写入口（状态 / 槽位 / 去重 / 通知原子协同）
+     RouterRegistry  ── 多 Router 会话注册表，追问目标按会话隔离
+     TurnReportWatch ── turn 结束未交终态报告时催报一次，仍无则判 failed 并释放槽位
+     TaskStore       ── storageDomain（持久化）
+     Watchdog        ── 无响应 / 静默恢复
+     WorkerSlots     ── maxWorkers 并发上限 + 排队（全局共享，所有 Router 共用）
 ```
+
+多个 Router 在线时，上图的第一层可以有多份：每个 Router 有自己的一套 Worker 归属和追问目标，但它们**共享同一个 `maxWorkers` 并发池**，报告只回传给拥有该任务的 Router。
 
 **六个工具**
 
@@ -208,28 +230,29 @@ cannot attach session … : its cwd resolves to …/tasks/task-xxx
 
 | 限制 | 原因 |
 |---|---|
-| `turn` 结束未报告 → 先催一次，仍无则 `failed` | ✅ 已按 spec §11 实现（`host/turn-report-watch.ts`） |
 | `modelTier` 不生效 | 会话创建接口无模型参数（要改模型改 Worker 预设） |
 | shell 可绕过路径保护 | 见上方 §2 |
+| 多工作区任务目录归属 | 同时打开两个不同目录的工作区时，`tasks/<taskId>/` 按**任务所属 Router** 的工作区根目录创建；更早创建、没有 `routerSessionId` 的历史任务回退到最近活跃的 Router |
 | 历史任务不进分组 | 旧会话 cwd 在 `tasks/` 下，无法移动 |
 | 徽章不统计旧任务 | 旧任务无 `routerSessionId` 字段 |
-| 面板 2s / 徽章 5s 轮询 | 未改用 SSE |
+| 面板 2s 轮询 | 单一 feed，但未改用 SSE |
 | 报告通知队列在内存 | 重启后未投递的通知丢失（报告本身已落库） |
 
 ## 故障排查
 
 日志：`~/.dsh/orchestrator-debug.log`（1 MiB 滚动上限；`DSH_HOME` 存在时用它）。设置环境变量 `DSH_ORCHESTRATOR_DEBUG=0` 关闭，或设成一个路径来改位置。
-设置环境变量 `DSH_ORCHESTRATOR_DEBUG=0` 可关闭。
 
 常见日志行：
 
 | 日志 | 含义 |
 |---|---|
-| `classify: router identified` | Router 会话已确认 |
+| `classify: router registered` | 一个 Router 会话已登记（多 Router 时每个都会打一条） |
+| `classify: router session disposed; unregistered` | Router 会话离开或被换掉预设 |
 | `watchdog: worker silent` | 静默判定，任务被恢复 |
 | `watchdog: orphaned running task` | 任务 running 但没有 Worker 会话 |
 | `approval: waiting on a human` | 正在等审批（面板会出现按钮） |
-| `relay: delivery failed` / `relay: flushed` | 报告通知重试 / 补投 |
+| `turn-report: giving up` | turn 结束没有终态报告，催过一次仍无，判 `failed` |
+| `relay: delivery failed` / `relay: flushed for the router` | 报告通知重试 / 向某个 Router 补投 |
 | `workspace: session attached` | Worker 会话已加入分组 |
 | `recovery: relinked worker sessions` | 启动时修复了丢失的会话关联 |
 
