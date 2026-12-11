@@ -223,8 +223,14 @@ export async function buildRuntime(
     // The relay does all three (it is the documented path for a terminal report);
     // calling `setReport` here instead did only the first — three give-ups
     // deadlocked a maxWorkers pool permanently.
+    // Through the coordinator, so the failure gets the SAME treatment as any
+    // other terminal report: recorded with the right attribution, the slot
+    // released, and the notification addressed to the Router that owns the Task
+    // (a global id sent it to whichever Router registered last).
     onGaveUp: (taskId, report) => {
-      void runtime.relay.submit(taskId, report, 'host').catch((error: unknown) => recordError(error))
+      void runtime.coordinator
+        .report(taskId, report, 'turn-watch')
+        .catch((error: unknown) => recordError(error))
     },
   })  // ReportRelay takes the Router session id by value; the holder is re-read
   // through this small indirection, which is the ONE mutable seam the Relay
@@ -295,7 +301,9 @@ export async function buildRuntime(
       // A Task queued past the limit gets ONE reminder, delivered into the
       // Router session inbox (the only channel that reaches the model).
       onQueueRemind: (taskId, waitedMs) => {
-        const sessionId = runtime.routerSessionId
+        // The Router that OWNS this Task, not whichever registered last: a
+        // reminder about another workspace Task landed in the wrong session.
+        const sessionId = runtime.routerRegistry.resolveTargetRouter(store.getTask(taskId))
         if (!sessionId) {
           debugLog("watchdog: queue reminder skipped (no Router session)", { taskId })
           return
@@ -533,6 +541,19 @@ export async function apply(
     debugLog('client: bundle path probe threw', { message: String(error) })
   }
 
+  /**
+   * Arm the Fast Path target on the Router that OWNS this Task.
+   *
+   * Writing through the compatibility setter always targeted the most recently
+   * registered Router, so selecting a Task in one conversation armed another
+   * conversation's Fast Path.
+   *
+   * @param taskId - the Task the panel selected.
+   */
+  const selectTargetForOwnTask = (taskId: string): void => {
+    const owner = store.getTask(taskId)?.routerSessionId
+    runtime.routerRegistry.setSelectedTarget(taskId, owner)
+  }
   ctx.effect(() => {
     // The Client reaches this only when the service is actually mounted; a
     // registration failure is otherwise invisible (the panel just shows an
@@ -544,13 +565,12 @@ export async function apply(
     // IMPORTANT #8: the LIVE slot counters the panel shows. `runningCount()`
     // counts NORMAL slots only — the documented meaning of `running / maxWorkers`.
     liveCounts: () => ({ running: slots.runningCount(), queued: workerManager.pendingCount() }),
-    onSelectTarget: (taskId) => { runtime.selectedTaskId = taskId },
-    onStopTask: (taskId) => {
-      // stop() can synchronously start a Worker (its queue drain calls
-      // launch()); the tool layer tolerates that because the drain observes
-      // each rejection instead of leaving it unhandled.
-      workerManager.stop(taskId, 'human')
-    },
+    // Arm the ACTING Router's target, not whichever Router registered last:
+    // the panel acts on a Task that belongs to a specific conversation.
+    onSelectTarget: selectTargetForOwnTask,
+    // Through the coordinator: `workerManager.stop` alone leaves the give-up
+    // counter, the queued report retries and the panel highlight behind.
+    onStopTask: (taskId) => { runtime.coordinator.stop(taskId, 'human') },
     // The panel asks whether a transcript can still be opened: the stored
     // session table answers that (an idle Agent does not).
     listStoredSessions,
@@ -564,8 +584,8 @@ export async function apply(
         store,
         cfg,
         liveCounts: () => ({ running: slots.runningCount(), queued: workerManager.pendingCount() }),
-        onSelectTarget: (taskId) => { runtime.selectedTaskId = taskId },
-        onStopTask: (taskId) => { workerManager.stop(taskId, 'human') },
+        onSelectTarget: selectTargetForOwnTask,
+        onStopTask: (taskId) => { runtime.coordinator.stop(taskId, 'human') },
         listStoredSessions,
         pendingApprovals: pendingApprovalsFor,
         // A listed session is not the same as a loadable one: this asks the
@@ -608,9 +628,11 @@ export async function apply(
     message?: { content?: unknown }
   }) => {
     const sessionId = String(payload?.agent?.session?.id ?? '')
-    // Only the Router Session's own inbox carries human requests; a Worker
-    // session's inbox must never trigger a Fan-Out.
-    if (!runtime.routerSessionId || sessionId !== runtime.routerSessionId) return
+    // Only a ROUTER session's inbox carries human requests; a Worker session's
+    // inbox must never trigger a Fan-Out. Asking the registry (rather than
+    // comparing against the single compatibility id) is what lets a second
+    // workspace's Router use the Fast Path at all.
+    if (!runtime.routerRegistry.isRouter(sessionId)) return
     // A message THIS PLUGIN injected re-enters the same event: worker reports,
     // router replies, queue reminders and slow-path requeues all land here. They
     // are not user requests — treating them as such delivered a report into
@@ -624,7 +646,7 @@ export async function apply(
     }
     const text = messageText(payload?.message)
     if (!text) return
-    const selected = runtime.selectedTaskId
+    const selected = runtime.routerRegistry.getSelectedTarget(sessionId)
     // Pre-judge SYNCHRONOUSLY: the delivery below is async, and the Router's
     // pre-step can arrive first. Recording the id here guarantees the message is
     // dropped from the Router's step whichever order they run in.
@@ -653,7 +675,7 @@ export async function apply(
         // delivery (the Task is terminal), and leaving the selection armed made
         // every later message fall through to the Router — which created a new
         // task each time while the panel still showed a target.
-        if (result === 'fan-out' || result === 'stopped') runtime.selectedTaskId = undefined
+        if (result === 'fan-out' || result === 'stopped') runtime.routerRegistry.setSelectedTarget(undefined, sessionId)
       })
       .catch((error: unknown) => {
         // The delivery failed, so the message reached NEITHER the Worker NOR
@@ -1050,9 +1072,9 @@ export async function apply(
     const id = String(payload?.agent?.session?.id ?? '')
     if (id.length === 0) return
     classified.delete(id)
-    if (id === runtime.routerSessionId) {
-      runtime.routerSessionId = ''
-      debugLog('classify: router session disposed; id cleared', { sessionId: id })
+    if (runtime.routerRegistry.isRouter(id)) {
+      runtime.routerRegistry.unregister(id)
+      debugLog('classify: router session disposed; unregistered', { sessionId: id })
     }
   }, GLOBAL)
   ctx.on('agent/pre-step', async (payload, next) => {
@@ -1065,7 +1087,7 @@ export async function apply(
     // else is left, reject the step so no model call happens at all.
     if (consumedInbox.size === 0) return decision
     const sessionId = String(p?.agent?.session?.id ?? '')
-    if (sessionId !== runtime.routerSessionId) return decision
+    if (!runtime.routerRegistry.isRouter(sessionId)) return decision
     if (decision.kind !== 'enter') return decision
     const kept = decision.messages.filter((message) => {
       const id = messageIdOf(message)

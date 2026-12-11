@@ -187,6 +187,15 @@ export class WorkerManager {
   private readonly held = new Map<string, 'normal' | 'human'>()
   /** Tasks with a launch in flight, so a duplicate `launch` cannot mint two sessions. */
   private readonly launching = new Set<string>()
+  /** Follow-ups that found no free slot, kept as TEXT so they can be delivered later. */
+  private readonly pendingDeliveries = new Map<string, string[]>()
+
+  /** How many queued follow-ups are waiting for a slot (diagnostics/tests). */
+  get pendingDeliveryCount(): number {
+    let total = 0
+    for (const list of this.pendingDeliveries.values()) total += list.length
+    return total
+  }
 
   constructor(private readonly deps: WorkerManagerDeps) {}
 
@@ -420,7 +429,12 @@ export class WorkerManager {
     }
     const borrowed = this.slots.tryAcquire(via === 'fast-path' ? 'human' : 'launch')
     if (!borrowed) {
-      // No slot: remember the Task so drainQueue retries it when one frees.
+      // No slot: keep the TEXT as well as the wake. A wake alone made drainQueue
+      // call launch, which is a no-op for a Task that already has a session — so
+      // the message waited for a slot and then never reached the Worker.
+      const queued = this.pendingDeliveries.get(taskId) ?? []
+      queued.push(content)
+      this.pendingDeliveries.set(taskId, queued)
       this.slots.enqueueWake(taskId)
       return 'queued'
     }
@@ -537,6 +551,18 @@ export class WorkerManager {
   private drainQueue(): void {
     const queued = this.slots.drain()
     for (const id of queued) {
+      // A Task waiting to DELIVER already has a live session, and  is a
+      // no-op for those: deliver the queued text instead of starting nothing.
+      const waiting = this.pendingDeliveries.get(id)
+      if (waiting !== undefined && waiting.length > 0) {
+        this.pendingDeliveries.delete(id)
+        for (const text of waiting) {
+          void this.deliverRevived(id, text, 'slow-path').catch((error: unknown) => {
+            this.deps.onError?.(error)
+          })
+        }
+        continue
+      }
       // Unknown or terminal ids can never start: drop them instead of leaving
       // them to occupy a queue slot forever (a stopped queued Task).
       if (this.store.getTask(id) === undefined || this.store.isTerminal(id)) continue

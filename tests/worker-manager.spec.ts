@@ -816,3 +816,43 @@ describe('a launch cancelled before it attaches', () => {
     expect(assignment?.state).toBe('ended')
   })
 })
+
+describe('a follow-up queued behind a full pool', () => {
+  // `deliverRevived` returned 'queued' and called `enqueueWake`, which only made
+  // the Task eligible to START — and `launch` is a no-op for a Task that already
+  // owns a session. The message waited for a slot and was then dropped, so the
+  // text is now kept until a slot frees.
+  it('keeps the message instead of discarding it', async () => {
+    const store = new TaskStore()
+    const slots = new WorkerSlots(1)
+    const bridge = {
+      createWorkerSession: vi.fn(async () => 'sess-1'),
+      rename: vi.fn(async () => {}),
+      cancel: vi.fn(() => ({ accepted: true })),
+      inject: vi.fn(async () => ({ accepted: true })),
+      prompt: vi.fn(async () => ({ accepted: true })),
+    }
+    const manager = new WorkerManager({
+      ctx: { workingDirectory: { defaultDirectory: process.cwd() } } as unknown as Context,
+      store, slots, bridge: bridge as unknown as SessionBridge,
+      config: {
+        maxWorkers: 1, workerPreset: 'w', routerPreset: 'r', roleMap: {},
+        retry: { baseMs: 0, maxMs: 0, attempts: 1 },
+      } as never,
+      onError: () => {},
+    } as never)
+
+    const task = store.createTask({ text: 'x', ref: 'r-q' }, 'general')
+    store.transition(task.id, 'running', 'router')
+    task.assignments.push({ id: 'a', taskId: task.id, state: 'running', workerSessionId: 'sess-1' } as never)
+
+    // The pool is exhausted by an unrelated Task.
+    expect(slots.tryAcquire('launch')).toBeTruthy()
+    expect(manager.pendingDeliveryCount).toBe(0)
+
+    const outcome = await manager.deliverRevived(task.id, 'the follow-up', 'slow-path')
+    expect(outcome).toBe('queued')
+    // Before the fix this was dropped on the floor.
+    expect(manager.pendingDeliveryCount).toBe(1)
+  })
+})

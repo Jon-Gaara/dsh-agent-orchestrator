@@ -189,7 +189,7 @@ describe('the coordinator is what the tools call', () => {
       slots: {} as never,
       bridge: {} as never,
       config: { roleMap: {} } as never,
-      routerSessionId: 'router-1',
+      routerSessionId: () => 'router-1',
     } as never).defs.map((d) => [d.name, d])) as Record<string, { execute: (a: unknown, e: unknown) => Promise<unknown> }>
 
     await defs.worker_report!.execute(
@@ -197,5 +197,41 @@ describe('the coordinator is what the tools call', () => {
       { agent: { session: { id: `ws-${taskId}` } } },
     )
     expect(report).toHaveBeenCalled()
+  })
+})
+
+describe('Slow Path attach writes exactly one Input', () => {
+  // `routeDecision` records the Input itself and `coordinator.attach` records it
+  // too, so routing an attach through BOTH wrote two rows for one message — the
+  // invariant IMPORTANT #6 exists to protect (a handback then returns one and
+  // leaves its twin behind).
+  it('does not duplicate the Input when the coordinator is wired', async () => {
+    const { makeRouterTools } = await import('../src/host/router-tools.ts')
+    const h = harness()
+    const taskId = runningTask(h.store)
+    const attach = vi.fn(async () => {
+      // Model what the real coordinator does: exactly one Input.
+      h.store.addInput(taskId, 'fan-out', 'follow up')
+      return { attached: true, delivery: 'delivered' as const }
+    })
+    const defs = Object.fromEntries(makeRouterTools({
+      store: h.store,
+      slots: {} as never,
+      bridge: {} as never,
+      relay: h.relay as never,
+      workerManager: h.workerManager as never,
+      config: { roleMap: {} } as never,
+      routerSessionId: 'router-1',
+      coordinator: { attach } as never,
+    } as never).defs.map((d) => [d.name, d]))
+
+    const out: any = await defs.router_route!.execute({
+      items: [{ sourceRef: 'm1', kind: 'attach', targetTaskId: taskId, request: 'follow up' }],
+    }, {} as never)
+
+    expect(out.results[0].decision).toBe('attached')
+    expect(attach).toHaveBeenCalledTimes(1)
+    // One row, not two.
+    expect(h.store.getTask(taskId)!.inputs).toHaveLength(1)
   })
 })

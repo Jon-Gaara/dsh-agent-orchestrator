@@ -56,11 +56,13 @@ export class RouterRegistry {
   unregister(sessionId: string): void {
     this.active.delete(sessionId)
     this.selected.delete(sessionId)
-    if (this.lastActive === sessionId) {
-      // `lastActive` must not point at a dead session; the next registration
-      // (or an explicit act) takes over.
-      this.lastActive = undefined
-    }
+    if (this.lastActive !== sessionId) return
+    // `lastActive` must not point at a dead session — but falling straight to
+    // undefined was wrong while ANOTHER Router is still live: its Tasks then
+    // resolved to '' and their reports had nowhere to go. Fall back to the last
+    // remaining registered Router.
+    const remaining = [...this.active]
+    this.lastActive = remaining.length > 0 ? remaining[remaining.length - 1] : undefined
   }
 
   /** Whether this session is a registered Router (used for tool authorisation). */

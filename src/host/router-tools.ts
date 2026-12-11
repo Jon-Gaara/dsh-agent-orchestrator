@@ -67,6 +67,14 @@ export interface ToolDeps {
    * terminal de-duplication keys, the give-up counter, queued retries and the
    * panel selection). Optional so the tool-level tests can drive the tools alone.
    */
+  /**
+   * The live Router set.
+   *
+   * Tool authorisation must ask "is this session a Router", not "is it THE
+   * Router": with two Routers open, comparing against the single compatibility id
+   * denied the first one as soon as the second registered.
+   */
+  routerRegistry?: { isRouter: (sessionId: string) => boolean }
   coordinator?: {
     attach: (params: {
       taskId: string; content: string; sourceRef: string; via: 'fast-path' | 'slow-path'; routerSessionId?: string
@@ -182,8 +190,12 @@ export const resolveRouterSessionId = (value: string | (() => string)): string =
  */
 export const isRouterCaller = (deps: ToolDeps, exec?: unknown): boolean => {
   const sessionId = (exec as { agent?: { session?: { id?: unknown } } } | undefined)?.agent?.session?.id
+  if (typeof sessionId !== 'string' || sessionId.length === 0) return false
+  // ANY live Router counts. Comparing against the single compatibility id denied
+  // Router A the moment Router B registered.
+  if (deps.routerRegistry !== undefined) return deps.routerRegistry.isRouter(sessionId)
   const router = resolveRouterSessionId(deps.routerSessionId)
-  return typeof sessionId === 'string' && router.length > 0 && sessionId === router
+  return router.length > 0 && sessionId === router
 }
 export const resolveActingTaskId = (
   deps: ToolDeps,
@@ -259,8 +271,16 @@ export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
       },
       render: renderJson,
     },
-    async execute(args) {
+    async execute(args, exec) {
       const { items } = parse(routeArgsSchema, args)
+      // The Router that is CALLING, resolved from the run context. Using the
+      // global compatibility id meant Router A's Tasks were filed under Router B
+      // whenever B had registered more recently.
+      const callerSessionId = (exec as { agent?: { session?: { id?: unknown } } } | undefined)
+        ?.agent?.session?.id
+      const ownerId = typeof callerSessionId === 'string' && callerSessionId.length > 0
+        ? callerSessionId
+        : resolveRouterSessionId(deps.routerSessionId)
       const results: unknown[] = []
       for (const raw of items) {
         // Handback origin as a hard refusal: a handed-back message may re-enter
@@ -282,28 +302,42 @@ export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
             }
           }
         }
+        const routed = raw as RouteItem | undefined
+        // ATTACH GOES THROUGH THE COORDINATOR, and NOT through routeDecision.
+        //
+        // routeDecision records the Input itself (`store.addInput`), and the
+        // coordinator does too, so calling both wrote TWO Inputs for one message
+        // — exactly the invariant IMPORTANT #6 exists to protect: a handback
+        // then returns one row and leaves its twin behind.
+        if (deps.coordinator !== undefined && routed?.kind === 'attach') {
+          const attached = await deps.coordinator.attach({
+            taskId: routed.targetTaskId ?? '',
+            content: routed.request ?? routed.title ?? '',
+            sourceRef: routed.sourceRef,
+            via: 'slow-path',
+            routerSessionId: ownerId,
+          })
+          results.push(attached.attached
+            ? { sourceRef: routed.sourceRef, kind: routed.kind, decision: 'attached', taskId: routed.targetTaskId, delivery: attached.delivery }
+            : { sourceRef: routed.sourceRef, kind: routed.kind, refused: true, reason: attached.reason ?? 'attach failed' })
+          continue
+        }
         // routeDecision never throws on a bad item; a single refused item does
         // not abort the batch. Results preserve input order and carry
         // sourceRef/kind per item (fabricated by the primitive for non-objects).
         // The Router session that accepted it: the sidebar badges count a
         // session's own Tasks, which needs this direction of the relation.
-        const result = routeDecision(raw as RouteItem, store, resolveRouterSessionId(deps.routerSessionId))
+        const result = routeDecision(raw as RouteItem, store, ownerId)
         if (!result.refused && result.kind === 'accept') {
           launchAfterDecision(result.taskId, deps)
         }
         if (!result.refused && result.kind === 'attach' && result.taskId !== undefined) {
-          const routed = raw as RouteItem | undefined
-          const content = routed?.request ?? routed?.title ?? ''
-          if (deps.coordinator !== undefined) {
-            // One writer: it clears the stale terminal keys and the give-up
-            // counter, records the Input and delivers.
-            void deps.coordinator
-              .attach({ taskId: result.taskId, content, sourceRef: result.sourceRef, via: 'slow-path' })
-              .catch((error: unknown) => deps.onError?.(error))
-          } else {
-            deps.relay.forgetTask(result.taskId)
-            deliverOrLaunch(result.taskId, content, deps)
-          }
+          // Only reachable WITHOUT a coordinator (the intercept above handles
+          // the wired case): keep the legacy path, which is correct on its own.
+          const legacy = raw as RouteItem | undefined
+          const content = legacy?.request ?? legacy?.title ?? ''
+          deps.relay.forgetTask(result.taskId)
+          deliverOrLaunch(result.taskId, content, deps)
         }
         // A Router stop must actually STOP: transition alone left the Worker
         // session running (still burning tokens, still writing files) and its

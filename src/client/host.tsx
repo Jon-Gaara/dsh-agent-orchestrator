@@ -95,10 +95,24 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
 
   // The HOST is authoritative: sending a message consumes the selection.
   // The local state stays for the optimistic highlight between the click and
-  // the next poll, but every snapshot value wins — otherwise the panel kept
-  // highlighting a target the Host had already cleared.
-  const hostSelected = snapshot.selectedTaskId
-  R.useEffect(() => { setSelectedTaskId(hostSelected) }, [hostSelected])
+  // the next poll, but every snapshot value wins.
+  //
+  // This used to be `useEffect(..., [snapshot.selectedTaskId])`, which misses the
+  // exact case that matters: the Host consumes the selection between the click
+  // and the next poll, so the value is `undefined` before AND after — the
+  // dependency never changes, the effect never runs, and the optimistic
+  // highlight stays stuck forever. Assigning on every snapshot is unconditional
+  // and therefore correct.
+  // Keyed on the WHOLE snapshot, not on `snapshot.selectedTaskId`.
+  //
+  // The value-keyed version missed the exact case that matters: the Host
+  // consumes the selection between the click and the next poll, so the value is
+  // `undefined` before AND after — the dependency never changes, the effect
+  // never runs, and the optimistic highlight stays stuck forever. Every poll
+  // produces a new snapshot object, so this runs on every answer without
+  // looping (assigning state during render would, which is why this is an
+  // effect and not an assignment).
+  R.useEffect(() => { setSelectedTaskId(snapshot.selectedTaskId) }, [snapshot])
 
   R.useEffect(() => {
     let alive = true

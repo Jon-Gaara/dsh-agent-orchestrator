@@ -102,3 +102,64 @@ describe('per-Router Fast Path targets', () => {
     expect(reg.snapshotSelectedTargets()).toEqual({ 'router-a': 'task-1' })
   })
 })
+
+describe('losing one Router while another is live', () => {
+  it('falls back to a remaining Router instead of answering nothing', () => {
+    const reg = new RouterRegistry()
+    reg.register('router-a')
+    reg.register('router-b')
+    expect(reg.primaryRouterId()).toBe('router-b')
+
+    reg.unregister('router-b')
+    // Router A is still live, so Tasks that predate the field still have a home.
+    expect(reg.primaryRouterId()).toBe('router-a')
+    expect(reg.hasActiveRouter()).toBe(true)
+
+    reg.unregister('router-a')
+    expect(reg.primaryRouterId()).toBe('')
+  })
+})
+
+describe('two Routers, end to end', () => {
+  // The scenario the registry exists for: two workspaces open at once. Before it,
+  // the second Router registered, replied and routed nothing.
+  it('keeps each Router tasks, reports and targets separate', () => {
+    const reg = new RouterRegistry()
+    reg.register('router-a')
+    reg.register('router-b')
+
+    // Each Router owns its own Tasks (the store records the owner).
+    const taskA = { id: 'task-a1', routerSessionId: 'router-a' }
+    const taskB = { id: 'task-b1', routerSessionId: 'router-b' }
+
+    // A report goes to the Router that owns the Task — never to the newest one.
+    expect(reg.resolveTargetRouter(taskA)).toBe('router-a')
+    expect(reg.resolveTargetRouter(taskB)).toBe('router-b')
+
+    // Arming a target is per Router.
+    reg.setSelectedTarget('task-a1', 'router-a')
+    expect(reg.getSelectedTarget('router-a')).toBe('task-a1')
+    expect(reg.getSelectedTarget('router-b')).toBeUndefined()
+
+    // Both are live, so both pass the Router authorisation check.
+    expect(reg.isRouter('router-a')).toBe(true)
+    expect(reg.isRouter('router-b')).toBe(true)
+  })
+
+  it('keeps the surviving Router usable after the other is disposed', () => {
+    const reg = new RouterRegistry()
+    reg.register('router-a')
+    reg.register('router-b')
+    reg.setSelectedTarget('task-b1', 'router-b')
+
+    reg.unregister('router-b')
+
+    expect(reg.isRouter('router-b')).toBe(false)
+    expect(reg.isRouter('router-a')).toBe(true)
+    // Router A's Tasks still resolve; Router B's queue waits for it to return.
+    expect(reg.resolveTargetRouter({ routerSessionId: 'router-a' })).toBe('router-a')
+    expect(reg.resolveTargetRouter({})).toBe('router-a')
+    // A disposed Router keeps no armed target.
+    expect(reg.getSelectedTarget('router-b')).toBeUndefined()
+  })
+})
