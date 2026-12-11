@@ -704,3 +704,32 @@ describe('a revived task must be able to report again', () => {
     expect(deps.relay.forgetTask).toHaveBeenCalledWith(t.id)
   })
 })
+
+describe('Fast Path with a coordinator', () => {
+  // The Fast Path used to borrow the +1 human slot, deliver, and release it in
+  // `finally` — so a revived Worker ran WITHOUT holding a slot. The coordinator
+  // borrows and KEEPS it until the Task reports again, which is what makes the
+  // strict accounting apply to both paths instead of only Slow Path.
+  it('delegates the delivery to coordinator.attach', async () => {
+    const store = new TaskStore()
+    const deps = makeTestDeps(store)
+    const attach = vi.fn(async () => ({ attached: true, delivery: 'delivered' as const }))
+    ;(deps as any).coordinator = { attach, forgetTask: vi.fn(), stop: vi.fn() }
+    const t = store.createTask({ text: 'x', ref: 'r-fp' }, 'general')
+    store.transition(t.id, 'running', 'router')
+
+    const { handleFastPath } = await import('../src/index.ts')
+    const out = await handleFastPath('再补一句', t.id, deps as never, 'router-1')
+
+    expect(out).toBe('fan-out')
+    expect(attach).toHaveBeenCalledWith(expect.objectContaining({
+      taskId: t.id,
+      content: '再补一句',
+      via: 'fast-path',
+      routerSessionId: 'router-1',
+    }))
+    // The Input belongs to the coordinator; the Fast Path only records the
+    // Disposition (which is what makes a later accept idempotent).
+    expect(store.listDispositions().some((d) => d.taskId === t.id)).toBe(true)
+  })
+})

@@ -359,6 +359,9 @@ export async function apply(
     // The single writer for lifecycle changes: attach/stop/report/handback go
     // through it instead of each tool remembering which side effects to do.
     coordinator: runtime.coordinator,
+    // Without this the tools fall back to comparing against ONE compatibility id,
+    // so Router A lost `router_read` the moment Router B registered.
+    routerRegistry: runtime.routerRegistry,
     onError: recordError,
   }
 
@@ -668,7 +671,7 @@ export async function apply(
         debugLog('fastpath: claiming inbox message', { messageId, taskId: preview.taskId })
       }
     }
-    void handleFastPath(text, selected, routerDeps)
+    void handleFastPath(text, selected, routerDeps, sessionId)
       .then((result) => {
         // The selection names the target of the NEXT message only, so ANY
         // outcome consumes it. `stopped` matters most: the Fast Path refused the
@@ -824,9 +827,9 @@ export async function apply(
     // still being treated as the router). Checked BEFORE the early return
     // below, which is exactly what made this invisible: a non-plugin preset
     // returned before any cleanup could run.
-    if (runtime.routerSessionId !== '' && runtime.routerSessionId === sessionId && preset !== cfg.routerPreset) {
-      debugLog('classify: the router session changed preset; clearing the id', { sessionId, preset })
-      runtime.routerSessionId = ''
+    if (runtime.routerRegistry.isRouter(sessionId) && preset !== cfg.routerPreset) {
+      debugLog('classify: the router session changed preset; unregistering it', { sessionId, preset })
+      runtime.routerRegistry.unregister(sessionId)
     }
 
     if (preset !== cfg.routerPreset && preset !== cfg.workerPreset) {

@@ -482,6 +482,8 @@ export class WorkerManager {
    * entry must still go.
    */
   stop(taskId: string, by: string): void {
+    // A follow-up still waiting for a slot belongs to a Task that ends here.
+    this.pendingDeliveries.delete(taskId)
     const task = this.requireTask(taskId)
     const sessionId = sessionOf(task)
     const assignment = task.assignments[0]
@@ -551,7 +553,14 @@ export class WorkerManager {
   private drainQueue(): void {
     const queued = this.slots.drain()
     for (const id of queued) {
-      // A Task waiting to DELIVER already has a live session, and  is a
+      // Terminal FIRST: a Task stopped while its follow-up waited must not be
+      // delivered to, or the delivery throws TaskTerminalError into onError for a
+      // Task the user already closed.
+      if (this.store.getTask(id) === undefined || this.store.isTerminal(id)) {
+        this.pendingDeliveries.delete(id)
+        continue
+      }
+      // A Task waiting to DELIVER already has a live session, and `launch` is a
       // no-op for those: deliver the queued text instead of starting nothing.
       const waiting = this.pendingDeliveries.get(id)
       if (waiting !== undefined && waiting.length > 0) {

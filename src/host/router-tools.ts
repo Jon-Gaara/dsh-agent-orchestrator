@@ -310,6 +310,12 @@ export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
         // — exactly the invariant IMPORTANT #6 exists to protect: a handback
         // then returns one row and leaves its twin behind.
         if (deps.coordinator !== undefined && routed?.kind === 'attach') {
+          // Bypassing routeDecision also bypasses its sourceRef validation; an empty
+          // idempotency key would collapse distinct messages into one Task.
+          if (typeof routed.sourceRef !== 'string' || routed.sourceRef.trim().length === 0) {
+            results.push({ sourceRef: routed.sourceRef ?? '', kind: routed.kind, refused: true, reason: 'sourceRef is required for routing' })
+            continue
+          }
           const attached = await deps.coordinator.attach({
             taskId: routed.targetTaskId ?? '',
             content: routed.request ?? routed.title ?? '',
@@ -489,10 +495,31 @@ export async function handleFastPath(
   text: string,
   selectedTaskId: string | undefined,
   deps: ToolDeps,
+  /** The Router that received the message (for report routing). */
+  routerSessionId?: string,
 ): Promise<'fan-out' | 'slow' | 'stopped'> {
   const decision = decideFastPath(text, selectedTaskId, deps.store)
   if (decision.kind !== 'fan-out' || !decision.taskId) return decision.kind
   const { taskId } = decision
+
+  // WITH A COORDINATOR, this is the same path as a Slow Path attach.
+  //
+  // The old code below borrowed the +1 human slot, delivered, and released it in
+  // `finally` — so a revived Worker ran WITHOUT holding a slot (the review's
+  // "bypasses maxWorkers"), and the strict `deliverRevived` accounting only ever
+  // applied to Slow Path. The coordinator borrows and KEEPS the slot until the
+  // Task reports again.
+  if (deps.coordinator !== undefined) {
+    const sourceRef = parseReference(text) ?? taskId
+    const attached = await deps.coordinator.attach({
+      taskId, content: text, sourceRef, via: 'fast-path',
+      ...(routerSessionId === undefined ? {} : { routerSessionId }),
+    })
+    // The Disposition is what makes a later `accept` for the same sourceRef
+    // idempotent; the coordinator already wrote the Input.
+    if (attached.attached) deps.store.upsertDisposition(sourceRef, 'fan-out', taskId)
+    return attached.attached ? 'fan-out' : 'stopped'
+  }
   const hasLiveSession = (): boolean => {
     const task = deps.store.getTask(taskId)
     return task?.assignments.some(a => a.workerSessionId !== undefined && a.state !== 'ended') ?? false

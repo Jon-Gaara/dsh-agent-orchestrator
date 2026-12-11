@@ -163,3 +163,22 @@ describe('two Routers, end to end', () => {
     expect(reg.getSelectedTarget('router-b')).toBeUndefined()
   })
 })
+
+describe('both Routers keep working', () => {
+  // The integration the review asked for: after B registers, A must still be a
+  // Router (it used to lose tool access the moment the comparison id changed).
+  it('Router A keeps its access after Router B registers', () => {
+    const reg = new RouterRegistry()
+    reg.register('router-a')
+    expect(reg.isRouter('router-a')).toBe(true)
+    reg.register('router-b')
+    // The regression: comparing against the single "primary" id denied A here.
+    expect(reg.isRouter('router-a')).toBe(true)
+    expect(reg.isRouter('router-b')).toBe(true)
+    // And each keeps its own armed target and its own Tasks.
+    reg.setSelectedTarget('task-a', 'router-a')
+    reg.setSelectedTarget('task-b', 'router-b')
+    expect(reg.getSelectedTarget('router-a')).toBe('task-a')
+    expect(reg.getSelectedTarget('router-b')).toBe('task-b')
+  })
+})
