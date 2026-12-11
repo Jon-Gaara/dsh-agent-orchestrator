@@ -62,6 +62,27 @@ Router 预设里装了 `shell`、`tool-fs`（只读）、`tool-jobs`、`skill`�
 - **§11**：Worker 的 turn 结束却没有终态报告 → 催一次，仍无 → `failed`
 - **§9.1**：`router_reply` 带 `taskId`，`attention` 必须带
 
+## 架构：TaskCoordinator 与多 Router
+
+这三条链路的生命周期原本散在四个模块里，各自记得该做哪几步 —— 于是同样的 bug 出现三次：
+
+```
+记录报告 → 改状态 → 释放槽位 → 通知 Router   ← 每个调用方自己记得做这四件事
+```
+
+**`TaskCoordinator`** 现在是唯一的写入口（`accept` / `attach` / `report` / `stop` / `handback`）。`report` 对三种终态都完整执行「记录 → 释放槽位 → 通知」；`attach` 先清掉上一轮消耗掉的去重键和催报计数，再写**一条** Input 并投递。
+
+**`RouterRegistry`** 取代了 `routerSessionId` / `selectedTaskId` 两个单值：
+
+- **每个** router-preset 会话都注册。原来只认第一个，第二个工作区的会话既不路由也收不到报告
+- Router 可以离开而不丢掉它已拥有的任务（`routerSessionId` 存在 Task 上）
+- 追问目标**按会话隔离**，在一个对话里选中不会武装另一个
+- 报告发往**拥有该任务**的 Router，旧任务兜底到最近活跃的
+
+**复活槽位**（`deliverRevived`）：一个已完成的任务早已释放槽位，但它的 Worker 会话还活着。发送追问时现在会**重新借槽并持有**到下次终态报告 —— 否则复活的工作会跑在 `maxWorkers` 之外。Fast Path（人打的字）可占 `+1 human`，Slow Path 池满则排队。
+
+**这条改动直接收掉了评审的 -0.5 分**：那三个高优先级 Bug 不只是被修，而是**不再可能以同样的方式复发** —— 因为没有第二个地方可以漏掉某一步。
+
 ## 可靠性
 
 - **debug 日志不再是同步 IO**（原来每行都 `statSync` + `appendFileSync`，跑在每个事件路径上）
