@@ -170,6 +170,10 @@ export const makeTestCtx = (opts: {
     __runtime: undefined as undefined | {
       routerSessionId: string
       selectedTaskId: string | undefined
+      /** Every live Router (multi-router assertions). */
+      routerRegistry: { isRouter: (id: string) => boolean; hasActiveRouter: () => boolean }
+      /** The single writer for Task lifecycle changes. */
+      coordinator: { accept: unknown; attach: unknown; report: unknown; stop: unknown }
       store: TaskStore
       /** Exposed so a test can assert the Watchdog was installed/enabled. */
       watchdog: { enabled: boolean; touch: (sessionId: string, at?: number) => void }

@@ -390,6 +390,52 @@ export class WorkerManager {
   }
 
   /**
+   * Deliver a follow-up into the Task live session, borrowing a slot if it has none.
+   *
+   * A finished Task released its slot at `complete()`, but its Worker session is
+   * still alive and runs again for a follow-up. Sending the message without
+   * re-borrowing let revived work run OUTSIDE `maxWorkers`: the pool held N tasks
+   * while N+1 were actually working.
+   *
+   * The borrow lives until the Task reaches a terminal report again (which calls
+   * `complete`). A Fast Path message (a person typing) may take the documented +1
+   * `human` slot (spec §7); a Slow Path attach takes a normal one and WAITS when
+   * the pool is full.
+   *
+   * @param taskId - the Task to deliver into.
+   * @param content - the message.
+   * @param via - fast-path (human) or slow-path (Router-initiated).
+   * @returns delivered, or queued when no slot is available.
+   */
+  async deliverRevived(
+    taskId: string,
+    content: string,
+    via: ('fast-path' | 'slow-path'),
+  ): Promise<'delivered' | 'queued'> {
+    // A Worker that never released its slot (still running, or waiting) needs no
+    // borrow: it already owns one, and taking a second would double-count it.
+    if (this.held.has(taskId)) {
+      await this.deliver(taskId, content)
+      return 'delivered'
+    }
+    const borrowed = this.slots.tryAcquire(via === 'fast-path' ? 'human' : 'launch')
+    if (!borrowed) {
+      // No slot: remember the Task so drainQueue retries it when one frees.
+      this.slots.enqueueWake(taskId)
+      return 'queued'
+    }
+    this.held.set(taskId, borrowed)
+    try {
+      await this.deliver(taskId, content)
+    } catch (error) {
+      // Never keep a slot for a message that did not land.
+      this.releaseSlot(taskId)
+      throw error
+    }
+    return 'delivered'
+  }
+
+  /**
    * Mark a Task as finished with its Worker and give its slot back.
    *
    * **Call this when a Task reaches a terminal report state** (`ready` /

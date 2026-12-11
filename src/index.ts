@@ -36,6 +36,8 @@ import { registerRouterPrompt, registerWorkerPrompt } from './host/prompts.ts'
 import { registerRemote } from './host/remote.ts'
 import { registerPanelRoute } from './host/panel-route.ts'
 import { createSessionHealthChecker } from './host/session-health.ts'
+import { RouterRegistry } from './host/router-registry.ts'
+import { TaskCoordinator } from './host/task-coordinator.ts'
 import { TaskStore } from './core/store.ts'
 import { decideFastPath } from './core/routing.ts'
 import { createOpenableSessionIndex, matchTaskFromSessionHeader, readStoredSessionTitle } from './host/session-index.ts'
@@ -90,10 +92,21 @@ export interface Runtime {
   /** Recovers a Worker that stopped producing events (see host/watchdog.ts). */
   watchdog: Watchdog
   cfg: PluginConfig
-  /** Mutable: filled when the Router Agent is created (never hardcoded). */
+  /** Every live Router session, and each one's Fast Path target. */
+  routerRegistry: RouterRegistry
+  /** The single writer for Task lifecycle changes (see host/task-coordinator.ts). */
+  coordinator: TaskCoordinator
+  /**
+   * The most recently registered Router.
+   *
+   * Compatibility view over {@link routerRegistry}: older call sites (and the
+   * diagnostics that print "the router") ask for one id, while the registry
+   * tracks many. Writing to it registers a Router.
+   */
   routerSessionId: string
   /** Spec §11: asks a Worker for a status report when its turn ends silent. */
-  turnReport: TurnReportWatch  /** Mutable: filled when the panel selects a task (Fast Path target). */
+  turnReport: TurnReportWatch
+  /** The Task the PANEL selected, for the Fast Path. Compatibility view. */
   selectedTaskId: string | undefined
   /**
    * Task id → the absolute directory its Worker works in.
@@ -167,6 +180,7 @@ export async function buildRuntime(
   opts.onRestore?.(store)
   const slots = new WorkerSlots(cfg.maxWorkers)
   const bridge = new SessionBridge(ctx)
+  const routerRegistry = new RouterRegistry()
   const runtime: Runtime = {
     store,
     slots,
@@ -175,8 +189,24 @@ export async function buildRuntime(
     workerManager: undefined as unknown as WorkerManager,
     watchdog: undefined as unknown as Watchdog,
     cfg,
-    routerSessionId: '',
-    selectedTaskId: undefined,
+    routerRegistry,
+    coordinator: undefined as unknown as TaskCoordinator,
+    // Compatibility views over the registry: every existing call site reads or
+    // writes ONE router id, while the registry tracks all of them. Reading it
+    // returns the most recent Router; writing registers one.
+    get routerSessionId(): string { return routerRegistry.primaryRouterId() },
+    set routerSessionId(sessionId: string) {
+      // '' means "the Router I knew about is gone" (a preset switch or a
+      // disposal), so it unregisters rather than registering an empty id.
+      if (sessionId.length === 0) {
+        const current = routerRegistry.primaryRouterId()
+        if (current.length > 0) routerRegistry.unregister(current)
+        return
+      }
+      routerRegistry.register(sessionId)
+    },
+    get selectedTaskId(): string | undefined { return routerRegistry.getSelectedTarget(routerRegistry.primaryRouterId()) },
+    set selectedTaskId(taskId: string | undefined) { routerRegistry.setSelectedTarget(taskId) },
     workDirs: new Map<string, string>(),
     turnReport: undefined as unknown as TurnReportWatch,
     ...(opts.kv ? { kv: opts.kv } : {}),
@@ -238,6 +268,18 @@ export async function buildRuntime(
   // The relay releases a Task's slot on a terminal report; it needs the manager
   // that owns the slot ledger.
   relay.attachWorkerManager?.(workerManager)
+  // THE single writer for Task lifecycle changes. Every module that used to do
+  // "record + state + slot + notify" by hand (the turn watcher, the tools, the
+  // watchdog) now goes through this one, so no path can forget a step.
+  runtime.coordinator = new TaskCoordinator({
+    store,
+    routerRegistry,
+    workerManager,
+    relay,
+    turnReportWatch: runtime.turnReport,
+    wake: (taskId) => { slots.enqueueWake(taskId) },
+    onError: recordError,
+  })
   // The Watchdog is constructed EXACTLY ONCE, here. `apply` starts its sweep
   // inside a `ctx.effect`, which runs synchronously, and the `session/event`
   // heartbeat also reads `runtime.watchdog` — a second construction later would
@@ -747,19 +789,25 @@ export async function apply(
     }
     const done = classified.get(sessionId) ?? {}
 
-    // 1. Router identification is idempotent and cheap: the FIRST router-preset
-    //    session becomes the Router, and later candidates never steal the role.
-    if (preset === cfg.routerPreset && !runtime.routerSessionId) {
-      runtime.routerSessionId = sessionId
-      debugLog('classify: router identified', { sessionId })
-      // IMPORTANT #7: flush handed-back messages queued while unidentified.
-      flushSlowPath()
-      // Reports submitted before identification were deferred, not dropped:
-      // deliver them now that there is an inbox to deliver into.
-      runtime.relay.flushPending()
-      debugLog('relay: flushed deferred notifications', { pending: runtime.relay.pendingCount })
+    // 1. EVERY router-preset session is a Router.
+    //
+    //    It used to be "the FIRST one only": the id was set once and every later
+    //    Router was ignored, so a second workspace's conversation routed nothing
+    //    and its reports went to the first workspace's inbox. `register` returns
+    //    true only for a NEW registration, so the backlog is flushed once.
+    if (preset === cfg.routerPreset) {
+      const fresh = runtime.routerRegistry.register(sessionId)
+      if (fresh) {
+        debugLog('classify: router registered', { sessionId, total: runtime.routerRegistry.hasActiveRouter() })
+        // IMPORTANT #7: flush handed-back messages queued while unidentified.
+        flushSlowPath()
+        // Only the deliveries ADDRESSED to this Router; flushing everything here
+        // would send another Router's reports into this session.
+        runtime.relay.flushForRouter(sessionId)
+        debugLog('relay: flushed for the router', { sessionId, pending: runtime.relay.pendingCount })
+      }
     }
-    if (!runtime.routerSessionId && !routerWarned && preset !== cfg.routerPreset) {
+    if (!runtime.routerRegistry.hasActiveRouter() && !routerWarned && preset !== cfg.routerPreset) {
       // A Worker-preset session was classified before any Router appeared. This
       // is the diagnosis for an unidentified Router (a later commit can still
       // name it), surfaced ONCE instead of staying silent.

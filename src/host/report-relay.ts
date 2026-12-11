@@ -106,6 +106,14 @@ interface PendingDelivery {
   /** Delivery attempts made so far (0 before the first try). */
   attempts: number
   cancelTimer?: () => void
+  /**
+   * Which Router this one belongs to.
+   *
+   * With several Router sessions live, "the" Router is not an answer: a report
+   * must go to the Router that OWNS the Task. Absent for reports queued before
+   * the Task's Router was known, which fall back to the wired reader.
+   */
+  targetRouterSessionId?: string
 }
 
 export class ReportRelay {
@@ -224,9 +232,29 @@ export class ReportRelay {
   async submit(taskId: string, report: Report, by = 'worker'): Promise<void> {
     // Throws TaskTerminalError for a stopped Task — surfaced, not swallowed.
     this.store.setReport(taskId, report, by)
-    // Spec §9.2: `progress` is an internal note, never an announcement. The
-    // report is recorded above; injecting it only put a message in the user's
-    // transcript for every intermediate step.
+    await this.notify(taskId, report)
+  }
+
+  /**
+   * Deliver a report WITHOUT touching the store or the slot ledger.
+   *
+   * `TaskCoordinator.report` records the report and releases the slot itself, so
+   * it needs the notification half alone. Splitting them keeps one implementation
+   * of the de-duplication and retry rules while letting the coordinator own the
+   * state change.
+   *
+   * @param taskId - the Task the report is about.
+   * @param report - what was reported.
+   * @param targetRouterSessionId - where to send it; defaults to the wired reader.
+   */
+  async notify(
+    taskId: string,
+    report: Report,
+    targetRouterSessionId?: string,
+    /** Release the Task's slot too. `false` when the coordinator already did. */
+    releaseSlot = true,
+  ): Promise<void> {
+    // Spec §9.2: `progress` is an internal note, never an announcement.
     if (report.kind === 'progress') return
     const terminal = TERMINAL_KINDS.includes(report.kind)
 
@@ -236,16 +264,20 @@ export class ReportRelay {
     // first one is still retrying would enqueue (and later deliver) again.
     if (terminal && (this.notified.has(key) || this.pending.has(key))) return
 
-    // Exactly one complete() per terminal kind; `complete` is idempotent, and
-    // releasing the slot never depends on the notification succeeding.
-    if (terminal) this.slots?.complete(taskId)
+    // AFTER the claim: a duplicate terminal report must not release a slot that
+    // belongs to the current run.
+    if (terminal && releaseSlot) this.slots?.complete(taskId)
+
 
     // A READABLE notice, not a JSON envelope: whatever is injected lands in the
     // Router session's transcript, which the user reads. The task id and kind
     // are still present — the Router needs them to act — but the text reads like
     // a message instead of a protocol dump.
     const message = renderReportNotice(taskId, report)
-    const delivery: PendingDelivery = { key, taskId, kind: report.kind, message, attempts: 0 }
+    const delivery: PendingDelivery = {
+      key, taskId, kind: report.kind, message, attempts: 0,
+      ...(targetRouterSessionId === undefined ? {} : { targetRouterSessionId }),
+    }
 
     if (!this.retryEnabled) {
       // Preserved legacy behaviour: one attempt, the caller sees the failure.
@@ -257,6 +289,52 @@ export class ReportRelay {
     await this.attempt(delivery)
   }
 
+  /**
+   * Forget a Task's terminal de-duplication keys.
+   *
+   * Alias of {@link forgetTask} with the name the coordinator uses; a revived
+   * Task finishes again and must be able to announce it.
+   *
+   * @param taskId - the Task starting a new run.
+   */
+  clearTerminalDedup(taskId: string): void {
+    this.forgetTask(taskId)
+  }
+
+  /**
+   * Drop every queued or retrying notification for one Task.
+   *
+   * A stopped Task will never report, so its retries are pure noise — and its
+   * claimed key would suppress a legitimate later notification.
+   *
+   * @param taskId - the Task that will no longer report.
+   */
+  cancelPending(taskId: string): void {
+    const prefix = `${taskId}:`
+    for (const [key, delivery] of [...this.pending]) {
+      if (!key.startsWith(prefix)) continue
+      delivery.cancelTimer?.()
+      this.pending.delete(key)
+    }
+  }
+
+  /**
+   * Deliver the backlog addressed to ONE Router.
+   *
+   * With several Routers live, flushing everything when any of them appears
+   * would deliver reports belonging to a Router that is still absent — and the
+   * injection would land in a session that is not theirs. Unbound deliveries
+   * (queued before the Task's Router was known) go to whoever flushed.
+   *
+   * @param routerSessionId - the Router that just became available.
+   */
+  flushForRouter(routerSessionId: string): void {
+    for (const delivery of [...this.pending.values()]) {
+      const target = delivery.targetRouterSessionId
+      if (target !== undefined && target !== routerSessionId) continue
+      void this.attempt(delivery)
+    }
+  }
   /**
    * Try every pending notification once.
    *
@@ -284,7 +362,7 @@ export class ReportRelay {
     // not deliver: that is exactly how one milestone became two notifications.
     const current = this.pending.get(delivery.key)
     if (current !== undefined && current !== delivery) return
-    const sessionId = this.sessionId()
+    const sessionId = delivery.targetRouterSessionId ?? this.sessionId()
     if (sessionId.length === 0) {
       // The Router is not identified yet. This is NOT a failure and must not
       // consume an attempt: the notification waits for `flushPending`.
@@ -351,7 +429,7 @@ export class ReportRelay {
 
   /** Legacy path (retry disabled): one attempt, failure reaches the caller. */
   private async deliverOrThrow(delivery: PendingDelivery, terminal: boolean): Promise<void> {
-    const sessionId = this.sessionId()
+    const sessionId = delivery.targetRouterSessionId ?? this.sessionId()
     if (sessionId.length === 0) {
       // Historical behaviour: nothing to notify, the dedup key stays unconsumed
       // so the same terminal kind can still notify once the session is known.

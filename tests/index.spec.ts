@@ -166,9 +166,13 @@ describe('plugin entry', () => {
     // A router-preset agent is: the id comes from the session, never hardcoded.
     fireAgentCreated(fake, 'router-42')
     expect(runtime()!.routerSessionId).toBe('router-42')
-    // The first Router wins; a second one does not steal the role.
+    // EVERY router-preset session is a Router now. `routerSessionId` is the
+    // compatibility view and answers with the most recently registered one;
+    // both are live, which is what lets two workspaces route independently.
     fireAgentCreated(fake, 'router-99')
-    expect(runtime()!.routerSessionId).toBe('router-42')
+    expect(runtime()!.routerSessionId).toBe('router-99')
+    expect(runtime()!.routerRegistry.isRouter('router-42')).toBe(true)
+    expect(runtime()!.routerRegistry.isRouter('router-99')).toBe(true)
   })
 
   it('scopes tools per preset with tools.restrict on the agent own context', async () => {
