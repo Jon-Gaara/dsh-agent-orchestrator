@@ -650,3 +650,30 @@ describe('locale parity', () => {
     expect(zh).toEqual(en)
   })
 })
+describe('card highlight follows every Router target', () => {
+  // The card compared against `props.selectedTaskId` (one Router) while the action
+  // buttons used `selectedIds` (all of them), so a Task armed by a non-primary
+  // Router got a highlighted button on an unhighlighted row.
+  it('marks the row selected from selectedTargets, not just the single prop', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const actions = {
+      openWorker: vi.fn(), selectTarget: vi.fn(), stopTask: vi.fn(),
+      viewSource: vi.fn(), viewReport: vi.fn(), deleteTask: vi.fn(),
+      pruneUnopenable: vi.fn(), markSessionBroken: vi.fn(), answerApproval: vi.fn(),
+    }
+    await act(async () => {
+      root.render(React.createElement(Panel, {
+        snapshot: {
+          ...baseSnapshot([task({ id: 'task-a', state: 'ready' })]),
+          selectedTargets: { 'router-b': 'task-a' },
+        },
+        actions: actions as never,
+        t: (key: string) => (zh as Record<string, string>)[key] ?? key,
+      }))
+    })
+    expect(container.innerHTML).toContain('dsrw-task-selected')
+    await act(async () => { root.unmount() })
+  })
+})

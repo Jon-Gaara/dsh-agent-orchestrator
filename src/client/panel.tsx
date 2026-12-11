@@ -380,7 +380,7 @@ export function Panel(props: PanelProps): ReactElement {
         className: [
           'dsrw-task',
           needsHuman ? 'dsrw-task-needs-human' : '',
-          props.selectedTaskId === task.id ? 'dsrw-task-selected' : '',
+          selectedIds.has(task.id) ? 'dsrw-task-selected' : '',
         ].filter(Boolean).join(' '),
         'data-task-id': task.id,
         'data-needs-human': needsHuman ? 'true' : 'false',
