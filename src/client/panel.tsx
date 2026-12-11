@@ -16,6 +16,7 @@ import { react } from './react.ts'
 import { en, zh, type PanelKey } from './locale.ts'
 import type { PanelSnapshot, PanelTask } from '../types.ts'
 import { notificationStatus, type NotificationStatus } from './notify.ts'
+import { IconBell, IconLayers, IconTrash } from './icons.ts'
 
 /**
  * Install the React instance the panel renders with.
@@ -400,49 +401,75 @@ export function Panel(props: PanelProps): ReactElement {
       h('span', { key: 'v', className: 'dsrw-metric-value' }, value),
     )
 
-  const header = h(
+const header = h(
     'header',
     { className: 'dsrw-header' },
     h(
       'div',
       { key: 'top', className: 'dsrw-header-top' },
-      h('h1', { key: 'title', className: 'dsrw-title' }, t('panel.title'),
-        // BUILD MARKER: proves at a glance which Client bundle the browser is
-        // running. Without it a stale bundle is indistinguishable from a broken
-        // transport: both render the empty panel.
-        h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b8')),
-    ),
-    // A row whose Worker session can never be opened is dead weight: offer the
-    // bulk cleanup exactly when such a row exists.
-    notifyStatus === 'unsupported'
-      ? null
-      : h(
+      h(
+        'div',
+        { key: 'brand', className: 'dsrw-brand' },
+        h('span', { key: 'mark', className: 'dsrw-mark' }, IconLayers(h)),
+        h(
           'div',
-          { key: 'notify', className: 'dsrw-notify' },
-          h('label', { className: 'dsrw-notify-label' },
-            h('input', {
-              type: 'checkbox',
-              checked: notifyStatus === 'on',
-              disabled: notifyStatus === 'blocked',
-              title: notifyStatus === 'blocked' ? t('panel.notifyBlocked') : t('panel.notifyHint'),
-              onChange: (event: { target: { checked: boolean } }) => {
-                props.onToggleNotify?.(event.target.checked)
-              },
-            }),
-            ` ${t('panel.notify')}`),
+          { key: 'labels', className: 'dsrw-labels' },
+          h('h1', { key: 'title', className: 'dsrw-title' }, t('panel.title')),
+          h(
+            'div',
+            { key: 'sub', className: 'dsrw-subtitle' },
+            t('panel.subtitle'),
+            // BUILD MARKER, deliberately VISIBLE: a stale bundle and a broken
+            // transport both render an empty panel, and this is the only thing
+            // that tells them apart without opening devtools. At the end of the
+            // subtitle it is always on screen and never competes with the title.
+            h('span', { key: 'sep', className: 'dsrw-subtitle-sep' }, '·'),
+            h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b9'),
+          ),
         ),
-    unopenableCount > 0
-      ? h(
-          'div',
-          { key: 'prune', className: 'dsrw-prune' },
-          h('button', {
-            type: 'button',
-            className: 'dsrw-action',
-            title: t('panel.pruneHint'),
-            onClick: () => { void actions.pruneUnopenable() },
-          }, `${t('panel.prune')} (${unopenableCount})`),
-        )
-      : null,
+      ),
+      h(
+        'div',
+        { key: 'actions', className: 'dsrw-header-actions' },
+        notifyStatus === 'unsupported'
+          ? null
+          : h(
+              'button',
+              {
+                key: 'notify',
+                type: 'button',
+                className: notifyStatus === 'on' ? 'dsrw-icon-btn dsrw-icon-btn-on' : 'dsrw-icon-btn',
+                role: 'switch',
+                'aria-checked': notifyStatus === 'on' ? 'true' : 'false',
+                'aria-label': t('panel.notify'),
+                disabled: notifyStatus === 'blocked',
+                title: notifyStatus === 'blocked'
+                  ? t('panel.notifyBlocked')
+                  : (notifyStatus === 'on' ? t('panel.notifyOn') : t('panel.notifyOff')),
+                onClick: () => { props.onToggleNotify?.(notifyStatus !== 'on') },
+              },
+              IconBell(h),
+              h('span', { key: 'dot', className: 'dsrw-icon-btn-dot' }),
+            ),
+        unopenableCount > 0
+          ? h(
+              'button',
+              {
+                key: 'prune',
+                type: 'button',
+                className: 'dsrw-icon-btn',
+                title: t('panel.pruneHint'),
+                'aria-label': t('panel.prune'),
+                onClick: () => { void actions.pruneUnopenable() },
+              },
+              IconTrash(h),
+              // The label is REQUIRED: the plan keeps `panel.prune` plus the
+              // count, and a test asserts the cleanup action is offered at all.
+              h('span', { key: 'label', className: 'dsrw-icon-btn-label' }, `${t('panel.prune')} (${unopenableCount})`),
+            )
+          : null,
+      ),
+    ),
     h(
       'div',
       { key: 'stats', className: 'dsrw-stats' },
@@ -459,13 +486,7 @@ export function Panel(props: PanelProps): ReactElement {
         undefined,
         `${t('panel.slotsLabel')} — ${t('panel.running')} ${snapshot.running} / ${snapshot.maxWorkers}`,
       ),
-      metric(
-        'queued',
-        t('panel.queued'),
-        snapshot.maxWorkers > 0 ? String(snapshot.queued) : '—',
-        undefined,
-        t('panel.slotsUnavailable'),
-      ),
+      metric('queued', t('panel.queued'), String(snapshot.queued)),
       metric(
         'needs',
         t('panel.needsHuman'),

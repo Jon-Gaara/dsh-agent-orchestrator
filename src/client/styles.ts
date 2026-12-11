@@ -76,27 +76,151 @@ export const PANEL_CSS = `/*
 
 .dsrw-header-top {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   justify-content: space-between;
+  gap: 10px;
+}
+
+/* Brand lockup: mark, title, subtitle. A column so the title never reflows when
+   the subtitle grows a character. */
+.dsrw-brand {
+  display: flex;
+  align-items: flex-start;
   gap: 8px;
+  min-width: 0;
+}
+
+.dsrw-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, currentColor) 12%, transparent);
+  color: var(--dsw-alias-brand-primary, currentColor);
+  flex: none;
+}
+
+.dsrw-labels {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
 }
 
 .dsrw-title {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
+  line-height: 1.25;
   letter-spacing: -0.01em;
   color: var(--dsw-alias-label-primary);
 }
 
-/* Client bundle revision marker (diagnostic; see panel.tsx). */
-.dsrw-build {
-  margin-left: 6px;
-  font-size: 10px;
-  font-weight: 400;
-  opacity: 0.4;
-  letter-spacing: 0.04em;
+.dsrw-subtitle {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--dsw-alias-label-secondary, currentColor);
+  opacity: 0.72;
 }
+
+.dsrw-subtitle-sep {
+  opacity: 0.45;
+}
+
+/* Client bundle revision (diagnostic; see panel.tsx).
+   Visible on purpose: a stale bundle and a broken transport both render an empty
+   panel, and this is the only thing that tells them apart. Quiet enough to read
+   as a version suffix rather than a badge. */
+.dsrw-build {
+  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 10.5px;
+  font-weight: 400;
+  letter-spacing: 0.03em;
+  opacity: 0.45;
+  transition: opacity 120ms ease;
+}
+
+.dsrw-subtitle:hover .dsrw-build {
+  opacity: 0.85;
+}
+
+/* Header actions: icon buttons, no chrome until hovered. */
+.dsrw-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.dsrw-icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, currentColor);
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.dsrw-icon-btn:hover:not([disabled]) {
+  background: var(--dsw-alias-interactive-bg-hover, color-mix(in srgb, currentColor 8%, transparent));
+  color: var(--dsw-alias-label-primary);
+}
+
+.dsrw-icon-btn:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary, currentColor);
+  outline-offset: 1px;
+}
+
+.dsrw-icon-btn[disabled] {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.dsrw-icon-btn-on {
+  color: var(--dsw-alias-brand-primary, currentColor);
+}
+
+/* The state dot on the notification toggle: hollow when off, filled when on. */
+.dsrw-icon-btn-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px currentColor;
+  opacity: 0.5;
+}
+
+.dsrw-icon-btn-on .dsrw-icon-btn-dot {
+  background: var(--dsw-alias-brand-primary, currentColor);
+  box-shadow: none;
+  opacity: 1;
+}
+
+.dsrw-icon-btn-label {
+  white-space: nowrap;
+}
+
+.dsrw-icon {
+  flex: none;
+  display: block;
+}
+
 
 /* Metrics: three quiet cells on one raised surface, like a stat strip. */
 .dsrw-stats {
@@ -418,26 +542,6 @@ export const PANEL_CSS = `/*
 .dsrw-action-quiet {
   opacity: 0.7;
   font-size: 0.85em;
-}
-.dsrw-notify {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  font-size: 0.8em;
-  opacity: 0.75;
-}
-
-.dsrw-notify-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  cursor: pointer;
-}
-
-.dsrw-notify input[disabled] + * ,
-.dsrw-notify input[disabled] {
-  cursor: not-allowed;
-  opacity: 0.5;
 }
 .dsrw-prune {
   display: flex;
