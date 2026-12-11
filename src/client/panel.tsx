@@ -648,7 +648,7 @@ const header = h(
             // that tells them apart without opening devtools. At the end of the
             // subtitle it is always on screen and never competes with the title.
             h('span', { key: 'sep', className: 'dsrw-subtitle-sep' }, '·'),
-            h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b10'),
+            h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b11'),
           ),
         ),
       ),
