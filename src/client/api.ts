@@ -220,8 +220,17 @@ export async function snapshot(ctx: RemoteContext): Promise<PanelSnapshot | null
  * @param taskId - the task id.
  * @returns true when the Host accepted the call.
  */
-export async function selectTarget(ctx: RemoteContext, taskId: string): Promise<boolean> {
-  return (await callRemote(ctx, 'selectTarget', { taskId })) !== null
+/**
+ * Arm — or CLEAR — the Fast Path target.
+ *
+ * @param ctx - the Remote context.
+ * @param taskId - the Task to arm; `undefined` clears the current target.
+ * @returns true when the Host answered.
+ */
+export async function selectTarget(ctx: RemoteContext, taskId: string | undefined): Promise<boolean> {
+  // An empty id is the wire form of "clear": query parameters cannot carry
+  // `undefined`, and the Host treats a missing taskId as a clear.
+  return (await callRemote(ctx, 'selectTarget', { taskId: taskId ?? '' })) !== null
 }
 
 /**

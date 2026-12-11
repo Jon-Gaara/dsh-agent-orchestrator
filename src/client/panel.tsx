@@ -49,7 +49,8 @@ export interface PanelActions {
    */
   openWorker: (taskId: string, workerSessionId?: string) => void | Promise<void>
   /** Make the task the target of the next human message. */
-  selectTarget: (taskId: string) => void | Promise<void>
+  /** `undefined` CLEARS the target: arming by mistake must be undoable. */
+  selectTarget: (taskId: string | undefined) => void | Promise<void>
   /** Stop the task. */
   stopTask: (taskId: string) => void | Promise<void>
   /** Remove a finished task from the panel (history cleanup). */
@@ -82,6 +83,34 @@ export interface PanelActions {
  * @param task - the task row (a `PanelTask`, possibly a raw Task shape).
  * @returns true when the task needs a human.
  */
+/** The panel's filter tabs. */
+export type TaskFilter = 'all' | 'needs' | 'active' | 'done'
+
+/**
+ * Does a Task belong to this tab?
+ *
+ * The three tabs are MUTUALLY EXCLUSIVE and decided by one question: can this
+ * Task make progress without a person?
+ *
+ * - `needs` — no: it is waiting on a decision, an approval, or it stopped working.
+ *   A `stopped` Task is excluded explicitly even though `needsHuman` already says
+ *   false for it: stopping is the person's act, so it is not "waiting on" them.
+ * - `active` — yes, and time will advance it (`running` / `pending`).
+ * - `done` — yes, and nothing will advance it (`ready`, `stopped`).
+ *
+ * Anything that matched two tabs would break the counts in the strip.
+ *
+ * @param task - the projected Task.
+ * @param filter - the tab.
+ * @returns whether the Task is listed under that tab.
+ */
+export function matchesFilter(task: PanelTaskLike, filter: TaskFilter): boolean {
+  if (filter === 'all') return true
+  const inFlight = task.state === 'running' || task.state === 'pending'
+  if (filter === 'active') return inFlight
+  const needs = deriveNeedsHuman(task) && task.state !== 'stopped'
+  return filter === 'needs' ? needs : !needs && !inFlight
+}
 export function deriveNeedsHuman(task: PanelTaskLike): boolean {
   if (typeof task.needsHuman === 'boolean') return task.needsHuman
   const attention = task.attention
@@ -169,7 +198,17 @@ export interface PanelProps {
    * thing that stops a second press on a decision already made — the Host cannot
    * report it faster than it polls.
    */
+  /** The task id just copied, so its button can say so. */
+  copiedTaskId?: string
   decidingIds?: ReadonlySet<string>
+  /** Which tab is active. View state: the container owns it, the Host never sees it. */
+  /** Task ids whose source drawer is open. */
+  openSources?: ReadonlySet<string>
+  /** Task ids whose full-report drawer is open. */
+  openReports?: ReadonlySet<string>
+  filter?: TaskFilter
+  /** Called when a tab is clicked. */
+  onFilterChange?: (filter: TaskFilter) => void
   /** Called the moment a decision is clicked, before the Host answers. */
   onDeciding?: (taskId: string) => void
   /** Called when the user flips the switch; the container persists the answer. */
@@ -217,7 +256,19 @@ export function Panel(props: PanelProps): ReactElement {
   const { snapshot, actions } = props
   const sources = props.sources ?? {}
   const reports = props.reports ?? {}
-  const tasks = orderTasks(snapshot.tasks as PanelTaskLike[])
+  const ordered = orderTasks(snapshot.tasks as PanelTaskLike[])
+  // Filtering happens AFTER ordering, so a tab never reshuffles the list — it
+  // only hides rows.
+  const activeFilter: TaskFilter = props.filter ?? 'all'
+  const tasks = ordered.filter((t) => matchesFilter(t, activeFilter))
+  // Counts come from the WHOLE snapshot, not the visible subset: a tab that only
+  // counted its own rows could never tell you there are others.
+  const counts = {
+    all: ordered.length,
+    needs: ordered.filter((t) => matchesFilter(t, 'needs')).length,
+    active: ordered.filter((t) => matchesFilter(t, 'active')).length,
+    done: ordered.filter((t) => matchesFilter(t, 'done')).length,
+  }
 
   // EVERY Router's target, not "the" target: with several conversations open,
   // each has its own selection and all of them should read as armed. The
@@ -302,7 +353,7 @@ export function Panel(props: PanelProps): ReactElement {
           title: t('task.copyId'),
           'aria-label': t('task.copyId'),
           onClick: () => { props.onCopyId?.(task.id) },
-        }, IconCopy(h)),
+        }, props.copiedTaskId === task.id ? t('task.copied') : IconCopy(h)),
         h('span', { key: 'type', className: 'dsrw-badge dsrw-badge-type' }, task.type),
         selectedIds.has(task.id)
           ? h('span', { key: 'sel', className: 'dsrw-badge dsrw-badge-target' }, t('task.selected'))
@@ -426,7 +477,7 @@ export function Panel(props: PanelProps): ReactElement {
           ),
       // The original request, once fetched: READ-ONLY text. It is never a
       // button that would trigger a mutating action.
-      sources[task.id] === undefined
+      sources[task.id] === undefined || props.openSources?.has(task.id) !== true
         ? null
         : h(
             'div',
@@ -466,7 +517,9 @@ export function Panel(props: PanelProps): ReactElement {
             title: selectable ? t('task.selectTargetHint') : t('task.selectTargetUnavailable'),
             onClick: () => {
               if (!selectable) return
-              void actions.selectTarget(task.id)
+              // Clicking an already-armed row clears it. A target that can be set
+              // but not unset will eventually be set by mistake.
+              void actions.selectTarget(selectedIds.has(task.id) ? undefined : task.id)
             },
           },
           !selectable
@@ -614,13 +667,41 @@ const header = h(
     ),
   )
 
-  // The count the metrics above do NOT show: how many tasks exist at all.
-  const summary = rows.length === 0
+  // The filter strip carries the totals: one row that both counts and selects.
+  const tabs: Array<{ id: TaskFilter; label: string }> = [
+    { id: 'all', label: t('panel.filterAll') },
+    { id: 'needs', label: t('panel.filterNeeds') },
+    { id: 'active', label: t('panel.filterActive') },
+    { id: 'done', label: t('panel.filterDone') },
+  ]
+  const summary = rows.length === 0 && activeFilter === 'all'
     ? null
     : h(
-        'p',
-        { key: 'summary', className: 'dsrw-summary' },
-        `${t('panel.taskTotal')}: ${tasks.length}`,
+        'div',
+        { key: 'summary', className: 'dsrw-filter-bar' },
+        h(
+          'div',
+          { key: 'tabs', className: 'dsrw-filter-tabs', role: 'tablist' },
+          ...tabs.map((tab) =>
+            h(
+              'button',
+              {
+                key: tab.id,
+                type: 'button',
+                role: 'tab',
+                'aria-selected': activeFilter === tab.id ? 'true' : 'false',
+                className: activeFilter === tab.id ? 'dsrw-filter-tab dsrw-filter-tab-on' : 'dsrw-filter-tab',
+                onClick: () => { props.onFilterChange?.(tab.id) },
+              },
+              h('span', { key: 'l' }, tab.label),
+              h('span', { key: 'c', className: 'dsrw-filter-count' }, String(counts[tab.id])),
+            )),
+        ),
+        h(
+          'span',
+          { key: 'total', className: 'dsrw-filter-total' },
+          `${t('panel.taskTotal')}: ${ordered.length}`,
+        ),
       )
 
   const list =
@@ -628,7 +709,11 @@ const header = h(
       ? h(
           'p',
           { className: props.offline === true ? 'dsrw-empty dsrw-offline' : 'dsrw-empty' },
-          props.offline === true ? t('panel.offline') : t('panel.empty'),
+          props.offline === true
+            ? t('panel.offline')
+            // "No tasks" and "none match this tab" are different statements: the
+            // first is about the system, the second about the filter.
+            : (activeFilter === 'all' ? t('panel.empty') : t('panel.filterEmpty')),
         )
       : h('ul', { className: 'dsrw-tasks' }, ...rows)
 

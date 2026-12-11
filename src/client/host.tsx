@@ -15,7 +15,7 @@
  */
 import { react } from './react.ts'
 import { notificationStatus, setNotificationsEnabled } from './notify.ts'
-import { Panel, type PanelActions, type PanelTaskLike } from './panel.tsx'
+import { Panel, type PanelActions, type PanelTaskLike , type TaskFilter } from './panel.tsx'
 import type { PanelKey } from './locale.ts'
 import type { PanelSnapshot } from '../types.ts'
 import type { ReactElement } from 'react'
@@ -85,6 +85,10 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
   const h = R.createElement
   const [snapshot, setSnapshot] = R.useState<PanelSnapshot>(EMPTY_SNAPSHOT)
   const [sources, setSources] = R.useState<SourceMap>({})
+  // Which drawers are OPEN, kept apart from the fetched text: closing one must
+  // not discard what was fetched, and reopening must not pay for it twice.
+  const [openSources, setOpenSources] = R.useState<string[]>([])
+  const [openReports, setOpenReports] = R.useState<string[]>([])
   const [reports, setReports] = R.useState<SourceMap>({})
   // Whether the last pull FAILED. A panel that cannot reach the Host must say
   // so; showing "no tasks yet" for a broken transport hides the real problem.
@@ -96,6 +100,14 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
   // A decision is remembered locally until the Host drops the banner: the panel
   // polls, so without this the buttons stay live for a snapshot after the click.
   const [deciding, setDeciding] = R.useState<string[]>([])
+
+  // Which tab is showing. View state: it describes what this person wants to see,
+  // so it must never enter the snapshot (two panels would overwrite each other)
+  // and it resets on reload.
+  const [filter, setFilter] = R.useState<TaskFilter>('all')
+  // The id just copied, held long enough for the button to say so. A timer rather
+  // than a poll: nothing on the Host side changes when the clipboard does.
+  const [copiedId, setCopiedId] = R.useState<string | undefined>(undefined)
 
   // The HOST is authoritative: sending a message consumes the selection.
   // The local state stays for the optimistic highlight between the click and
@@ -181,7 +193,10 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
     },
     // The click must visibly take effect: the Host only stores the target, so
     // the panel mirrors it to highlight the card and relabel the button.
-    selectTarget: (taskId: string) => {
+    selectTarget: (taskId: string | undefined) => {
+      // undefined CLEARS it; the local mirror must clear too, or the highlight
+      // outlives the Host target until the next poll.
+      // (setSelectedTaskId and the actions call follow)
       setSelectedTaskId(taskId)
       props.actions.selectTarget(taskId)
     },
@@ -202,22 +217,38 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
     },
     // The original request is READ-ONLY: it is fetched, never aliased to a
     // mutating action (the review's IMPORTANT #2).
+    // Toggle. The old version could only OPEN: nothing removed the entry, so a
+    // fetched source stayed on screen for the rest of the session.
     viewSource: (taskId: string) => {
-      void props.loadSource(taskId).then((text) => {
-        if (text !== null) {
-          setSources((previous: SourceMap) => ({ ...previous, [taskId]: text }))
-        }
-      })
+      if (openSources.includes(taskId)) {
+        setOpenSources((prev) => prev.filter((id) => id !== taskId))
+        return
+      }
+      setOpenSources((prev) => [...prev, taskId])
+      if (sources[taskId] === undefined) {
+        void props.loadSource(taskId).then((text) => {
+          if (text !== null) {
+            setSources((previous: SourceMap) => ({ ...previous, [taskId]: text }))
+          }
+        })
+      }
     },
     // IMPORTANT #11: the truncated summary's "more" button shows the FULL
     // REPORT SUMMARY (loadReport), never the original request.
     viewReport: (taskId: string) => {
       if (props.loadReport === undefined) return
-      void props.loadReport(taskId).then((text) => {
-        if (text !== null) {
-          setReports((previous: SourceMap) => ({ ...previous, [taskId]: text }))
-        }
-      })
+      if (openReports.includes(taskId)) {
+        setOpenReports((prev) => prev.filter((id) => id !== taskId))
+        return
+      }
+      setOpenReports((prev) => [...prev, taskId])
+      if (reports[taskId] === undefined) {
+        void props.loadReport(taskId).then((text) => {
+          if (text !== null) {
+            setReports((previous: SourceMap) => ({ ...previous, [taskId]: text }))
+          }
+        })
+      }
     },
   }
 
@@ -237,7 +268,12 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
     selectedTaskId,
     notify,
     onToggleNotify: toggleNotify,
+    copiedTaskId: copiedId,
+    filter,
+    onFilterChange: (next: TaskFilter) => { setFilter(next) },
     decidingIds: new Set(deciding),
+    openSources: new Set(openSources),
+    openReports: new Set(openReports),
     onDeciding: (taskId: string) => { setDeciding((prev) => prev.includes(taskId) ? prev : [...prev, taskId]) },
     // The id is copied by the container: the panel is pure and has no clipboard.
     onCopyId: (taskId: string) => {
@@ -246,6 +282,10 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
       } catch {
         // No clipboard API, or a denied permission: nothing to report.
       }
+      setCopiedId(taskId)
+      setTimeout(() => {
+        setCopiedId((prev) => (prev === taskId ? undefined : prev))
+      }, 1400)
     },
     ...(props.t !== undefined ? { t: props.t } : {}),
   }) as ReactElement

@@ -864,4 +864,58 @@ export const PANEL_CSS = `/*
   line-height: 1.45;
   color: var(--dsw-alias-label-primary);
 }
+/* ---- filter strip ---- */
+.dsrw-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 10px 0 6px;
+}
+
+.dsrw-filter-tabs {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 7px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+
+.dsrw-filter-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, currentColor);
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.dsrw-filter-tab:hover {
+  color: var(--dsw-alias-label-primary);
+}
+
+.dsrw-filter-tab-on {
+  background: var(--dsw-alias-bg-layer-1, color-mix(in srgb, currentColor 0%, transparent));
+  color: var(--dsw-alias-label-primary);
+  box-shadow: 0 1px 2px color-mix(in srgb, #000 12%, transparent);
+}
+
+.dsrw-filter-count {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.65;
+}
+
+.dsrw-filter-total {
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, currentColor);
+  opacity: 0.8;
+  white-space: nowrap;
+}
 `

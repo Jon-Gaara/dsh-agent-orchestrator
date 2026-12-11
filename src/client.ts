@@ -118,7 +118,7 @@ function PanelHost(): unknown {
       if (workerSessionId !== undefined && openSessionTranscript(ctx, workerSessionId)) return
       void openWorker(ctx, taskId)
     },
-    selectTarget: (taskId: string) => { void selectTarget(ctx, taskId) },
+    selectTarget: (taskId: string | undefined) => { void selectTarget(ctx, taskId) },
     stopTask: (taskId: string) => { void stopTask(ctx, taskId) },
   }
   return h(PanelContainer, {

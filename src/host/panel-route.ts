@@ -79,9 +79,12 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
           return json(200, snapshot)
         }
         case 'selectTarget': {
-          const taskId = url.searchParams.get('taskId') ?? ''
+          // An absent or empty taskId CLEARS the target; a query string has no
+          // other way to express "nothing".
+          const raw = url.searchParams.get('taskId') ?? ''
+          const taskId = raw.length > 0 ? raw : undefined
           deps.onSelectTarget?.(taskId)
-          return json(200, { selected: taskId })
+          return json(200, { selected: taskId ?? null })
         }
         case 'stopTask': {
           const taskId = url.searchParams.get('taskId') ?? ''

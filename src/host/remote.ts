@@ -213,7 +213,8 @@ export interface RemoteDeps {
   selectedTaskId?: () => string | undefined,
   /** Every Router target, for the panel multi-highlight. */
   selectedTargets?: () => Record<string, string>,
-  onSelectTarget?: (taskId: string) => void
+  /** `undefined` CLEARS the target: arming by mistake must be undoable. */
+  onSelectTarget?: (taskId: string | undefined) => void
   /** Stop a task from the panel (spec §13 叫停优先). */
   onStopTask?: (taskId: string) => void
   /** Open the worker session's transcript for a task. */

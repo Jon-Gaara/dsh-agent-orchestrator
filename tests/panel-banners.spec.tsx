@@ -118,3 +118,85 @@ describe('attention banner', () => {
     expect(container.querySelector('.dsrw-task-summary')).toBeNull()
   })
 })
+
+describe('source drawer', () => {
+  // The drawer used to appear the moment its text arrived and could never close:
+  // `viewSource` only ever added. It is gated on an explicit open set now.
+  const withSource = { id: 't1', state: 'ready', summary: 'done', truncated: false }
+
+  it('stays hidden until it is opened', async () => {
+    const { container } = await mount(
+      { tasks: [task(withSource)] },
+      { sources: { t1: '原始请求全文' } },
+    )
+    expect(container.querySelector('.dsrw-source-text')).toBeNull()
+  })
+
+  it('shows the text once it is in the open set', async () => {
+    const { container } = await mount(
+      { tasks: [task(withSource)] },
+      { sources: { t1: '原始请求全文' }, openSources: new Set(['t1']) },
+    )
+    expect(container.querySelector('.dsrw-source-text')?.textContent).toBe('原始请求全文')
+  })
+})
+
+describe('filter tabs', () => {
+  const three = [
+    task({ id: 'run', state: 'running' }),
+    task({ id: 'wait', state: 'waiting', needsHuman: true }),
+    task({ id: 'done', state: 'ready' }),
+  ]
+
+  it('shows every task under 全部', async () => {
+    const { container } = await mount({ tasks: three }, { filter: 'all' })
+    expect(container.querySelectorAll('.dsrw-task')).toHaveLength(3)
+  })
+
+  it('待处理 lists only what is waiting on a person', async () => {
+    const { container } = await mount({ tasks: three }, { filter: 'needs' })
+    const names = Array.from(container.querySelectorAll('.dsrw-task-name')).map((n) => n.textContent)
+    expect(names).toEqual(['wait'])
+  })
+
+  it('进行中 lists what time will advance', async () => {
+    const { container } = await mount({ tasks: three }, { filter: 'active' })
+    expect(Array.from(container.querySelectorAll('.dsrw-task-name')).map((n) => n.textContent)).toEqual(['run'])
+  })
+
+  it('已结束 lists what nobody needs to touch', async () => {
+    const { container } = await mount({ tasks: three }, { filter: 'done' })
+    expect(Array.from(container.querySelectorAll('.dsrw-task-name')).map((n) => n.textContent)).toEqual(['done'])
+  })
+
+  it('a stopped task counts as finished even with a leftover question', async () => {
+    const { container } = await mount(
+      { tasks: [task({ id: 's', state: 'stopped', attentionQuestion: '旧问题', summary: 'x' })] },
+      { filter: 'done' },
+    )
+    expect(container.querySelectorAll('.dsrw-task')).toHaveLength(1)
+  })
+
+  it('says the filter is what excluded everything', async () => {
+    const { container } = await mount(
+      { tasks: [task({ id: 'run', state: 'running' })] },
+      { filter: 'needs' },
+    )
+    expect(container.textContent).toContain('当前筛选下暂无任务')
+  })
+})
+
+describe('clearing a target', () => {
+  // It could be armed but never disarmed — the same defect the session marking
+  // had: a state you can enter and not leave eventually costs someone data.
+  it('clicking an armed row asks the Host to clear it, not to re-arm it', async () => {
+    const { container, actions } = await mount(
+      { tasks: [task({ id: 't1', state: 'ready' })], selectedTargets: { '': 't1' } },
+    )
+    const button = Array.from(container.querySelectorAll('button'))
+      .find((b) => b.textContent?.includes('已设为追问目标'))
+    expect(button, 'the armed row offers a way out').toBeTruthy()
+    await act(async () => { (button as HTMLButtonElement).click() })
+    expect(actions.selectTarget).toHaveBeenCalledWith(undefined)
+  })
+})

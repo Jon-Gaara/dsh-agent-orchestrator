@@ -553,7 +553,13 @@ export async function apply(
    *
    * @param taskId - the Task the panel selected.
    */
-  const selectTargetForOwnTask = (taskId: string): void => {
+  const selectTargetForOwnTask = (taskId: string | undefined): void => {
+    // `undefined` clears: the registry treats it as a deletion, '' as a Task id
+    // nothing has. The empty string must therefore never reach it.
+    if (taskId === undefined) {
+      runtime.routerRegistry.setSelectedTarget(undefined)
+      return
+    }
     const owner = store.getTask(taskId)?.routerSessionId
     runtime.routerRegistry.setSelectedTarget(taskId, owner)
   }
