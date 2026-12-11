@@ -488,61 +488,63 @@ export function Panel(props: PanelProps): ReactElement {
       h(
         'div',
         { key: 'actions', className: 'dsrw-task-actions' },
-        // An archived (or released) Worker session has no live Agent: opening it
-        // lands on an empty conversation, so the action is not offered at all.
-        // `workerSessionLive === undefined` means the Host did not answer, and an
-        // unanswered question must not disable a row.
-        button(
-          'task.openWorker',
-          () => { void actions.openWorker(task.id, task.workerSessionId) },
-          !openable,
-          // Name the REAL reason: "no session is linked to this task" is a
-          // different situation from "the session is closed", and the fix
-          // differs (a restart can relink the former).
-          openable
-            ? undefined
-            : task.workerSessionId === undefined
-              ? t('task.openWorkerUnlinked')
-              : t('task.openWorkerUnavailable'),
-        ),
-        // Disabled on a stopped Task, with the reason as its tooltip: the
-        // button must never promise a delivery the Host will refuse.
+        // LEFT: things that look at the Task. RIGHT: things that end it.
+        //
+        // INVALID ACTIONS ARE ABSENT, not disabled. A disabled button is a
+        // promise the user cannot keep: the row offered four greyed controls and
+        // one live one, which reads as noise rather than as a choice. What is
+        // offered is therefore exactly what is possible right now.
         h(
-          'button',
-          {
-            key: 'select',
-            type: 'button',
-            className: selectedIds.has(task.id) ? 'dsrw-action dsrw-action-on' : 'dsrw-action',
-            disabled: !selectable,
-            title: selectable ? t('task.selectTargetHint') : t('task.selectTargetUnavailable'),
-            onClick: () => {
-              if (!selectable) return
-              // Clicking an already-armed row clears it. A target that can be set
-              // but not unset will eventually be set by mistake.
-              void actions.selectTarget(selectedIds.has(task.id) ? undefined : task.id)
-            },
-          },
-          !selectable
-            ? t('task.selectTargetUnavailable')
-            : selectedIds.has(task.id) ? t('task.selected') : t('task.selectTarget'),
+          'div',
+          { key: 'left', className: 'dsrw-actions-left' },
+          // An archived (or released) Worker session has no live Agent: opening it
+          // lands on an empty conversation, so the action is not offered at all.
+          // `workerSessionLive === undefined` means the Host did not answer, and an
+          // unanswered question must not hide a row's control.
+          openable
+            ? button(
+                'task.openWorker',
+                () => { void actions.openWorker(task.id, task.workerSessionId) },
+                false,
+                task.workerSessionId === undefined ? t('task.openWorkerUnlinked') : t('task.openWorkerUnavailable'),
+              )
+            : null,
+          // A stopped Task is terminal: the Fast Path refuses it, so offering the
+          // control would silently do nothing and then fall through to the Router,
+          // which creates a NEW task. Absent, not disabled.
+          selectable
+            ? h(
+                'button',
+                {
+                  key: 'select',
+                  type: 'button',
+                  className: selectedIds.has(task.id) ? 'dsrw-action dsrw-action-on' : 'dsrw-action',
+                  title: selectedIds.has(task.id) ? t('task.cancelTarget') : t('task.selectTargetHint'),
+                  onClick: () => {
+                    // Clicking an already-armed row clears it. A target that can be
+                    // set but not unset will eventually be set by mistake.
+                    void actions.selectTarget(selectedIds.has(task.id) ? undefined : task.id)
+                  },
+                },
+                selectedIds.has(task.id) ? t('task.cancelTarget') : t('task.selectTarget'),
+              )
+            : null,
+          // Always available: reading is never refused.
+          button('task.viewSource', () => { void actions.viewSource(task.id) }),
         ),
-        // A stopped Task is terminal: `WorkerManager.stop` would be a no-op on
-        // the slot ledger, so the control is disabled with the reason.
-        button(
-          'task.stop',
-          () => { void actions.stopTask(task.id) },
-          !stoppable,
-          stoppable ? undefined : t('task.stopUnavailable'),
+        h(
+          'div',
+          { key: 'right', className: 'dsrw-actions-right' },
+          // Stop only exists while there is work to stop.
+          stoppable
+            ? button('task.stop', () => { void actions.stopTask(task.id) })
+            : null,
+          // Remove only exists once the Task owns no live work; a refused action
+          // offered as a button is a promise, not a hint.
+          deletable
+            ? button('task.delete', () => { void actions.deleteTask(task.id) })
+            : null,
         ),
-        // Removing is safe only once the Task no longer owns live work; an
-        // in-flight row says so instead of offering a refused action.
-        button(
-          'task.delete',
-          () => { void actions.deleteTask(task.id) },
-          !deletable,
-          deletable ? undefined : t('task.deleteUnavailable'),
-        ),
-        button('task.viewSource', () => { void actions.viewSource(task.id) }),
       ),
     ]
     return h(

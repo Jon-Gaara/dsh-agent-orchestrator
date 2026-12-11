@@ -194,7 +194,7 @@ describe('clearing a target', () => {
       { tasks: [task({ id: 't1', state: 'ready' })], selectedTargets: { '': 't1' } },
     )
     const button = Array.from(container.querySelectorAll('button'))
-      .find((b) => b.textContent?.includes('已设为追问目标'))
+      .find((b) => b.textContent?.includes('取消追问目标'))
     expect(button, 'the armed row offers a way out').toBeTruthy()
     await act(async () => { (button as HTMLButtonElement).click() })
     expect(actions.selectTarget).toHaveBeenCalledWith(undefined)

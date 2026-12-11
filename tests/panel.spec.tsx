@@ -144,9 +144,10 @@ describe('Panel render', () => {
   // A stopped Task is terminal: no stop (it cannot run) and no follow-up target
   // (nothing to deliver to). Both controls must be disabled and say why, instead
   // of looking actionable and doing nothing.
-  it('disables stop and target on a stopped task, with the reason', async () => {
-    // The session is still live here: a finished Task keeps its transcript, so
-    // opening it stays useful even though stop/target do not apply.
+  it('does not offer stop or target on a stopped task', async () => {
+    // Changed by the panel redesign: these controls used to be present-but-disabled.
+    // A disabled button is a promise the user cannot keep, and the row offered four
+    // greyed controls plus one live one. What is offered is now what is possible.
     const row = task({
       id: 't-stopped',
       state: 'stopped',
@@ -156,24 +157,17 @@ describe('Panel render', () => {
     })
     const { container, actions, root } = await mount(baseSnapshot([row]))
 
-    const disabled = Array.from(container.querySelectorAll('button'))
-      .filter((button) => (button as HTMLButtonElement).disabled) as HTMLButtonElement[]
-    // The follow-up button carries the reason as its LABEL (it has room); the
-    // stop button keeps its short label and explains itself in the tooltip.
-    expect(disabled.map((b) => b.textContent)).toContain('已停止，不能追问')
-    const stopDisabled = disabled.find((b) => b.textContent === '停止')
-    expect(stopDisabled, 'the stop control must be disabled').toBeTruthy()
-    expect(stopDisabled!.title).toBe('已停止，不能再停止')
+    const labels = Array.from(container.querySelectorAll('button')).map((b) => b.textContent)
+    expect(labels).not.toContain('停止')
+    expect(labels).not.toContain('设为追问目标')
+    // The read-only affordances stay: a finished Task keeps its transcript.
+    expect(labels).toContain('打开 Worker 会话')
+    expect(labels).toContain('查看原始请求')
 
-    // Clicking a disabled control must not reach the Host.
-    stopDisabled!.click()
+    // Nothing on the row can reach a mutating Host action.
+    for (const b of Array.from(container.querySelectorAll('button'))) (b as HTMLButtonElement).click()
     expect(actions.stopTask).not.toHaveBeenCalled()
     expect(actions.selectTarget).not.toHaveBeenCalled()
-
-    // The read-only affordance stays available on a finished task.
-    const openWorker = Array.from(container.querySelectorAll('button'))
-      .find((button) => button.textContent === '打开 Worker 会话') as HTMLButtonElement
-    expect(openWorker.disabled).toBe(false)
     await act(async () => root.unmount())
   })
 
@@ -228,12 +222,11 @@ describe('Panel render', () => {
         .find((b) => b.textContent === '打开 Worker 会话') as HTMLButtonElement
     }
 
-    expect(buttonIn('t-gone').disabled, 'a closed session must not be openable').toBe(true)
-    expect(buttonIn('t-gone').title).toBe('会话已结束，无法打开')
+    // Changed by the redesign: an unopenable session means the control is ABSENT.
+    expect(buttonIn('t-gone'), 'a closed session offers no open control').toBeUndefined()
     expect(buttonIn('t-unknown').disabled, 'an unanswered question keeps the action').toBe(false)
 
-    buttonIn('t-gone').click()
-    expect(actions.openWorker).not.toHaveBeenCalled()
+    // There is nothing to click for the gone session: the control does not exist.
     buttonIn('t-unknown').click()
     expect(actions.openWorker).toHaveBeenCalledWith('t-unknown', 'sess-unknown')
     await act(async () => root.unmount())
@@ -254,9 +247,10 @@ describe('Panel render', () => {
       return Array.from(row.querySelectorAll('button'))
         .find((b) => b.textContent === '移除') as HTMLButtonElement
     }
+    // Changed by the redesign: an in-flight row offers no remove control at all.
     expect(removeIn('t-done').disabled).toBe(false)
     expect(removeIn('t-dead').disabled).toBe(false)
-    expect(removeIn('t-live').disabled, 'an in-flight task cannot be removed').toBe(true)
+    expect(removeIn('t-live'), 'an in-flight task offers no removal').toBeUndefined()
 
     removeIn('t-done').click()
     expect(actions.deleteTask).toHaveBeenCalledWith('t-done')

@@ -918,4 +918,25 @@ export const PANEL_CSS = `/*
   opacity: 0.8;
   white-space: nowrap;
 }
+/* ---- action bar: read on the left, end on the right ---- */
+.dsrw-task-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.dsrw-actions-left,
+.dsrw-actions-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Ending a Task is the heavier choice, so it sits apart and reads red on hover. */
+.dsrw-actions-right .dsrw-action:hover {
+  color: var(--dsw-alias-status-danger, #d93a3a);
+  border-color: color-mix(in srgb, var(--dsw-alias-status-danger, #d93a3a) 35%, transparent);
+}
 `
