@@ -204,6 +204,8 @@ cannot attach session … : its cwd resolves to …/tasks/task-xxx
 
 ## 已知限制
 
+> 有意留到后续迭代的项（含具体位置、原因与验收标准）见 [docs/BACKLOG.md](docs/BACKLOG.md)。
+
 | 限制 | 原因 |
 |---|---|
 | `turn` 结束未报告 → 先催一次，仍无则 `failed` | ✅ 已按 spec §11 实现（`host/turn-report-watch.ts`） |
