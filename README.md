@@ -154,9 +154,27 @@ roleMap:
 |---|---|
 | `promptFragment` | 追加到该类型任务的角色说明 |
 | `toolAllowList` | 该类型 Worker 能看到的**全局**工具白名单（与预设屏蔽取**交集**，空 = 不额外限制） |
-| `modelTier` | **保留字段，暂不生效** —— 会话创建接口没有模型参数；要改模型请改 Worker 预设 |
+| `modelTier` | 该类型 Worker 选用的模型档位（`light` / `strong`）；只有 `modelTiers` 里配置了对应映射才生效，否则用 Worker 预设默认模型 |
 
 `router_route` 的 `type` 字段决定用哪一项，默认 `general`。
+
+### `modelTiers` —— 把模型档位映射到真实的 provider / model
+
+```yaml
+modelTiers:
+  strong:
+    provider: deepseek
+    model: deepseek-chat
+    reasoningEffort: high   # 可选
+  light:
+    provider: deepseek
+    model: deepseek-chat
+```
+
+DSH 本身没有抽象的“模型档位”：Worker 会话创建后，插件用
+`sessionController.selectModel({ provider, model, reasoningEffort? })` 应用这里的映射。
+没有对应映射的档位保持静默（继续用 Worker 预设的默认模型）；映射的模型不可用时
+插件记一条日志并继续用默认模型启动，任务不会因此失败。
 
 ### `retry` —— Worker 启动失败重试
 
@@ -210,7 +228,7 @@ cannot attach session … : its cwd resolves to …/tasks/task-xxx
 
 会话 cwd 相同 ⇒ 相对路径会落到工作区根目录，多个 Worker 会撞。分三层：
 
-1. **fs 工具强制**：Worker 看到的 `write`/`edit`/`read`/… 被重新注册，相对路径自动解析到任务目录（`src/host/tool-path-guard.ts`）
+1. **fs 工具强制**：Worker 看到的 `write`/`edit`/`read`/`read_image`/… 被重新注册，相对路径自动解析到任务目录（`src/host/tool-path-guard.ts`）。`apply_patch` 的路径在 patch 文本里，守卫无法改写，因此 Worker 预设显式关闭它（`applyPatch: false`）
 2. **提示词约束**：明确禁止用 shell 写文件（`prompts/worker.md`）
 3. **交接声明**：`## 工作目录（必须遵守）` 放在最前面
 
@@ -230,7 +248,6 @@ cannot attach session … : its cwd resolves to …/tasks/task-xxx
 
 | 限制 | 原因 |
 |---|---|
-| `modelTier` 不生效 | 会话创建接口无模型参数（要改模型改 Worker 预设） |
 | shell 可绕过路径保护 | 见上方 §2 |
 | 多工作区任务目录归属 | 同时打开两个不同目录的工作区时，`tasks/<taskId>/` 按**任务所属 Router** 的工作区根目录创建；更早创建、没有 `routerSessionId` 的历史任务回退到最近活跃的 Router |
 | 历史任务不进分组 | 旧会话 cwd 在 `tasks/` 下，无法移动 |

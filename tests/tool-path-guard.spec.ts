@@ -71,4 +71,21 @@ describe('worker file path guard', () => {
     expect(guardFileTools(undefined, ROOT)).toEqual([])
     expect(guardFileTools({} as never, ROOT)).toEqual([])
   })
+
+  it('wraps read_image too — its file_path is relative to the Session cwd', async () => {
+    // DSH 0.3's tool-fs registers read_image with `file_path`. Without wrapping
+    // it, a Worker asking for `shot.png` reads in the workspace root instead of
+    // its own task directory.
+    const execute = vi.fn(async () => ({ ok: true }))
+    const tools = {
+      get: (name: string) => (name === 'read_image'
+        ? ({ name, description: '', inputSchema: { type: 'object' }, execute } as never)
+        : undefined),
+    }
+    const guarded = guardFileTools(tools as never, ROOT)
+    expect(guarded.map((d) => (d as { name?: string }).name)).toEqual(['read_image'])
+    await (guarded[0] as unknown as { execute: (a: unknown) => Promise<unknown> })
+      .execute({ file_path: 'shot.png' })
+    expect(execute).toHaveBeenCalledWith({ file_path: join(ROOT, 'shot.png') })
+  })
 })

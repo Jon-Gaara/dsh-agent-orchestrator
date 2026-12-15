@@ -86,6 +86,10 @@ describe('cordis.patch.yml', () => {
     expect(workerBlock).toContain('tailChars: 1024')
     expect(workerBlock).toContain('maxBytes: 65536')
     expect(workerBlock).toContain('waitTimeoutMs: 5000')
+    // DSH 0.3's tool-fs registers apply_patch by default. Its relative paths
+    // live inside the patch text, which the Worker path guard cannot rewrite,
+    // so the preset keeps it off explicitly.
+    expect(workerBlock).toContain('applyPatch: false')
   })
 
   it('keeps forbidden tools out of the worker preset block', () => {

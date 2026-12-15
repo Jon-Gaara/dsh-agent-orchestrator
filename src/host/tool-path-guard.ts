@@ -20,8 +20,20 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 /** Argument names the shipped file tools use for a path. */
 const PATH_KEYS = ['path', 'file_path', 'filePath', 'filename', 'dir', 'directory'] as const
 
-/** Tools whose arguments carry a path worth resolving. */
-const GUARDED_TOOLS = ['write', 'edit', 'read', 'glob', 'grep', 'list', 'ls', 'move', 'copy', 'delete', 'mkdir'] as const
+/**
+ * Tools whose arguments carry a path worth resolving.
+ *
+ * `read_image` joined tool-fs after this list was written and is easy to forget
+ * because its argument is `file_path`, not `path` — already covered by
+ * {@link PATH_KEYS}. `apply_patch` is NOT here on purpose: its paths live inside
+ * the `input` patch text (`*** Update File: …`), not in a path argument, so a
+ * plain argument rewrite would leave its relative paths resolving against the
+ * Session cwd. The worker preset therefore sets `applyPatch: false` until a
+ * patch-text-aware guard exists.
+ */
+const GUARDED_TOOLS = [
+  'write', 'edit', 'read', 'read_image', 'glob', 'grep', 'list', 'ls', 'move', 'copy', 'delete', 'mkdir',
+] as const
 
 /** Minimal shape this module needs from a tool registry. */
 export interface ToolRegistryLike {

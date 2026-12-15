@@ -12,7 +12,7 @@
  *    arrow that will never move. No resume, no replay: the spec's simple version.
  */
 import type { TaskStore } from '../core/store.ts'
-import { matchTaskFromSessionHeader, readStoredSessionTitle } from './session-index.ts'
+import { matchTaskFromSessionHeader, readSessionTitle } from './session-index.ts'
 import { debugLog } from '../core/debug.ts'
 
 /** A Worker session the Host can still answer for. */
@@ -60,7 +60,7 @@ const relinkWorkerSessions = async (deps: RecoveryDeps): Promise<number> => {
       const id = String(header?.id ?? '')
       const cwd = header?.cwd
       if (id.length === 0 || typeof cwd !== 'string') continue
-      const match = matchTaskFromSessionHeader(header, unlinked, readStoredSessionTitle(id))
+      const match = matchTaskFromSessionHeader(header, unlinked, readSessionTitle(ctx, header))
       if (match === undefined) continue
       const createdAt = typeof header?.createdAt === 'number' ? header.createdAt : 0
       const known = byTask.get(match)

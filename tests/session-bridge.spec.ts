@@ -12,6 +12,8 @@ import type {
   SessionPromptRequest,
   SessionPromptValue,
   SessionRenameRequest,
+  SessionSelectModelRequest,
+  SessionSelectModelValue,
   SessionCancelRequest,
   SessionCancelValue,
   SessionController,
@@ -46,6 +48,13 @@ const makeCtx = () => {
     cancel: vi.fn((_request: SessionCancelRequest): SessionCancelValue => ({ accepted: true })),
     // SessionRenameValue = { title, seq }
     rename: vi.fn(async (request: SessionRenameRequest) => ({ title: request.title, seq: 3 })),
+    selectModel: vi.fn(async (request: SessionSelectModelRequest): Promise<SessionSelectModelValue> => ({
+      selected: {
+        provider: request.provider,
+        model: request.model,
+        ...(request.reasoningEffort === undefined ? {} : { reasoningEffort: request.reasoningEffort }),
+      },
+    })),
     // ApiSessionAgentResult = { agent } | { error }; a stand-in Agent object is
     // enough to prove the union is unwrapped, so one cast builds it.
     resolveAgent: vi.fn(
@@ -310,4 +319,32 @@ describe('SessionBridge.rename (title, since create has no title field)', () => 
     expect(resolveByPath).toHaveBeenCalledWith('C:/elsewhere')
   })
 
+})
+
+describe('SessionBridge.selectModel', () => {
+  it('sends the selected provider/model/effort to the Host', async () => {
+    const { ctx, controller } = makeCtx()
+    const bridge = new SessionBridge(ctx)
+    await bridge.selectModel('sess-1', {
+      provider: 'deepseek',
+      model: 'deepseek-chat',
+      reasoningEffort: 'high',
+    })
+    expect(controller.selectModel).toHaveBeenCalledWith({
+      sessionId: 'sess-1',
+      provider: 'deepseek',
+      model: 'deepseek-chat',
+      reasoningEffort: 'high',
+    })
+  })
+
+  it('omits an empty reasoningEffort and refuses malformed input', async () => {
+    const { ctx, controller } = makeCtx()
+    const bridge = new SessionBridge(ctx)
+    await bridge.selectModel('sess-1', { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: '  ' })
+    expect(controller.selectModel.mock.calls[0][0]).not.toHaveProperty('reasoningEffort')
+    await expect(bridge.selectModel('', { provider: 'p', model: 'm' })).rejects.toThrow(/sessionId/)
+    await expect(bridge.selectModel('sess-1', { provider: '', model: 'm' })).rejects.toThrow(/provider/)
+    await expect(bridge.selectModel('sess-1', { provider: 'p', model: '' })).rejects.toThrow(/model/)
+  })
 })

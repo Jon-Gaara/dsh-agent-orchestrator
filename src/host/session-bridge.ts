@@ -44,6 +44,7 @@ import type {
   SessionCreateRequest,
   SessionPromptRequest,
   SessionRequestId,
+  SessionSelectModelRequest,
 } from '@deepseek-ai/dsh-api-session-controller'
 import type { SessionId as HostSessionId } from '@deepseek-ai/dsh-session'
 import { randomBytes } from 'node:crypto'
@@ -303,6 +304,41 @@ export class SessionBridge {
       )
     }
     await controller.rename({ sessionId: asHostSessionId(sessionId), title })
+  }
+
+  /**
+   * Apply one Session-local model selection.
+   *
+   * `selectModel` resolves/reuses the Session's Agent on the Host, so call it
+   * after create and before the first prompt. A failure leaves the preset's
+   * default model in place (the caller treats it as non-fatal).
+   *
+   * @param sessionId - the Worker Session to configure.
+   * @param selection - provider, model, and optional reasoning effort.
+   */
+  async selectModel(
+    sessionId: SessionId,
+    selection: { provider: string; model: string; reasoningEffort?: string },
+  ): Promise<void> {
+    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+      throw new Error('SessionBridge.selectModel: sessionId must be a non-empty string')
+    }
+    if (typeof selection.provider !== 'string' || selection.provider.trim().length === 0) {
+      throw new Error('SessionBridge.selectModel: provider must be a non-empty string')
+    }
+    if (typeof selection.model !== 'string' || selection.model.trim().length === 0) {
+      throw new Error('SessionBridge.selectModel: model must be a non-empty string')
+    }
+    const controller = this.host()
+    const request: SessionSelectModelRequest = {
+      sessionId: asHostSessionId(sessionId),
+      provider: selection.provider,
+      model: selection.model,
+      ...(selection.reasoningEffort === undefined || selection.reasoningEffort.trim().length === 0
+        ? {}
+        : { reasoningEffort: selection.reasoningEffort }),
+    }
+    await controller.selectModel(request)
   }
 
   /**

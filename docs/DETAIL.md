@@ -71,7 +71,8 @@ Router 只做评估与路由，Worker 只做执行，两者的能力边界是**�
 | `maxWorkers` | number (1–16) | `3` | 同时运行的 Worker 会话数上限；槽位满时新 Task 保持 `pending`，有空位后自动开工 |
 | `routerPreset` | string | `dsh-agent-orchestrator-router` | Router 会话使用的 preset |
 | `workerPreset` | string | `dsh-agent-orchestrator-worker` | 所有 Worker 会话使用的 preset |
-| `roleMap` | record | `{ general: { promptFragment: '', toolAllowList: [], modelTier: 'strong' } }` | 按任务类型的角色设置：`promptFragment` 附加到 Worker 系统提示，`toolAllowList` 会**真正**用 `tools.restrict({ allow })` 收窄该 Worker 的工具面（空数组表示不额外限制） |
+| `roleMap` | record | `{ general: { promptFragment: '', toolAllowList: [], modelTier: 'strong' } }` | 按任务类型的角色设置：`promptFragment` 附加到 Worker 系统提示，`toolAllowList` 会**真正**用 `tools.restrict({ allow })` 收窄该 Worker 的工具面（空数组表示不额外限制），`modelTier` 选择 `modelTiers` 中的模型档位 |
+| `modelTiers` | record | `{}` | 把档位名映射到 `{ provider, model, reasoningEffort? }`；通过 `sessionController.selectModel` 在创建 Worker 会话后应用。未配置则该档位不生效 |
 | `retry` | object | `{ baseMs: 5000, maxMs: 300000, attempts: 3 }` | 建 Worker 会话遇到瞬时失败时的退避：5 秒起、翻倍、封顶 300 秒、最多 3 次 |
 | `watchdog.enabled` | boolean | `true` | 是否启用看门狗（静默恢复 / 无响应判定 / 排队提醒） |
 | `watchdog.sweepMs` | number | `60000` | 巡检间隔，最小 1000ms |
@@ -84,7 +85,6 @@ Router 只做评估与路由，Worker 只做执行，两者的能力边界是**�
 
 ## 已知限制
 
-- **`modelTier` 不生效**：会话创建接口没有模型参数，按类型换模型只能改 Worker 预设。
 - **shell 写入不受路径守卫约束**：守卫包装的是文件类工具，Worker 用 shell 命令写文件可以绕过。
 - **多工作区任务目录归属**：任务目录建在**该任务所属 Router** 的工作区根下；比 `routerSessionId`
   字段更早创建的历史任务没有归属信息，回退到最近活跃的 Router。

@@ -21,6 +21,7 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { debugLog } from '../core/debug.ts'
+import { getRememberedSessionHeader, readCachedProjections } from './session-index.ts'
 
 /** What the checker learned about one session. */
 export interface SessionHealth {
@@ -41,13 +42,15 @@ const TTL_MS = 30_000
  *
  * @param sessionId - the stored session.
  * @param now - clock seam for tests.
+ * @param ctx - Host context with `sessionProjections`; when given, the public
+ *   zero-I/O projection API is preferred over reading the disk cache directly.
  * @returns the verdict, cached for {@link TTL_MS}.
  */
-export const sessionHealth = (sessionId: string, now = Date.now()): SessionHealth => {
+export const sessionHealth = (sessionId: string, now = Date.now(), ctx?: unknown): SessionHealth => {
   const hit = cache.get(sessionId)
   if (hit !== undefined && now - hit.at < TTL_MS) return hit.health
 
-  const health = readHealth(sessionId)
+  const health = readHealth(sessionId, ctx)
   cache.set(sessionId, { at: now, health })
   return health
 }
@@ -57,11 +60,34 @@ export const forgetSessionHealth = (sessionId: string): void => {
   cache.delete(sessionId)
 }
 
-const readHealth = (sessionId: string): SessionHealth => {
-  // Archiving is the FIRST thing to check: an archived session has a complete
-  // log and a healthy projection, so every other rule says "openable" while the
-  // GUI shows an empty page.
-  if (archivedSessionIds().has(sessionId)) return { openable: false, reason: 'archived' }
+/** Turn the two projection values into a verdict. */
+const verdict = (values: { blank?: unknown; turns?: unknown }): SessionHealth => {
+  if (values.blank === true) return { openable: false, reason: 'blank' }
+  const turns = values.turns
+  if (typeof turns === 'number' && turns < 1) return { openable: false, reason: 'no-turns' }
+  return { openable: true }
+}
+
+/**
+ * Read the health values through DSH's public projection API.
+ *
+ * Only possible after the openable-index refresh remembered the header; without
+ * one we fall back to the old file read (tests, or a direct caller).
+ */
+const readProjectionHealth = (
+  ctx: unknown,
+  sessionId: string,
+): { blank?: unknown; turns?: unknown } | undefined => {
+  const header = getRememberedSessionHeader(sessionId)
+  if (header === undefined) return undefined
+  const values = readCachedProjections(ctx, header, ['sessionListMetadata', 'sessionStats'])
+  if (values === undefined) return undefined
+  const meta = values.sessionListMetadata as { blank?: unknown } | undefined
+  const stats = values.sessionStats as { turns?: unknown } | undefined
+  return { blank: meta?.blank, turns: stats?.turns }
+}
+
+const readFileHealth = (sessionId: string): SessionHealth => {
   try {
     const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
     const file = join(home, 'storages', 'session_projcache', 'sessions', `${sessionId}.json`)
@@ -76,10 +102,10 @@ const readHealth = (sessionId: string): SessionHealth => {
     const rows = parsed?.record?.rows
     if (rows === undefined) return { openable: false, reason: 'no-projection' }
     // `blank: true` is the GUI's own verdict — trust it over any heuristic.
-    if (rows.sessionListMetadata?.val?.blank === true) return { openable: false, reason: 'blank' }
-    const turns = rows.sessionStats?.val?.turns
-    if (typeof turns === 'number' && turns < 1) return { openable: false, reason: 'no-turns' }
-    return { openable: true }
+    return verdict({
+      blank: rows.sessionListMetadata?.val?.blank,
+      turns: rows.sessionStats?.val?.turns,
+    })
   } catch (error) {
     // No projection at all: the session was never listed, so nothing can open it.
     debugLog('session health: unreadable projection', { sessionId, message: String(error) })
@@ -87,13 +113,26 @@ const readHealth = (sessionId: string): SessionHealth => {
   }
 }
 
+const readHealth = (sessionId: string, ctx?: unknown): SessionHealth => {
+  // Archiving is the FIRST thing to check: an archived session has a complete
+  // log and a healthy projection, so every other rule says "openable" while the
+  // GUI shows an empty page.
+  if (archivedSessionIds().has(sessionId)) return { openable: false, reason: 'archived' }
+  if (ctx !== undefined) {
+    const projection = readProjectionHealth(ctx, sessionId)
+    if (projection !== undefined) return verdict(projection)
+  }
+  return readFileHealth(sessionId)
+}
+
 /**
  * A predicate for `makeSnapshot`, which asks about one id at a time.
  *
+ * @param ctx - Host context passed to {@link sessionHealth}.
  * @returns a function answering whether that session is worth opening.
  */
-export const createSessionHealthChecker = (): ((sessionId: string) => boolean) => (sessionId) =>
-  sessionHealth(sessionId).openable
+export const createSessionHealthChecker = (ctx?: unknown): ((sessionId: string) => boolean) => (sessionId) =>
+  sessionHealth(sessionId, Date.now(), ctx).openable
 
 /** Cached archive set; the file changes only when the user archives something. */
 let archivedCache: { at: number; ids: ReadonlySet<string> } | undefined

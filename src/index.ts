@@ -40,7 +40,7 @@ import { RouterRegistry } from './host/router-registry.ts'
 import { TaskCoordinator } from './host/task-coordinator.ts'
 import { TaskStore } from './core/store.ts'
 import { decideFastPath } from './core/routing.ts'
-import { createOpenableSessionIndex, matchTaskFromSessionHeader, readStoredSessionTitle } from './host/session-index.ts'
+import { createOpenableSessionIndex } from './host/session-index.ts'
 import { TurnReportWatch } from './host/turn-report-watch.ts'
 import { Watchdog } from './host/watchdog.ts'
 import { debugLog } from './core/debug.ts'
@@ -61,6 +61,7 @@ export const inject = [
   'tools',
   'systemPrompt',
   'sessionPersistence',
+  'sessionProjections',
   'storageDomain',
   'webServer',
   'sessionController',
@@ -528,7 +529,7 @@ export async function apply(
         pendingApprovals: pendingApprovalsFor,
         // A listed session is not the same as a loadable one: this asks the
         // projection cache whether the GUI will show anything.
-        sessionOpenable: createSessionHealthChecker(),
+        sessionOpenable: createSessionHealthChecker(ctx),
         // The HOST owns the Fast Path target; the panel must not keep its own.
         selectedTaskId: () => runtime.selectedTaskId,
         selectedTargets: () => runtime.routerRegistry.snapshotSelectedTargets(),

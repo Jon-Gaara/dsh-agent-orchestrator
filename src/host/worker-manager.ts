@@ -346,6 +346,37 @@ export class WorkerManager {
           }
           sessionId = created
           this.attachSession(task, sessionId)
+          // Apply the role's configured model tier when `modelTiers` maps it to
+          // a concrete provider/model. Non-fatal: a wrong or unavailable model
+          // must not stop the Worker from running on the preset default.
+          const tier = this.config.roleMap[task.type]?.modelTier
+          const model = tier === undefined ? undefined : this.config.modelTiers?.[tier]
+          const selectModel = (this.bridge as {
+            selectModel?: (sessionId: SessionId, selection: { provider: string; model: string; reasoningEffort?: string }) => Promise<void>
+          }).selectModel
+          if (model !== undefined && typeof selectModel === 'function') {
+            try {
+              await selectModel.call(this.bridge, sessionId, {
+                provider: model.provider,
+                model: model.model,
+                ...(model.reasoningEffort === undefined ? {} : { reasoningEffort: model.reasoningEffort }),
+              })
+              debugLog('worker: model selected', { taskId, tier, provider: model.provider, model: model.model })
+            } catch (error) {
+              debugLog('worker: model selection failed', {
+                taskId, tier, message: String(error),
+              })
+              this.deps.onError?.(error)
+            }
+          } else if (model !== undefined) {
+            debugLog('worker: bridge cannot select a model; keeping the preset default', { taskId, tier })
+          }
+          // selectModel is async too: a human stop can land while the model is
+          // being applied, before the assignment is injected.
+          if (this.store.isTerminal(taskId)) {
+            this.cancelQuietly(sessionId)
+            return { kind: 'stopped', sessionId }
+          }
           // Give the Session a title: `rename` existed but nobody called it, so
           // every Worker appeared as an untitled row in the sidebar. Derived
           // from the original request, which is what a person recognises.

@@ -29,7 +29,72 @@ interface WorkspaceLike {
 
 /** One stored session, as far as this module needs it. */
 interface StoredSessionLike {
-  header?: { id?: unknown; cwd?: unknown }
+  header?: { id?: unknown; cwd?: unknown; [key: string]: unknown }
+}
+
+/** The public zero-I/O projection cache read this plugin now uses. */
+interface SessionProjectionsLike {
+  getProjectionsFromCache?: (
+    header: unknown,
+    keys?: readonly string[],
+    options?: { acceptLowerFormatVersion?: boolean },
+  ) => { values?: Record<string, unknown> } | undefined
+}
+
+/**
+ * Read cached projection values through DSH's public service.
+ *
+ * `sessionProjections.getProjectionsFromCache` is the documented zero-I/O read
+ * (DSH 0.3); reading `<DSH_HOME>/storages/session_projcache/...` directly is a
+ * private-format dependency that can break with any cache/format bump.
+ *
+ * @param ctx - the Host context (must declare `sessionProjections` in inject).
+ * @param header - the Session's stored header, the only identity witness.
+ * @param keys - projection keys to read.
+ * @returns the values, or undefined when the service or record is unavailable.
+ */
+export const readCachedProjections = (
+  ctx: unknown,
+  header: unknown,
+  keys: readonly string[],
+): Record<string, unknown> | undefined => {
+  const service = (ctx as { sessionProjections?: SessionProjectionsLike } | undefined)?.sessionProjections
+  if (typeof service?.getProjectionsFromCache !== 'function') return undefined
+  try {
+    return service.getProjectionsFromCache(header, keys, { acceptLowerFormatVersion: true })?.values
+  } catch (error) {
+    debugLog('sessions: projection cache read failed', { message: String(error) })
+    return undefined
+  }
+}
+
+/**
+ * Headers remembered by the last openable-index refresh.
+ *
+ * `sessionHealth` is a SYNCHRONOUS check called from `makeSnapshot`, which runs
+ * right after the async index refresh in both snapshot paths. Passing the
+ * header from that refresh lets it use the public projection API without making
+ * the snapshot async.
+ */
+let rememberedHeaders = new Map<string, unknown>()
+
+/** Remember the Session headers from one listing (replaces the previous map). */
+export const rememberSessionHeaders = (sessions: readonly StoredSessionLike[]): void => {
+  const next = new Map<string, unknown>()
+  for (const session of sessions) {
+    const header = session?.header
+    const id = typeof header?.id === 'string' ? header.id : ''
+    if (id.length > 0) next.set(id, header)
+  }
+  rememberedHeaders = next
+}
+
+/** The header remembered for a Session, if the last listing saw it. */
+export const getRememberedSessionHeader = (sessionId: string): unknown => rememberedHeaders.get(sessionId)
+
+/** Forget remembered headers (tests, or a disposed plugin instance). */
+export const forgetRememberedSessionHeaders = (): void => {
+  rememberedHeaders = new Map()
 }
 
 /** Normalise a directory for prefix comparison: no trailing separator. */
@@ -80,6 +145,9 @@ export const createOpenableSessionIndex = (ctx: Context): (() => Promise<Readonl
 
     try {
       const sessions = await services.sessionPersistence.list()
+      // Keep the headers for the synchronous health check that runs in the same
+      // snapshot request, so it can use the public projection cache API.
+      rememberSessionHeaders(sessions)
       const roots = (services.workspaceRegistry?.list?.() ?? [])
         .map((workspace) => (typeof workspace?.path === 'string' ? workspace.path : ''))
         .filter((path) => path.length > 0)
@@ -184,4 +252,26 @@ export const readStoredSessionTitle: (sessionId: string) => string | undefined =
   } catch {
     return undefined
   }
+}
+
+/**
+ * Read a stored Session's title, preferring the public projection API.
+ *
+ * Falls back to the on-disk cache only when the Host does not expose
+ * `sessionProjections` (tests, or a composition without the projection row).
+ *
+ * @param ctx - the Host context.
+ * @param header - the Session's stored header.
+ * @returns the title, or undefined when unavailable.
+ */
+export const readSessionTitle = (
+  ctx: unknown,
+  header: { id?: unknown; [key: string]: unknown } | undefined,
+): string | undefined => {
+  if (header === undefined) return undefined
+  const values = readCachedProjections(ctx, header, ['title'])
+  const title = values?.title
+  if (typeof title === 'string' && title.length > 0) return title
+  const id = typeof header.id === 'string' ? header.id : ''
+  return id.length > 0 ? readStoredSessionTitle(id) : undefined
 }

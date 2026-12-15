@@ -44,21 +44,39 @@ export interface RoleConfig {
    */
   toolAllowList: string[]
   /**
-   * RESERVED — recorded, not applied.
+   * Which configured model tier this task type selects.
    *
-   * A Worker session is created with `sessionController.create({ agentPreset,
-   * cwd })`, which has no model field, and the plugin owns no provider/model
-   * mapping to translate a tier into one. Pretending to honour this would be
-   * worse than saying so: change the Worker preset's model instead, which the
-   * Session honours.
+   * A tier only does something when {@link PluginConfig.modelTiers} maps it to a
+   * real `{ provider, model }` selection: the Host has no abstract "tier" model
+   * concept, so the plugin cannot guess one. Without a mapping the Worker uses
+   * the preset's default model.
    */
   modelTier: 'light' | 'strong'
+}
+
+/**
+ * One concrete model a tier maps to.
+ *
+ * Mirrors `sessionController.selectModel` / DSH's `ModelSelection`:
+ * `provider` and `model` identify the model, `reasoningEffort` is optional.
+ */
+export interface ModelTierConfig {
+  provider: string
+  model: string
+  reasoningEffort?: string
 }
 export interface PluginConfig {
   maxWorkers: number
   routerPreset: string
   workerPreset: string
   roleMap: Record<string, RoleConfig>
+  /**
+   * Maps `roleMap[*].modelTier` values to concrete DSH model selections.
+   *
+   * Empty (the default) leaves `modelTier` inert. A configured tier is applied
+   * with `sessionController.selectModel` when a Worker Session is created.
+   */
+  modelTiers?: Record<string, ModelTierConfig>
   retry: RetryConfig
   watchdog: WatchdogSettings
   relay: RelaySettings
@@ -75,6 +93,11 @@ const configSchema = Schema.object({
   routerPreset: Schema.string().default('dsh-agent-orchestrator-router'),
   workerPreset: Schema.string().default('dsh-agent-orchestrator-worker'),
   roleMap: roleMapSchema,
+  modelTiers: Schema.dict(Schema.object({
+    provider: Schema.string().required(),
+    model: Schema.string().required(),
+    reasoningEffort: Schema.string(),
+  })).default({}),
   retry: Schema.object({
     baseMs: Schema.number().default(5000),
     maxMs: Schema.number().default(300000),

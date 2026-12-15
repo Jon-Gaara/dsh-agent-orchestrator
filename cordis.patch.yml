@@ -89,6 +89,11 @@
                 disabled: !!js process.platform !== 'win32'
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              # DSH offers apply_patch whenever edit is enabled, and its paths live
+              # inside the patch text — the Worker path guard cannot rewrite them.
+              # Keep apply_patch off so Worker writes stay inside tasks/<taskId>.
+              applyPatch: false
           - id: tool-fs-search
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:

@@ -63,6 +63,10 @@ const makeHarness = (opts: { maxWorkers?: number; config?: Partial<PluginConfig>
     sessionCwd: vi.fn(async (_sessionId: string) => undefined),
     // The manager titles the new session from the original request.
     rename: vi.fn(async (_sessionId: string, _title: string) => {}),
+    selectModel: vi.fn(async (
+      _sessionId: string,
+      _selection: { provider: string; model: string; reasoningEffort?: string },
+    ) => {}),
   }
   const config = makeConfig({ maxWorkers, ...opts.config })
   // The fake Context only answers the one optional-service read WorkerManager
@@ -854,5 +858,55 @@ describe('a follow-up queued behind a full pool', () => {
     expect(outcome).toBe('queued')
     // Before the fix this was dropped on the floor.
     expect(manager.pendingDeliveryCount).toBe(1)
+  })
+})
+
+describe('role modelTier', () => {
+  it('applies the mapped provider/model after creating the Worker session', async () => {
+    const h = makeHarness({
+      config: {
+        modelTiers: { strong: { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' } },
+      },
+    })
+    const t = h.store.createTask({ text: 'x', ref: 'r-model' }, 'general')
+    await h.manager.launch(t.id)
+    expect(h.bridge.selectModel).toHaveBeenCalledWith(`sess-${t.id}`, {
+      provider: 'deepseek',
+      model: 'deepseek-chat',
+      reasoningEffort: 'high',
+    })
+  })
+
+  it('leaves the preset default alone when no tier mapping exists', async () => {
+    const h = makeHarness()
+    const t = h.store.createTask({ text: 'x', ref: 'r-model-default' }, 'general')
+    await h.manager.launch(t.id)
+    expect(h.bridge.selectModel).not.toHaveBeenCalled()
+  })
+
+  it('keeps launching on the preset default when selecting the model fails', async () => {
+    const h = makeHarness({
+      config: { modelTiers: { strong: { provider: 'p', model: 'm' } } },
+    })
+    h.bridge.selectModel.mockRejectedValueOnce(new Error('model unavailable'))
+    const t = h.store.createTask({ text: 'x', ref: 'r-model-fail' }, 'general')
+    await h.manager.launch(t.id)
+    expect(h.store.getTask(t.id)!.state).toBe('running')
+    expect(h.bridge.inject).toHaveBeenCalledTimes(1)
+  })
+
+  it('cancels the session when a human stop lands while the model is being applied', async () => {
+    const h = makeHarness({
+      config: { modelTiers: { strong: { provider: 'p', model: 'm' } } },
+    })
+    const t = h.store.createTask({ text: 'x', ref: 'r-model-stop' }, 'general')
+    h.bridge.selectModel.mockImplementationOnce(async () => {
+      h.manager.stop(t.id, 'human')
+    })
+    await h.manager.launch(t.id)
+    expect(h.store.getTask(t.id)!.state).toBe('stopped')
+    expect(h.bridge.cancel).toHaveBeenCalledWith(`sess-${t.id}`)
+    expect(h.bridge.inject).not.toHaveBeenCalled()
+    expect(h.slots.runningCount()).toBe(0)
   })
 })

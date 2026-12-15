@@ -16,4 +16,10 @@ describe('Config', () => {
     expect(c.workerPreset).toBe('dsh-agent-orchestrator-worker')
     expect(c.retry).toEqual({ baseMs: 5000, maxMs: 300000, attempts: 3 })
   })
+  it('defaults modelTiers to empty and validates configured entries', () => {
+    expect(Config({}).modelTiers).toEqual({})
+    const configured = Config({ modelTiers: { strong: { provider: 'deepseek', model: 'deepseek-chat' } } })
+    expect(configured.modelTiers?.strong).toEqual({ provider: 'deepseek', model: 'deepseek-chat' })
+    expect(() => Config({ modelTiers: { strong: { provider: 'deepseek' } } } as never)).toThrow()
+  })
 })

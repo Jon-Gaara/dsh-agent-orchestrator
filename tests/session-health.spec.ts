@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { sessionHealth, forgetSessionHealth, forgetArchivedSessions } from '../src/host/session-health.ts'
+import { rememberSessionHeaders, forgetRememberedSessionHeaders } from '../src/host/session-index.ts'
 
 const home = 'C:/tmp/dsh-health-test'
 
@@ -103,5 +104,43 @@ describe('archived sessions', () => {
     })
     forgetArchivedSessions()
     expect(sessionHealth('session-fine')).toEqual({ openable: true })
+  })
+})
+
+describe('public projection cache API', () => {
+  beforeEach(() => {
+    forgetSessionHealth('session-proj')
+    forgetArchivedSessions()
+    forgetRememberedSessionHeaders()
+    // Only the archive read should hit disk; the projection read must not.
+    vi.mocked(readFileSync).mockReturnValue(JSON.stringify({ global: { archivedSessionIds: [] } }) as never)
+  })
+
+  it('reads blank/turns through sessionProjections, not the disk file', () => {
+    rememberSessionHeaders([{ header: { id: 'session-proj', formatVersion: 4, cwd: '/w' } }])
+    const getProjectionsFromCache = vi.fn(() => ({
+      values: { sessionListMetadata: { blank: false }, sessionStats: { turns: 2 } },
+    }))
+    const ctx = { sessionProjections: { getProjectionsFromCache } }
+
+    expect(sessionHealth('session-proj', Date.now(), ctx)).toEqual({ openable: true })
+    expect(getProjectionsFromCache).toHaveBeenCalledWith(
+      { id: 'session-proj', formatVersion: 4, cwd: '/w' },
+      ['sessionListMetadata', 'sessionStats'],
+      { acceptLowerFormatVersion: true },
+    )
+    expect(vi.mocked(readFileSync)).not.toHaveBeenCalledWith(expect.stringContaining('session_projcache'))
+  })
+
+  it('reports blank/no-turns from projection values', () => {
+    rememberSessionHeaders([{ header: { id: 'session-proj' } }])
+    const ctx = {
+      sessionProjections: {
+        getProjectionsFromCache: () => ({
+          values: { sessionListMetadata: { blank: true }, sessionStats: { turns: 5 } },
+        }),
+      },
+    }
+    expect(sessionHealth('session-proj', Date.now(), ctx)).toEqual({ openable: false, reason: 'blank' })
   })
 })
