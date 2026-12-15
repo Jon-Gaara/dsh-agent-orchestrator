@@ -35,12 +35,12 @@ import { makeWorkerTools } from './host/worker-tools.ts'
 import { registerRouterPrompt, registerWorkerPrompt } from './host/prompts.ts'
 import { registerRemote } from './host/remote.ts'
 import { registerPanelRoute } from './host/panel-route.ts'
-import { createSessionHealthChecker } from './host/session-health.ts'
+import { createSessionHealthChecker, forgetAllSessionHealth } from './host/session-health.ts'
 import { RouterRegistry } from './host/router-registry.ts'
 import { TaskCoordinator } from './host/task-coordinator.ts'
 import { TaskStore } from './core/store.ts'
 import { decideFastPath } from './core/routing.ts'
-import { createOpenableSessionIndex } from './host/session-index.ts'
+import { createOpenableSessionIndex, forgetRememberedSessionHeaders } from './host/session-index.ts'
 import { TurnReportWatch } from './host/turn-report-watch.ts'
 import { Watchdog } from './host/watchdog.ts'
 import { debugLog } from './core/debug.ts'
@@ -345,6 +345,7 @@ export async function apply(
   // IMPORTANT #5: a Router-preset agent that never appears is diagnosed once.
 
   const listStoredSessions = createOpenableSessionIndex(ctx)
+  const isSessionOpenable = createSessionHealthChecker(ctx)
 
   const routerDeps: ToolDeps = {
     store,
@@ -511,8 +512,12 @@ export async function apply(
     // counter, the queued report retries and the panel highlight behind.
     onStopTask: (taskId) => { runtime.coordinator.stop(taskId, 'human') },
     // The panel asks whether a transcript can still be opened: the stored
-    // session table answers that (an idle Agent does not).
+    // session table only says it is listed; health adds blank/turns/live checks.
     listStoredSessions,
+    sessionOpenable: isSessionOpenable,
+    // The HOST owns the Fast Path target; the panel must not keep its own.
+    selectedTaskId: () => runtime.selectedTaskId,
+    selectedTargets: () => runtime.routerRegistry.snapshotSelectedTargets(),
     // And whether a Worker is blocked on an approval the user has not given.
     pendingApprovals: pendingApprovalsFor,
     answerApproval,
@@ -529,7 +534,7 @@ export async function apply(
         pendingApprovals: pendingApprovalsFor,
         // A listed session is not the same as a loadable one: this asks the
         // projection cache whether the GUI will show anything.
-        sessionOpenable: createSessionHealthChecker(ctx),
+        sessionOpenable: isSessionOpenable,
         // The HOST owns the Fast Path target; the panel must not keep its own.
         selectedTaskId: () => runtime.selectedTaskId,
         selectedTargets: () => runtime.routerRegistry.snapshotSelectedTargets(),
@@ -852,7 +857,12 @@ export async function apply(
   // Release the relay's pending deliveries when the plugin unloads. The timers
   // belong to this fiber and die with it, but the QUEUE would otherwise keep
   // entries (and their closures) alive across a reload.
-  ctx.effect(() => () => { runtime.relay.dispose() })
+  ctx.effect(() => () => {
+    runtime.relay.dispose()
+    // Module-level health/header caches survive a plugin reload otherwise.
+    forgetAllSessionHealth()
+    forgetRememberedSessionHeaders()
+  })
 }
 
 /** Re-exported so the entry's tests and later tasks share one call site. */

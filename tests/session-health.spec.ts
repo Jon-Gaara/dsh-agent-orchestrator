@@ -144,3 +144,48 @@ describe('public projection cache API', () => {
     expect(sessionHealth('session-proj', Date.now(), ctx)).toEqual({ openable: false, reason: 'blank' })
   })
 })
+
+describe('live sessions and cache invalidation', () => {
+  it('treats a live Agent as openable without trusting the cold cache', () => {
+    forgetSessionHealth('session-live')
+    forgetArchivedSessions()
+    vi.mocked(readFileSync).mockReset()
+    vi.mocked(readFileSync).mockReturnValue(JSON.stringify({ global: { archivedSessionIds: [] } }) as never)
+    const getProjectionsFromCache = vi.fn(() => ({
+      values: { sessionListMetadata: { blank: true }, sessionStats: { turns: 0 } },
+    }))
+    const ctx = {
+      agents: { get: () => ({ session: { id: 'session-live' } }) },
+      sessionProjections: { getProjectionsFromCache },
+    }
+    expect(sessionHealth('session-live', Date.now(), ctx)).toEqual({ openable: true })
+    expect(getProjectionsFromCache).not.toHaveBeenCalled()
+  })
+
+  it('does not cache a negative verdict for 30 seconds', () => {
+    forgetSessionHealth('session-neg')
+    forgetArchivedSessions()
+    vi.mocked(readFileSync).mockReset()
+    vi.mocked(readFileSync).mockReturnValue(
+      projection({ sessionListMetadata: { val: { blank: true } }, sessionStats: { val: { turns: 0 } } }) as never,
+    )
+    expect(sessionHealth('session-neg')).toEqual({ openable: false, reason: 'blank' })
+    expect(sessionHealth('session-neg')).toEqual({ openable: false, reason: 'blank' })
+    const projReads = vi.mocked(readFileSync).mock.calls
+      .filter(([path]) => String(path).includes('session_projcache'))
+    // A cached negative would have made the second call skip the disk read.
+    expect(projReads.length).toBe(2)
+  })
+
+  it('reads archived ids from workspaceRegistry instead of workspace.json', () => {
+    forgetSessionHealth('session-arch2')
+    forgetArchivedSessions()
+    vi.mocked(readFileSync).mockReset()
+    const ctx = {
+      workspaceRegistry: { archivedSessionIds: ['session-arch2'] },
+      sessionProjections: { getProjectionsFromCache: vi.fn() },
+    }
+    expect(sessionHealth('session-arch2', Date.now(), ctx)).toEqual({ openable: false, reason: 'archived' })
+    expect(vi.mocked(readFileSync)).not.toHaveBeenCalled()
+  })
+})

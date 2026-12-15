@@ -19,7 +19,8 @@ import { Panel, type PanelActions, type PanelTaskLike , type TaskFilter } from '
 import type { PanelKey } from './locale.ts'
 import type { PanelSnapshot } from '../types.ts'
 import type { ReactElement } from 'react'
-import { getTaskFeed, setTaskFeedLoader, subscribeTaskFeed } from './task-feed.ts'
+import { getTaskFeedState, refreshTaskFeed, setTaskFeedLoader, subscribeTaskFeed } from './task-feed.ts'
+import type { TaskFeedState } from './task-feed.ts'
 
 /** The honest empty snapshot — what the panel shows before the Host answers. */
 export const EMPTY_SNAPSHOT: PanelSnapshot = {
@@ -139,14 +140,7 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
     // cadences: two timers, two requests, two latencies for one snapshot. The feed
     // already owns the request, the in-flight guard and the "newest answer wins"
     // rule; the panel is just another subscriber.
-    const apply = (next: PanelSnapshot | null): void => {
-      setOffline(next === null)
-      // No answer means no data: keeping the previous snapshot would show Tasks
-      // from a Host that is no longer reachable, as if they were current.
-      if (next === null) {
-        setSnapshot(EMPTY_SNAPSHOT)
-        return
-      }
+    const applySnapshot = (next: PanelSnapshot): void => {
       setSnapshot(next)
       // Forget decided ids whose banner the Host has dropped: keeping them would
       // leak the set for the life of the page, and a Task can be approved twice in
@@ -160,13 +154,39 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
         return kept.length === prev.length ? prev : kept
       })
     }
+    const apply = (state: TaskFeedState): void => {
+      setOffline(state.offline)
+      // Initial loading is NOT offline: `settled` distinguishes "no answer yet"
+      // from "the Host failed", so the first paint no longer flashes offline.
+      if (state.offline) {
+        // Keep the offline state visible: the panel renders it only when the
+        // list is empty, so a stale snapshot would hide the problem.
+        setSnapshot(EMPTY_SNAPSHOT)
+        return
+      }
+      if (state.snapshot !== null) applySnapshot(state.snapshot)
+    }
     // The container's loader becomes the feed's source, so the prop still works
     // (a test injects a snapshot here) without starting a second poller.
-    setTaskFeedLoader(props.load)
+    setTaskFeedLoader(props.load, props.pollMs)
     // Paint the last known answer immediately, then follow the feed.
-    apply(getTaskFeed())
-    return subscribeTaskFeed(() => { apply(getTaskFeed()) })
+    apply(getTaskFeedState())
+    return subscribeTaskFeed(() => { apply(getTaskFeedState()) })
   }, [])
+
+  /** Refresh the shared feed as soon as a mutating action settles. */
+  const refreshAfter = (result: unknown): void => {
+    if (result === undefined) {
+      refreshTaskFeed()
+      return
+    }
+    // Swallow the rejection here (the action itself owns reporting) while still
+    // refreshing either way.
+    void Promise.resolve(result).then(
+      () => { refreshTaskFeed() },
+      () => { refreshTaskFeed() },
+    )
+  }
 
   const actions: PanelActions = {
     ...props.actions,
@@ -186,22 +206,30 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
       // Task). The local mirror only needs to show the result of a click: clear it
       // when the clicked row was already the armed one.
       setSelectedTaskId((prev) => (prev === taskId ? undefined : taskId))
-      props.actions.selectTarget(taskId)
+      refreshAfter(props.actions.selectTarget(taskId))
+    },
+    stopTask: (taskId: string) => {
+      refreshAfter(props.actions.stopTask(taskId))
     },
     deleteTask: (taskId: string) => {
       // Clear the local target marker if it pointed at the removed row, then
       // ask the Host; a refusal (still in flight) changes nothing locally.
       if (selectedTaskId === taskId) setSelectedTaskId(undefined)
-      void props.deleteTask?.(taskId)
+      const result = props.deleteTask?.(taskId)
+      if (result !== undefined) refreshAfter(result)
     },
-    pruneUnopenable: () => { void props.pruneUnopenable?.() },
+    pruneUnopenable: () => {
+      const result = props.pruneUnopenable?.()
+      if (result !== undefined) refreshAfter(result)
+    },
     markSessionBroken: (taskId: string) => {
       // The person reports it; the Host records it and the next snapshot
       // stops offering the button.
-      void props.markSessionBroken?.(taskId)
+      refreshAfter(props.markSessionBroken(taskId))
     },
     answerApproval: (taskId: string, decision: 'allow' | 'deny') => {
-      void props.answerApproval?.(taskId, decision)
+      const result = props.answerApproval?.(taskId, decision)
+      if (result !== undefined) refreshAfter(result)
     },
     // The original request is READ-ONLY: it is fetched, never aliased to a
     // mutating action (the review's IMPORTANT #2).

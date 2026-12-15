@@ -51,7 +51,11 @@ export const sessionHealth = (sessionId: string, now = Date.now(), ctx?: unknown
   if (hit !== undefined && now - hit.at < TTL_MS) return hit.health
 
   const health = readHealth(sessionId, ctx)
-  cache.set(sessionId, { at: now, health })
+  // Only a POSITIVE verdict is cached. A negative verdict for a brand-new or
+  // live Worker can flip as soon as its first turn is recorded; caching
+  // `openable: false` for 30s hid the open button for that whole window.
+  if (health.openable) cache.set(sessionId, { at: now, health })
+  else cache.delete(sessionId)
   return health
 }
 
@@ -117,12 +121,35 @@ const readHealth = (sessionId: string, ctx?: unknown): SessionHealth => {
   // Archiving is the FIRST thing to check: an archived session has a complete
   // log and a healthy projection, so every other rule says "openable" while the
   // GUI shows an empty page.
-  if (archivedSessionIds().has(sessionId)) return { openable: false, reason: 'archived' }
+  if ((contextArchivedIds(ctx) ?? archivedSessionIds()).has(sessionId)) {
+    return { openable: false, reason: 'archived' }
+  }
+  // A live Agent is definitionally openable: its cold projection may still say
+  // blank/no-turns for a brand-new Worker, and trusting that would hide the
+  // open button for a session the GUI can clearly show.
+  const liveAgent = (ctx as {
+    agents?: { get?: (sessionId: string) => { session?: unknown } | undefined }
+  } | undefined)?.agents?.get?.(sessionId)
+  if (liveAgent?.session !== undefined) return { openable: true }
   if (ctx !== undefined) {
     const projection = readProjectionHealth(ctx, sessionId)
     if (projection !== undefined) return verdict(projection)
   }
   return readFileHealth(sessionId)
+}
+
+/**
+ * Archived Session ids exposed directly by `workspaceRegistry` in DSH 0.3.
+ *
+ * Reading the service is zero-I/O and current; the workspace.json file read is
+ * only the fallback for a context that does not provide the property.
+ */
+const contextArchivedIds = (ctx: unknown): ReadonlySet<string> | undefined => {
+  const ids = (ctx as {
+    workspaceRegistry?: { archivedSessionIds?: unknown }
+  } | undefined)?.workspaceRegistry?.archivedSessionIds
+  if (!Array.isArray(ids)) return undefined
+  return new Set(ids.filter((id): id is string => typeof id === 'string'))
 }
 
 /**
@@ -169,5 +196,11 @@ export const archivedSessionIds = (now = Date.now()): ReadonlySet<string> => {
 
 /** Forget the cached archive set (tests, or after the user archives something). */
 export const forgetArchivedSessions = (): void => {
+  archivedCache = undefined
+}
+
+/** Clear every module-level health cache (plugin unload / tests). */
+export const forgetAllSessionHealth = (): void => {
+  cache.clear()
   archivedCache = undefined
 }

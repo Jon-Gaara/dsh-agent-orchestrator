@@ -12,8 +12,6 @@ import type {
   SessionPromptRequest,
   SessionPromptValue,
   SessionRenameRequest,
-  SessionSelectModelRequest,
-  SessionSelectModelValue,
   SessionCancelRequest,
   SessionCancelValue,
   SessionController,
@@ -48,13 +46,9 @@ const makeCtx = () => {
     cancel: vi.fn((_request: SessionCancelRequest): SessionCancelValue => ({ accepted: true })),
     // SessionRenameValue = { title, seq }
     rename: vi.fn(async (request: SessionRenameRequest) => ({ title: request.title, seq: 3 })),
-    selectModel: vi.fn(async (request: SessionSelectModelRequest): Promise<SessionSelectModelValue> => ({
-      selected: {
-        provider: request.provider,
-        model: request.model,
-        ...(request.reasoningEffort === undefined ? {} : { reasoningEffort: request.reasoningEffort }),
-      },
-    })),
+    // Kept as a mock so the regression test can assert it is NOT called: that
+    // method would overwrite the global default model.
+    selectModel: vi.fn(),
     // ApiSessionAgentResult = { agent } | { error }; a stand-in Agent object is
     // enough to prove the union is unwrapped, so one cast builds it.
     resolveAgent: vi.fn(
@@ -63,7 +57,8 @@ const makeCtx = () => {
     ),
   }
   // A test double is deliberately partial, so one cast builds the fake Context.
-  return { ctx: { sessionController: controller } as unknown as Context, controller }
+  const llm = { resolveCallConfig: vi.fn(async () => ({})) }
+  return { ctx: { sessionController: controller, llm } as unknown as Context, controller, llm }
 }
 
 describe('SessionBridge.createWorkerSession', () => {
@@ -322,29 +317,52 @@ describe('SessionBridge.rename (title, since create has no title field)', () => 
 })
 
 describe('SessionBridge.selectModel', () => {
-  it('sends the selected provider/model/effort to the Host', async () => {
-    const { ctx, controller } = makeCtx()
+  const withAgentModel = () => {
+    const h = makeCtx()
+    const select = vi.fn()
+    h.controller.resolveAgent.mockResolvedValueOnce({
+      agent: { id: 'agent-1', model: { select } },
+    } as unknown as ApiSessionAgentResult)
+    return { ...h, select }
+  }
+
+  it('records the selection on the Agent and never calls controller.selectModel', async () => {
+    const { ctx, controller, llm, select } = withAgentModel()
     const bridge = new SessionBridge(ctx)
     await bridge.selectModel('sess-1', {
       provider: 'deepseek',
       model: 'deepseek-chat',
       reasoningEffort: 'high',
     })
-    expect(controller.selectModel).toHaveBeenCalledWith({
-      sessionId: 'sess-1',
+    expect(llm.resolveCallConfig).toHaveBeenCalledWith({
       provider: 'deepseek',
       model: 'deepseek-chat',
       reasoningEffort: 'high',
     })
+    expect(select).toHaveBeenCalledWith({
+      provider: 'deepseek',
+      model: 'deepseek-chat',
+      reasoningEffort: 'high',
+    })
+    // The critical regression: controller.selectModel would save the choice as
+    // the user's global default model.
+    expect(controller.selectModel).not.toHaveBeenCalled()
   })
 
   it('omits an empty reasoningEffort and refuses malformed input', async () => {
-    const { ctx, controller } = makeCtx()
+    const { ctx, select } = withAgentModel()
     const bridge = new SessionBridge(ctx)
     await bridge.selectModel('sess-1', { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: '  ' })
-    expect(controller.selectModel.mock.calls[0][0]).not.toHaveProperty('reasoningEffort')
+    expect(select.mock.calls[0][0]).not.toHaveProperty('reasoningEffort')
     await expect(bridge.selectModel('', { provider: 'p', model: 'm' })).rejects.toThrow(/sessionId/)
     await expect(bridge.selectModel('sess-1', { provider: '', model: 'm' })).rejects.toThrow(/provider/)
     await expect(bridge.selectModel('sess-1', { provider: 'p', model: '' })).rejects.toThrow(/model/)
+  })
+
+  it('fails clearly when the resolved Agent exposes no model.select', async () => {
+    const { ctx } = makeCtx()
+    const bridge = new SessionBridge(ctx)
+    await expect(bridge.selectModel('sess-1', { provider: 'p', model: 'm' }))
+      .rejects.toThrow(/model\.select/)
   })
 })

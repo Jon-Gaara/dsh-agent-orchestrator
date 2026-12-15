@@ -118,8 +118,10 @@ function PanelHost(): unknown {
       if (workerSessionId !== undefined && openSessionTranscript(ctx, workerSessionId)) return
       void openWorker(ctx, taskId)
     },
-    selectTarget: (taskId: string | undefined) => { void selectTarget(ctx, taskId) },
-    stopTask: (taskId: string) => { void stopTask(ctx, taskId) },
+    // Return the promises so the panel can refresh the shared feed after the
+    // Host has actually applied the mutation (not before).
+    selectTarget: async (taskId: string | undefined) => { await selectTarget(ctx, taskId) },
+    stopTask: async (taskId: string) => { await stopTask(ctx, taskId) },
   }
   return h(PanelContainer, {
     load: () => snapshot(ctx),
@@ -132,18 +134,20 @@ function PanelHost(): unknown {
       if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
         const message = ctx.locale.bind?.(LOCALE_NS)?.('panel.pruneConfirm')
           ?? 'Remove every finished task whose Worker session cannot be opened?'
-        if (!window.confirm(message)) return
+        if (!window.confirm(message)) return Promise.resolve(null)
       }
-      void pruneUnopenable(ctx)
+      return pruneUnopenable(ctx)
     },
     // The person is the only witness for a session whose data is complete but
     // which the GUI renders as an empty page: they report it, the Host records
     // it, and the next snapshot stops offering the open button.
-    markSessionBroken: (taskId: string, broken?: boolean) => { void markSessionBroken(ctx, taskId, broken) },
+    markSessionBroken: async (taskId: string, broken?: boolean) => {
+      await markSessionBroken(ctx, taskId, broken)
+    },
     // Deciding an approval from the panel: the shipped approval UI lives in the
     // conversation composer, which an unopenable Worker session never reaches.
-    answerApproval: (taskId: string, decision: 'allow' | 'deny') => {
-      void answerApproval(ctx, taskId, decision)
+    answerApproval: async (taskId: string, decision: 'allow' | 'deny') => {
+      await answerApproval(ctx, taskId, decision)
     },
     // The original request is READ-ONLY — a genuine Host read, never an
     // alias of a mutating action.

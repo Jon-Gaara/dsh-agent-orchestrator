@@ -44,7 +44,6 @@ import type {
   SessionCreateRequest,
   SessionPromptRequest,
   SessionRequestId,
-  SessionSelectModelRequest,
 } from '@deepseek-ai/dsh-api-session-controller'
 import type { SessionId as HostSessionId } from '@deepseek-ai/dsh-session'
 import { randomBytes } from 'node:crypto'
@@ -309,9 +308,13 @@ export class SessionBridge {
   /**
    * Apply one Session-local model selection.
    *
-   * `selectModel` resolves/reuses the Session's Agent on the Host, so call it
-   * after create and before the first prompt. A failure leaves the preset's
-   * default model in place (the caller treats it as non-fatal).
+   * Deliberately NOT `sessionController.selectModel`: that method also calls
+   * `agentDefaultModel.saveSelection(selected)`, so dispatching one light-tier
+   * Worker would overwrite the user's global default model. Resolve the Agent
+   * and append the Session-local selection with `agent.model.select` instead.
+   *
+   * `ctx.llm.resolveCallConfig` is used when present to validate the model
+   * before recording it. A failure leaves the preset's default model in place.
    *
    * @param sessionId - the Worker Session to configure.
    * @param selection - provider, model, and optional reasoning effort.
@@ -329,16 +332,29 @@ export class SessionBridge {
     if (typeof selection.model !== 'string' || selection.model.trim().length === 0) {
       throw new Error('SessionBridge.selectModel: model must be a non-empty string')
     }
-    const controller = this.host()
-    const request: SessionSelectModelRequest = {
-      sessionId: asHostSessionId(sessionId),
+    const selectionWithOptionalEffort = {
       provider: selection.provider,
       model: selection.model,
       ...(selection.reasoningEffort === undefined || selection.reasoningEffort.trim().length === 0
         ? {}
         : { reasoningEffort: selection.reasoningEffort }),
     }
-    await controller.selectModel(request)
+    // Validate availability/capability without recording anything globally.
+    const llm = (this.ctx as unknown as {
+      llm?: { resolveCallConfig?: (selected: unknown) => Promise<unknown> | unknown }
+    }).llm
+    if (typeof llm?.resolveCallConfig === 'function') {
+      await llm.resolveCallConfig(selectionWithOptionalEffort)
+    }
+    const agent = await this.resolveAgent(sessionId) as {
+      model?: { select?: (selected: { provider: string; model: string; reasoningEffort?: string }) => void }
+    }
+    if (typeof agent?.model?.select !== 'function') {
+      throw new Error(
+        `SessionBridge.selectModel: the Agent for session "${sessionId}" exposes no model.select`,
+      )
+    }
+    agent.model.select(selectionWithOptionalEffort)
   }
 
   /**
