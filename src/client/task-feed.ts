@@ -183,7 +183,6 @@ export const configureTaskFeed = (context: RemoteContext): void => {
   ctx = context
   loader = () => fetchSnapshot(context)
   if (listeners.size > 0) {
-    pull()
     ensureTimer()
   }
 }
