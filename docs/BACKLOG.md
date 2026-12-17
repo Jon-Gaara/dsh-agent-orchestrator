@@ -53,22 +53,25 @@ need.
 
 ---
 
+## Done in 1.2.2
+
+### `panel-route.ts`: write actions over POST ✅
+
+The auth:required route still refused cross-site GETs, but a same-origin GET (link
+prefetch, browser extension) could accidentally mutate. In 1.2.2 write actions
+(`selectTarget`, `stopTask`, `openWorker`, `deleteTask`, `pruneUnopenable`,
+`answerApproval`, `markSessionBroken`) require `POST` with a JSON body; reads
+(`snapshot`, `viewSource`, `viewReport`) stay GET. The client's `callRemote` picks
+the method accordingly, and there are route transport tests for both directions.
+
+### DSH 0.3.0-rc.3 toolchain alignment ✅
+
+Peer and dev dependencies track the running DSH release (0.3.0-rc.3, cordis 4.2.1,
+schemastery 3.20.1). Only rc.2 → rc.3 guide items are Chat and Computer use; they
+do not touch our presets or panel surfaces. Also removed the `clientModules`
+direct-property probe that threw under Cordis 4.2 (now uses `ctx.get`).
+
 ## Still open
-
-### `panel-route.ts`: write actions over POST
-
-**Where**: `src/host/panel-route.ts`.
-
-**Today**: every action — including `stopTask`, `deleteTask`, `answerApproval`,
-`pruneUnopenable` — is dispatched from query parameters on a GET.
-
-**Why it was not done**: the route is registered `auth: 'required'` and the GUI
-presents owner credentials on same-origin fetches, so a cross-site GET is refused
-before the action runs. The remaining risk is a same-origin `GET` accidentally
-triggering a write (a link prefetch, a browser extension), not CSRF.
-
-**Done means** writes require `POST` with a JSON body, and the client's
-`callRemote` sends the method accordingly. Defence in depth, not a fix.
 
 ### SSE, if the latency is ever felt
 

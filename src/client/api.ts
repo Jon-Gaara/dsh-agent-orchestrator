@@ -59,6 +59,9 @@ export type RemoteMethod =
   | 'snapshot' | 'selectTarget' | 'stopTask' | 'openWorker' | 'viewSource' | 'viewReport'
   | 'deleteTask' | 'pruneUnopenable' | 'answerApproval' | 'markSessionBroken'
 
+/** Read-only methods stay GET; every mutation is POST. */
+const READ_METHODS = new Set<RemoteMethod>(['snapshot', 'viewSource', 'viewReport'])
+
 /**
  * MINOR: log a transport failure once per method, so a wire-format mismatch is
  * distinguishable from "no tasks" (the panel polls `snapshot()` every 2 s —
@@ -159,16 +162,26 @@ async function callChannel(
  * @returns the unwrapped value, or null.
  */
 async function callHttp(method: RemoteMethod, args: Record<string, unknown>): Promise<unknown> {
-  const query = new URLSearchParams({ action: method })
-  for (const [key, value] of Object.entries(args)) {
-    if (typeof value === 'string') query.set(key, value)
-  }
   try {
-    const response = await fetch(`${PANEL_ROUTE}?${query.toString()}`, {
-      method: 'GET',
-      headers: { accept: 'application/json' },
-      credentials: 'same-origin',
-    })
+    let response: Response
+    if (READ_METHODS.has(method)) {
+      const query = new URLSearchParams({ action: method })
+      for (const [key, value] of Object.entries(args)) {
+        if (typeof value === 'string') query.set(key, value)
+      }
+      response = await fetch(`${PANEL_ROUTE}?${query.toString()}`, {
+        method: 'GET',
+        headers: { accept: 'application/json' },
+        credentials: 'same-origin',
+      })
+    } else {
+      response = await fetch(PANEL_ROUTE, {
+        method: 'POST',
+        headers: { accept: 'application/json', 'content-type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ action: method, args }),
+      })
+    }
     if (!response.ok) {
       logFailureOnce('http', method, new Error(`HTTP ${response.status}`))
       return null

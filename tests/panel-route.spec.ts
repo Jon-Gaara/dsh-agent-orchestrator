@@ -1,0 +1,92 @@
+/**
+ * Write actions travel only over POST; reads still ride GET. A same-origin GET
+ * (link prefetch, extension) must not stop, delete or approve anything.
+ */
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { TaskStore } from '../src/core/store.ts'
+import { registerPanelRoute, PANEL_ROUTE_PATH } from '../src/host/panel-route.ts'
+import { callRemote } from '../src/client/api.ts'
+
+const setup = () => {
+  let resource: ((request: Request) => Promise<Response>) | undefined
+  const ctx = {
+    webServer: {
+      register: (route: { resource?: (request: Request) => Promise<Response> }) => {
+        resource = route.resource
+        return () => {}
+      },
+    },
+  } as never
+  const store = new TaskStore()
+  const task = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+  const onStopTask = vi.fn()
+  const onSelectTarget = vi.fn()
+  const answerApproval = vi.fn(() => true)
+  registerPanelRoute(ctx, { store, cfg: { maxWorkers: 3 }, onStopTask, onSelectTarget, answerApproval } as never)
+  return { resource: resource!, store, task, onStopTask, onSelectTarget, answerApproval }
+}
+
+const url = (query = '') => `http://dsh.invalid${PANEL_ROUTE_PATH}${query}`
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('panel route method rules', () => {
+  it('refuses write actions sent over GET', async () => {
+    const h = setup()
+    const res = await h.resource(new Request(url(`?action=stopTask&taskId=${h.task.id}`), { method: 'GET' }))
+    expect(res.status).toBe(405)
+    expect(h.onStopTask).not.toHaveBeenCalled()
+  })
+
+  it('accepts a write action as a JSON POST', async () => {
+    const h = setup()
+    const res = await h.resource(new Request(url(), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'stopTask', args: { taskId: h.task.id } }),
+    }))
+    expect(res.status).toBe(200)
+    expect(h.onStopTask).toHaveBeenCalledWith(h.task.id)
+  })
+
+  it('passes an empty selectTarget id as a clear', async () => {
+    const h = setup()
+    const res = await h.resource(new Request(url(), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'selectTarget', args: { taskId: '' } }),
+    }))
+    expect(res.status).toBe(200)
+    expect(h.onSelectTarget).toHaveBeenCalledWith(undefined)
+  })
+
+  it('keeps snapshot on GET and rejects malformed POST bodies', async () => {
+    const h = setup()
+    const snap = await h.resource(new Request(url('?action=snapshot'), { method: 'GET' }))
+    expect(snap.status).toBe(200)
+    const bad = await h.resource(new Request(url(), { method: 'POST', body: '{bad' }))
+    expect(bad.status).toBe(400)
+  })
+})
+
+describe('client transport method rules', () => {
+  const fetchMock = vi.fn(async (_input: unknown, _init?: RequestInit) =>
+    new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }))
+
+  it('uses POST for writes and GET for reads', async () => {
+    vi.stubGlobal('fetch', fetchMock)
+    fetchMock.mockClear()
+    await callRemote({} as never, 'stopTask', { taskId: 't1' })
+    const [url1, init1] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url1).toBe('api/dsh-agent-orchestrator/panel')
+    expect(init1.method).toBe('POST')
+    expect(JSON.parse(String(init1.body))).toEqual({ action: 'stopTask', args: { taskId: 't1' } })
+
+    await callRemote({} as never, 'snapshot')
+    const [url2, init2] = fetchMock.mock.calls[1] as [string, RequestInit]
+    expect(url2).toContain('action=snapshot')
+    expect(init2.method).toBe('GET')
+  })
+})

@@ -33,7 +33,7 @@ dsh plugin install file:/path/to/dsh-agent-orchestrator
 
 安装后**完全重启** DeepSeek Harness（插件从 `node_modules` 加载，HMR 不监听它）。
 
-> 需要 DSH `0.3.0-rc.2` 或更新的 `0.3.x`；对应 DSH 自身要求的 Node.js 版本（`24.22.3+` / `26.13.1+`）。
+> 需要 DSH `0.3.0-rc.3` 或更新的 `0.3.x`；对应 DSH 自身要求的 Node.js 版本（`24.22.3+` / `26.13.1+`）。
 
 > ⚠️ 用 `file:` 本地安装时，改了 `prompts/*.md` 必须**重新安装**：`file:` 依赖是拷贝，不是软链 —— 只重启不会生效。用 `pnpm build && dsh plugin install .` 重新装一次即可。
 

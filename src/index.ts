@@ -460,8 +460,12 @@ export async function apply(
       get?: (name: string) => unknown
       clientModules?: { clientPath?: (id: string) => string | undefined }
     })
-    const table = (modules.clientModules
-      ?? (typeof modules.get === 'function' ? modules.get('clientModules') : undefined)) as
+    // Cordis 4.2 refuses a direct read of an undeclared service property;
+    // ctx.get(name) is the safe lookup and the property read remains only for
+    // plain test stubs that cannot implement get().
+    const table = (typeof modules.get === 'function'
+      ? modules.get('clientModules')
+      : modules.clientModules) as
       | { clientPath?: (id: string) => string | undefined }
       | undefined
     debugLog('client: bundle path', { path: table?.clientPath?.('dsh-agent-orchestrator') ?? null })

@@ -27,6 +27,12 @@ import { debugLog } from '../core/debug.ts'
 /** Exact pathname the Client fetches (no trailing slash). */
 export const PANEL_ROUTE_PATH = '/api/dsh-agent-orchestrator/panel'
 
+/** Actions that change Host state; they are accepted only over POST. */
+const WRITE_ACTIONS = new Set([
+  'selectTarget', 'stopTask', 'openWorker', 'markSessionBroken',
+  'deleteTask', 'answerApproval', 'pruneUnopenable',
+])
+
 /** JSON response helper (Content-Type must be explicit for `res.json()`). */
 const json = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), {
@@ -61,7 +67,40 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
     } catch {
       return json(400, { error: 'malformed request url' })
     }
-    const action = url.searchParams.get('action') ?? 'snapshot'
+    const method = (request.method ?? 'GET').toUpperCase()
+    let action = ''
+    let params: Record<string, unknown> = {}
+    if (method === 'POST') {
+      let body: unknown
+      try {
+        body = await request.json()
+      } catch {
+        return json(400, { error: 'invalid JSON body' })
+      }
+      if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+        return json(400, { error: 'JSON body must be an object' })
+      }
+      const record = body as Record<string, unknown>
+      action = typeof record.action === 'string' ? record.action : ''
+      if (action.length === 0) return json(400, { error: 'action is required' })
+      params = (record.args !== null && typeof record.args === 'object' && !Array.isArray(record.args)
+        ? record.args
+        : record) as Record<string, unknown>
+    } else if (method === 'GET') {
+      action = url.searchParams.get('action') ?? 'snapshot'
+      params = Object.fromEntries(url.searchParams.entries())
+    } else {
+      return json(405, { error: 'method not allowed' })
+    }
+    // Defence in depth: a same-origin GET (link prefetch, extension) must not
+    // stop, delete, approve or otherwise mutate a Task.
+    if (method !== 'POST' && WRITE_ACTIONS.has(action)) {
+      return json(405, { error: 'write actions require POST' })
+    }
+    const arg = (name: string): string => {
+      const value = params[name]
+      return typeof value === 'string' ? value : ''
+    }
     try {
       switch (action) {
         case 'snapshot': {
@@ -81,44 +120,44 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
         case 'selectTarget': {
           // An absent or empty taskId CLEARS the target; a query string has no
           // other way to express "nothing".
-          const raw = url.searchParams.get('taskId') ?? ''
+          const raw = arg('taskId')
           const taskId = raw.length > 0 ? raw : undefined
           deps.onSelectTarget?.(taskId)
           return json(200, { selected: taskId ?? null })
         }
         case 'stopTask': {
-          const taskId = url.searchParams.get('taskId') ?? ''
+          const taskId = arg('taskId')
           deps.onStopTask?.(taskId)
           return json(200, { stopped: taskId })
         }
         case 'openWorker': {
-          const taskId = url.searchParams.get('taskId') ?? ''
+          const taskId = arg('taskId')
           deps.onOpenWorker?.(taskId)
           return json(200, { opened: taskId })
         }
         case 'markSessionBroken': {
-          const taskId = url.searchParams.get('taskId') ?? ''
+          const taskId = arg('taskId')
           if (deps.store.getTask(taskId) === undefined) return json(404, { error: 'no such task' })
           // Reversible on purpose: a mis-click must not permanently hide a
           // session that works.
-          const broken = url.searchParams.get('broken') !== '0'
+          const broken = !(params.broken === '0' || params.broken === false)
           deps.store.markWorkerSessionBroken(taskId, broken)
           return json(200, { marked: broken ? taskId : null, taskId })
         }
         case 'viewSource': {
-          const taskId = url.searchParams.get('taskId') ?? ''
+          const taskId = arg('taskId')
           const task = deps.store.getTask(taskId)
           if (task === undefined) return json(404, { error: 'no such task' })
           return json(200, { taskId, ref: task.source.ref, text: task.source.text })
         }
         case 'viewReport': {
-          const taskId = url.searchParams.get('taskId') ?? ''
+          const taskId = arg('taskId')
           const summary = deps.store.getTask(taskId)?.latestReport?.summary
           if (summary === undefined) return json(404, { error: 'no report' })
           return json(200, { taskId, summary })
         }
         case 'deleteTask': {
-          const taskId = url.searchParams.get('taskId') ?? ''
+          const taskId = arg('taskId')
           if (taskId.length === 0) return json(400, { error: 'taskId is required' })
           try {
             deps.store.removeTask(taskId)
@@ -129,8 +168,8 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
           return json(200, { deleted: taskId })
         }
         case 'answerApproval': {
-          const taskId = url.searchParams.get('taskId') ?? ''
-          const decision = url.searchParams.get('decision')
+          const taskId = arg('taskId')
+          const decision = arg('decision')
           if (taskId.length === 0 || (decision !== 'allow' && decision !== 'deny')) {
             return json(400, { error: 'taskId and decision=allow|deny are required' })
           }
