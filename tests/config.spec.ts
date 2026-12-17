@@ -50,6 +50,7 @@ describe('Config', () => {
       toolAllowList: ['read', 'glob', 'grep', 'read_image'],
       promptFragment: '',
       slotPolicy: 'queue',
+      timeoutMs: 1_800_000,
     })
 
     const custom = Config({
@@ -66,11 +67,14 @@ describe('Config', () => {
         toolAllowList: ['read', 'grep'],
         promptFragment: 'Check edge cases',
         slotPolicy: 'skip-if-busy',
+        timeoutMs: 60_000,
       },
     })
     expect(custom.journal?.enabled).toBe(true)
     expect(custom.journal?.recordEvents).toEqual(['terminal', 'decision', 'approval'])
     expect(custom.review?.autoForTypes).toEqual(['code'])
     expect(custom.review?.slotPolicy).toBe('skip-if-busy')
+    expect(custom.review?.timeoutMs).toBe(60_000)
+    expect(() => Config({ review: { timeoutMs: 500 } })).toThrow()
   })
 })

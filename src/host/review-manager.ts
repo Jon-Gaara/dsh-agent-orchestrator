@@ -31,6 +31,7 @@ import {
 import { shortTitle } from '../core/short-title.ts'
 import { describeError } from '../core/errors.ts'
 import { debugLog } from '../core/debug.ts'
+import { fiberTimer } from './dsh-adapter.ts'
 import type { SessionBridge, SessionId } from './session-bridge.ts'
 import { buildReviewAssignment } from './prompts.ts'
 import {
@@ -47,6 +48,7 @@ export const REVIEW_ASK_TEXT = [
 ].join('\n')
 
 const REVIEW_SESSIONS_LIMIT = 1024
+const DEFAULT_REVIEW_TIMEOUT_MS = 1_800_000
 
 export interface ReviewSessionBinding {
   taskId: string
@@ -65,7 +67,7 @@ export interface ReviewManagerDeps {
   /** Notifies WorkerManager/listeners when a review releases a WorkerSlots slot. */
   onSlotReleased?: () => void
   /** Called immediately after a review session is registered so live Agents can be reclassified. */
-  onSessionRegistered?: (sessionId: string) => void
+  onSessionRegistered?: (sessionId: string, liveAgent?: unknown) => void
   routerSessionId?: () => string
   onError?: (error: unknown) => void
 }
@@ -95,17 +97,80 @@ export class ReviewManager {
   private readonly heldSlots = new Map<string, string>()
   private readonly launching = new Set<string>()
   private readonly selectedModels = new Map<string, ReviewModelInfo>()
-  private turnStrikes = new Map<string, number>()
+  private readonly turnStrikes = new Map<string, number>()
   private readonly launchPromises = new Map<string, Promise<void>>()
+  private readonly timers = new Map<string, () => void>()
+  private readonly scopeErrors = new Map<string, string>()
   private queue: string[] = []
-  private sessionRegisteredListener?: (sessionId: string) => void
+  private sessionRegisteredListener?: (sessionId: string, liveAgent?: unknown) => void
+  private scopeVerifier?: (sessionId: string) => boolean
 
   constructor(private readonly deps: ReviewManagerDeps) {
     this.sessionRegisteredListener = deps.onSessionRegistered
   }
 
-  setOnSessionRegistered(fn: (sessionId: string) => void): void {
+  setOnSessionRegistered(fn: (sessionId: string, liveAgent?: unknown) => void): void {
     this.sessionRegisteredListener = fn
+  }
+
+  setScopeVerifier(fn: (sessionId: string) => boolean): void {
+    this.scopeVerifier = fn
+  }
+
+  recordScopeFailure(sessionId: string, reason: string): void {
+    this.scopeErrors.set(sessionId, reason)
+  }
+
+  dispose(): void {
+    for (const cancel of this.timers.values()) {
+      try { cancel() } catch { /* ignore */ }
+    }
+    this.timers.clear()
+  }
+
+  private clearTimer(runId: string): void {
+    const cancel = this.timers.get(runId)
+    if (cancel === undefined) return
+    this.timers.delete(runId)
+    try { cancel() } catch { /* ignore */ }
+  }
+
+  private startTimeout(taskId: string, runId: string): void {
+    this.clearTimer(runId)
+    const rawTimeout = this.deps.config.review?.timeoutMs
+    const timeoutMs = typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) && rawTimeout >= 1000
+      ? rawTimeout
+      : DEFAULT_REVIEW_TIMEOUT_MS
+    const onTimeout = () => {
+      this.timers.delete(runId)
+      const task = this.deps.store.getTask(taskId)
+      if (task === undefined || task.review?.runId !== runId || task.review.state !== 'running') {
+        return
+      }
+      this.turnStrikes.delete(runId)
+      if (task.review.reviewSessionId !== undefined) {
+        this.cancelQuietly(task.review.reviewSessionId)
+      }
+      this.releaseSlot(taskId, runId)
+      const message = `review timed out after ${timeoutMs}ms`
+      try {
+        this.deps.store.setReview(taskId, {
+          ...task.review,
+          state: 'failed',
+          error: message,
+        })
+      } catch (error) {
+        this.deps.onError?.(error)
+      }
+      debugLog('review: timed out', { taskId, runId, timeoutMs })
+    }
+    const schedule = fiberTimer(this.deps.ctx)
+    if (schedule !== undefined) {
+      this.timers.set(runId, schedule(onTimeout, timeoutMs))
+      return
+    }
+    const handle = setTimeout(onTimeout, timeoutMs)
+    this.timers.set(runId, () => { clearTimeout(handle) })
   }
 
   getSession(sessionId: string): ReviewSessionBinding | undefined {
@@ -204,6 +269,7 @@ export class ReviewManager {
 
     this.heldSlots.set(taskId, runId)
     store.setReview(taskId, { runId, state: 'running' })
+    this.startTimeout(taskId, runId)
     this.spawnLaunch(taskId, runId)
     return { started: true, runId, state: 'running' }
   }
@@ -290,6 +356,28 @@ export class ReviewManager {
         })
       }
 
+      // Enforce fail-closed read-only scoping BEFORE selecting model or injecting
+      // assignment: if the live agent was not yet visible on `ctx.agents`, resolve
+      // it explicitly and classify before proceeding.
+      if (this.scopeVerifier !== undefined && !this.scopeVerifier(reviewSessionId)) {
+        try {
+          const resolvedAgent = await bridge.resolveAgent(reviewSessionId)
+          this.sessionRegisteredListener?.(reviewSessionId, resolvedAgent)
+        } catch (error) {
+          throw new Error(
+            `cannot enforce read-only allowlist: failed to resolve review agent (${describeError(error)})`,
+          )
+        }
+      }
+      const scopeFailure = this.scopeErrors.get(reviewSessionId)
+      this.scopeErrors.delete(reviewSessionId)
+      if (scopeFailure !== undefined) {
+        throw new Error(scopeFailure)
+      }
+      if (this.scopeVerifier !== undefined && !this.scopeVerifier(reviewSessionId)) {
+        throw new Error('cannot enforce read-only allowlist on review session')
+      }
+
       const appliedModel = await selectTierModel({
         bridge,
         sessionId: reviewSessionId,
@@ -326,6 +414,7 @@ export class ReviewManager {
       )
       debugLog('review: launched', { taskId, runId, reviewSessionId })
     } catch (error) {
+      this.clearTimer(runId)
       if (reviewSessionId !== undefined) this.cancelQuietly(reviewSessionId)
       this.releaseSlot(taskId, runId)
       const current = store.getTask(taskId)
@@ -367,6 +456,7 @@ export class ReviewManager {
       const runId = task.review.runId
       this.heldSlots.set(nextTaskId, runId)
       store.setReview(nextTaskId, { ...task.review, state: 'running' })
+      this.startTimeout(nextTaskId, runId)
       this.spawnLaunch(nextTaskId, runId)
     }
   }
@@ -383,6 +473,7 @@ export class ReviewManager {
       return
     }
     this.turnStrikes.delete(task.review.runId)
+    this.clearTimer(task.review.runId)
     if (
       targetState === 'cancelled'
       && task.review.state !== 'pending'
@@ -426,6 +517,7 @@ export class ReviewManager {
     const strikes = (this.turnStrikes.get(binding.runId) ?? 0) + 1
     if (strikes >= 2) {
       this.turnStrikes.delete(binding.runId)
+      this.clearTimer(binding.runId)
       this.releaseSlot(binding.taskId, binding.runId)
       try {
         this.deps.store.setReview(binding.taskId, {
@@ -489,6 +581,7 @@ export class ReviewManager {
       || task.review.runId !== binding.runId
       || task.review.state !== 'running'
     ) {
+      this.clearTimer(binding.runId)
       this.releaseSlot(binding.taskId, binding.runId)
       return {
         refused: true,
@@ -532,6 +625,7 @@ export class ReviewManager {
     }
 
     this.turnStrikes.delete(binding.runId)
+    this.clearTimer(binding.runId)
     this.deps.store.setReview(binding.taskId, {
       ...task.review,
       state: report.verdict,

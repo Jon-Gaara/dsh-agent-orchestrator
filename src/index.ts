@@ -762,13 +762,17 @@ export async function apply(
     review: {
       getSession: (id) => runtime.reviewManager.getSession(id),
       toolDef: reviewToolDef,
+      onScopeFailed: (sessionId, reason) => {
+        runtime.reviewManager.recordScopeFailure(sessionId, reason)
+      },
     },
     onError: recordError,
   })
   const { classifyFromAgent } = classifier
   const agentsOf = (ctx as unknown as { agents?: { get?: (id: string) => unknown } }).agents
-  runtime.reviewManager.setOnSessionRegistered((sessionId) => {
-    const live = agentsOf?.get?.(sessionId)
+  runtime.reviewManager.setScopeVerifier((sessionId) => classifier.isReviewerScoped(sessionId))
+  runtime.reviewManager.setOnSessionRegistered((sessionId, liveAgent) => {
+    const live = liveAgent ?? agentsOf?.get?.(sessionId)
     if (live !== undefined) classifyFromAgent(live)
   })
   const routerModel = await createRouterModelApplier({
@@ -890,6 +894,17 @@ export async function apply(
   ctx.on('agent/pre-step', async (payload, next) => {
     const p = payload as { agent?: { session?: { id?: unknown } } } | undefined
     classifyFromAgent(p?.agent)
+    const preStepSessionId = String(p?.agent?.session?.id ?? '')
+    if (
+      preStepSessionId.length > 0
+      && runtime.reviewManager.getSession(preStepSessionId) !== undefined
+      && !classifier.isReviewerScoped(preStepSessionId)
+    ) {
+      debugLog('review: rejecting pre-step because read-only allowlist is not enforced', {
+        sessionId: preStepSessionId,
+      })
+      return { kind: 'reject' }
+    }
     if (cfg.routerModelTier) {
       await routerModel.maybeApply(p?.agent)
     }
@@ -944,6 +959,7 @@ export async function apply(
   // entries (and their closures) alive across a reload.
   ctx.effect(() => () => {
     runtime.relay.dispose()
+    runtime.reviewManager.dispose()
     // Module-level health/header caches survive a plugin reload otherwise.
     forgetAllSessionHealth()
     forgetRememberedSessionHeaders()

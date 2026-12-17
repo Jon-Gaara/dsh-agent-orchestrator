@@ -76,6 +76,7 @@ export interface ClassifierDeps {
       workspaceRoot?: string
     } | undefined
     toolDef: ToolDefinition
+    onScopeFailed?: (sessionId: string, reason: string) => void
   }
   /** Report a failure that should reach the Host console. */
   onError: (error: unknown) => void
@@ -85,6 +86,8 @@ export interface ClassifierDeps {
 export interface AgentClassifier {
   /** Classify from an Agent object (the shape every host event carries). */
   classifyFromAgent: (agent: unknown, presetHint?: string) => void
+  /** Whether a review session has successfully enforced strict allow-only read-only tool scoping. */
+  isReviewerScoped: (sessionId: string) => boolean
   /**
    * Forget what was done for a session that has gone away.
    *
@@ -211,25 +214,46 @@ export const createAgentClassifier = (deps: ClassifierDeps): AgentClassifier => 
           onError(error)
         }
       }
-      if (!done.scoped && typeof agentTools?.restrict === 'function') {
+      if (!done.scoped) {
+        if (typeof agentTools?.restrict !== 'function') {
+          const reason = 'cannot enforce read-only allowlist: agent tools.restrict is unavailable'
+          debugLog('classify: reviewer scope failed closed', { sessionId, taskId: reviewInfo.taskId, reason })
+          classified.set(sessionId, done)
+          review.onScopeFailed?.(sessionId, reason)
+          return
+        }
         const configuredAllow = cfg.review?.toolAllowList !== undefined && cfg.review.toolAllowList.length > 0
           ? cfg.review.toolAllowList
           : [...DEFAULT_REVIEW_ALLOW_LIST]
-        const sanitizedAllow = [...new Set(configuredAllow)].filter((tool) => !REVIEW_FORBIDDEN_TOOLS.has(tool))
+        const sanitized = [...new Set(configuredAllow)].filter((tool) => !REVIEW_FORBIDDEN_TOOLS.has(tool))
+        const candidateAllow = sanitized.length > 0 ? sanitized : [...DEFAULT_REVIEW_ALLOW_LIST]
         const globalTools = (ctx as unknown as { tools?: ToolRegistryLike }).tools
-        const effectiveAllow = typeof globalTools?.get === 'function'
-          ? sanitizedAllow.filter((tool) => globalTools.get?.(tool) !== undefined)
-          : sanitizedAllow
+        let effectiveAllow = candidateAllow
+        if (typeof globalTools?.get === 'function') {
+          effectiveAllow = candidateAllow.filter((tool) => globalTools.get?.(tool) !== undefined)
+          if (effectiveAllow.length === 0) {
+            effectiveAllow = DEFAULT_REVIEW_ALLOW_LIST.filter((tool) => globalTools.get?.(tool) !== undefined)
+          }
+        }
+        if (effectiveAllow.length === 0) {
+          const reason = 'cannot enforce read-only allowlist: no read-only tools are available in registry'
+          debugLog('classify: reviewer scope failed closed', { sessionId, taskId: reviewInfo.taskId, reason })
+          classified.set(sessionId, done)
+          review.onScopeFailed?.(sessionId, reason)
+          return
+        }
         try {
-          const disposer = effectiveAllow.length > 0
-            ? agentTools.restrict({ allow: effectiveAllow })
-            : agentTools.restrict({ deny: [...ROUTER_TOOLS, ...WORKER_TOOLS] })
+          const disposer = agentTools.restrict({ allow: effectiveAllow })
           if (typeof disposer === 'function') done.scopedDisposer = disposer as () => void
           done.scoped = true
           debugLog('classify: reviewer scoped', { sessionId, taskId: reviewInfo.taskId, allow: effectiveAllow })
         } catch (error) {
-          debugLog('classify: reviewer restrict threw', { sessionId, message: String(error) })
+          const reason = `cannot enforce read-only allowlist: ${String(error)}`
+          debugLog('classify: reviewer restrict threw (fail closed)', { sessionId, message: String(error) })
           onError(error)
+          classified.set(sessionId, done)
+          review.onScopeFailed?.(sessionId, reason)
+          return
         }
       }
       if (!done.prompted) {
@@ -397,6 +421,10 @@ export const createAgentClassifier = (deps: ClassifierDeps): AgentClassifier => 
 
   return {
     classifyFromAgent,
+    isReviewerScoped: (sessionId: string): boolean => {
+      const done = classified.get(sessionId)
+      return done?.role === 'reviewer' && done.scoped === true
+    },
     forget: (sessionId: string) => { classified.delete(sessionId) },
   }
 }

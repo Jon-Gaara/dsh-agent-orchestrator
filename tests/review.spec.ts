@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
+import { join } from 'node:path'
 import {
   computeHeterogeneity,
   normalizeReviewSubmission,
@@ -135,14 +136,16 @@ describe('ReviewManager, classifier isolation, race protection, and recovery', (
       review: {
         getSession: (id) => reviewManager.getSession(id),
         toolDef: reviewTool,
+        onScopeFailed: (sessionId, reason) => reviewManager.recordScopeFailure(sessionId, reason),
       },
       onError: () => {},
     })
     fake.ctx.on('agent/created', ({ agent }: any) => {
       classifier.classifyFromAgent(agent)
     })
-    reviewManager.setOnSessionRegistered((sessionId) => {
-      const live = (fake.ctx as any).agents.get(sessionId)
+    reviewManager.setScopeVerifier((sessionId) => classifier.isReviewerScoped(sessionId))
+    reviewManager.setOnSessionRegistered((sessionId, liveAgent) => {
+      const live = liveAgent ?? (fake.ctx as any).agents.get(sessionId)
       if (live) classifier.classifyFromAgent(live)
     })
 
@@ -362,9 +365,18 @@ describe('ReviewManager, classifier isolation, race protection, and recovery', (
     expect(runtime.store.getTask(tPending.id)!.review?.state).toBe('cancelled')
     expect(runtime.store.getTask(tPassed.id)!.review?.state).toBe('passed')
 
-    // Rebuilt reviewSessions ensures read-only isolation still holds if rev-dead or rev-old-passed resumes!
-    expect(runtime.reviewManager.getSession('rev-dead')).toEqual({ taskId: tRunning.id, runId: 'rev-1' })
-    expect(runtime.reviewManager.getSession('rev-old-passed')).toEqual({ taskId: tPassed.id, runId: 'rev-3' })
+    // Rebuilt reviewSessions ensures read-only isolation still holds if rev-dead or rev-old-passed resumes,
+    // including workspace/task root paths for dual-root system prompt!
+    expect(runtime.reviewManager.getSession('rev-dead')).toMatchObject({
+      taskId: tRunning.id,
+      runId: 'rev-1',
+      workspaceRoot: process.cwd(),
+    })
+    expect(runtime.reviewManager.getSession('rev-old-passed')).toMatchObject({
+      taskId: tPassed.id,
+      runId: 'rev-3',
+      workspaceRoot: process.cwd(),
+    })
 
     // Simulate rev-old-passed resuming after restart: classifier MUST apply read-only reviewer scope, not worker.
     fake.ctx.emit('agent/created', {
@@ -375,6 +387,96 @@ describe('ReviewManager, classifier isolation, race protection, and recovery', (
     expect(resumedScope.tools.register).toHaveBeenCalledWith(expect.objectContaining({ name: 'review_report' }))
     const sectionNames = resumedScope.systemPrompt!.section.mock.calls.map((c: any[]) => c[0].name)
     expect(sectionNames).toEqual(['dsh-reviewer'])
+    const resumedPromptText = resumedScope.systemPrompt!.section.mock.calls[0]![0].text
+    expect(resumedPromptText).toContain(join(process.cwd(), 'tasks', tPassed.id))
+  })
+
+  it('cancels even still-alive running reviews on startup recovery so no unslotted review survives', async () => {
+    const seed = new TaskStore()
+    const tLive = seed.createTask({ text: 'Live rev', ref: 'r1' }, 'general')
+    seed.transition(tLive.id, 'running', 'router')
+    seed.setReport(tLive.id, { kind: 'ready', summary: 'done', producedAt: 1 })
+    seed.setReview(tLive.id, { runId: 'rev-live-1', state: 'running', reviewSessionId: 'rev-still-alive' })
+
+    const kv = new Map<string, unknown>([
+      ['tasks-v1', JSON.stringify({ tasks: seed.listTasks(), dispositions: seed.listDispositions() })],
+    ])
+    const fake = makeTestCtx({ kv })
+    ;(fake.ctx as any).sessionController.resolveAgent = vi.fn(async (id: string) => ({
+      agent: { session: { id }, ctx: fake.agentCtxFor(id) },
+    }))
+
+    let runtime!: plugin.Runtime
+    await plugin.apply(fake.ctx, {}, { kv: mapKv(kv), onRuntime: (r) => { runtime = r } })
+
+    expect((fake.ctx as any).sessionController.cancel).toHaveBeenCalledWith({ sessionId: 'rev-still-alive' })
+    expect(runtime.store.getTask(tLive.id)!.review?.state).toBe('cancelled')
+    expect(runtime.reviewManager.heldSlotCount).toBe(0)
+  })
+
+  it('fails closed when allowlist has only invalid/unregistered tools or restrict throws (never injects)', async () => {
+    // Case 1: global ctx.tools.get returns undefined for every tool (invalid allowlist & unavailable defaults)
+    const hEmpty = makeHarness({
+      review: { toolAllowList: ['write', 'nonexistent_mcp_tool'], requireHeterogeneous: false },
+    })
+    ;(hEmpty.fake.ctx as any).tools.get = vi.fn(() => undefined)
+    const t1 = hEmpty.store.createTask({ text: 'T1', ref: 'r1' }, 'general', undefined, 'router-1')
+    hEmpty.store.transition(t1.id, 'running', 'router')
+    hEmpty.store.setReport(t1.id, { kind: 'ready', summary: 'done', producedAt: 1 })
+
+    const promptBefore1 = (hEmpty.fake.ctx as any).sessionController.prompt.mock.calls.length
+    await hEmpty.reviewManager.startReview(t1.id, { trigger: 'manual' })
+    await hEmpty.reviewManager.whenIdle()
+
+    expect(hEmpty.store.getTask(t1.id)!.review?.state).toBe('failed')
+    expect(hEmpty.store.getTask(t1.id)!.review?.error).toMatch(/allowlist/i)
+    expect((hEmpty.fake.ctx as any).sessionController.cancel).toHaveBeenCalledWith({ sessionId: 'rev-sess-1' })
+    expect((hEmpty.fake.ctx as any).sessionController.prompt.mock.calls.length).toBe(promptBefore1)
+    expect(hEmpty.slots.runningCount()).toBe(0)
+
+    // Case 2: restrict({ allow }) throws on the review agent scope -> fails closed and never injects
+    const hThrow = makeHarness({
+      review: { toolAllowList: ['read'], requireHeterogeneous: false },
+    })
+    const t2 = hThrow.store.createTask({ text: 'T2', ref: 'r2' }, 'general', undefined, 'router-1')
+    hThrow.store.transition(t2.id, 'running', 'router')
+    hThrow.store.setReport(t2.id, { kind: 'ready', summary: 'done', producedAt: 1 })
+    const revScope = hThrow.fake.agentCtxFor('rev-sess-1')
+    revScope.tools.restrict = vi.fn((filter: any) => {
+      if (filter && 'allow' in filter) throw new Error('restrict allow rejected')
+      return () => {}
+    })
+
+    const promptBefore2 = (hThrow.fake.ctx as any).sessionController.prompt.mock.calls.length
+    await hThrow.reviewManager.startReview(t2.id, { trigger: 'manual' })
+    await hThrow.reviewManager.whenIdle()
+
+    expect(hThrow.store.getTask(t2.id)!.review?.state).toBe('failed')
+    expect(hThrow.store.getTask(t2.id)!.review?.error).toMatch(/restrict allow rejected/)
+    expect((hThrow.fake.ctx as any).sessionController.cancel).toHaveBeenCalledWith({ sessionId: 'rev-sess-1' })
+    expect((hThrow.fake.ctx as any).sessionController.prompt.mock.calls.length).toBe(promptBefore2)
+    expect(hThrow.slots.runningCount()).toBe(0)
+  })
+
+  it('cancels hung review on timeout and releases slot', async () => {
+    const h = makeHarness({ review: { requireHeterogeneous: false, timeoutMs: 5000 } })
+    const task = h.store.createTask({ text: 'Hung rev', ref: 'r1' }, 'general', undefined, 'router-1')
+    h.store.transition(task.id, 'running', 'router')
+    h.store.setReport(task.id, { kind: 'ready', summary: 'done', producedAt: 1 })
+
+    await h.reviewManager.startReview(task.id, { trigger: 'manual' })
+    await h.reviewManager.whenIdle()
+    expect(h.slots.runningCount()).toBe(1)
+    expect(h.fake.timeouts).toHaveLength(1)
+    expect(h.fake.timeouts[0]!.ms).toBe(5000)
+
+    // Fire the timeout.
+    h.fake.timeouts[0]!.fn()
+    expect((h.fake.ctx as any).sessionController.cancel).toHaveBeenCalledWith({ sessionId: 'rev-sess-1' })
+    expect(h.store.getTask(task.id)!.review?.state).toBe('failed')
+    expect(h.store.getTask(task.id)!.review?.error).toMatch(/timed out/)
+    expect(h.slots.runningCount()).toBe(0)
+    expect(h.notifySlotFree).toHaveBeenCalled()
   })
 
   it('asks once and fails a silent reviewer that stops turns without calling review_report', async () => {

@@ -24,12 +24,20 @@ afterEach(() => {
 })
 
 describe('sanitizeJournalText', () => {
-  it('collapses newlines and escapes HTML comment markers', () => {
-    const out = sanitizeJournalText('line1\nline2 <!-- secret -->\r\nline3')
+  it('collapses newlines and escapes HTML, backticks, and Markdown link brackets', () => {
+    const out = sanitizeJournalText('line1\nline2 <!-- secret -->\r\n<img src=x onerror=1> [click](https://evil) `code` & more')
     expect(out).not.toContain('\n')
     expect(out).not.toContain('<!--')
     expect(out).not.toContain('-->')
-    expect(out).toBe('line1 line2 &lt;!-- secret --&gt; line3')
+    expect(out).not.toContain('<img')
+    expect(out).not.toContain('`')
+    expect(out).toBe('line1 line2 &lt;!-- secret --&gt; &lt;img src=x onerror=1&gt; \\[click\\](https://evil) &#96;code&#96; &amp; more')
+  })
+
+  it('escapes backticks inside approval code spans without leaking HTML entities', () => {
+    const out = sanitizeJournalText('echo `whoami` && ls', 100, { codeSpan: true })
+    expect(out).not.toContain('`')
+    expect(out).toBe('echo \'whoami\' && ls')
   })
 })
 

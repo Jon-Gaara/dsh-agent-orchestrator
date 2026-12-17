@@ -84,6 +84,8 @@ export interface ReviewConfig {
   toolAllowList?: string[]
   promptFragment?: string
   slotPolicy?: ReviewSlotPolicy
+  /** Maximum runtime (ms) before a running review is cancelled and its slot released. Default 1_800_000 (30 min). */
+  timeoutMs?: number
 }
 
 export interface PluginConfig {
@@ -174,12 +176,14 @@ const configSchema = Schema.object({
     toolAllowList: Schema.array(Schema.string()).default(['read', 'glob', 'grep', 'read_image']),
     promptFragment: Schema.string().default(''),
     slotPolicy: Schema.union(['queue', 'skip-if-busy']).default('queue'),
+    timeoutMs: Schema.number().min(1000).default(1_800_000),
   }).default({
     autoForTypes: [],
     requireHeterogeneous: true,
     toolAllowList: ['read', 'glob', 'grep', 'read_image'],
     promptFragment: '',
     slotPolicy: 'queue',
+    timeoutMs: 1_800_000,
   }),
 })
 

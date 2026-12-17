@@ -56,16 +56,34 @@ export interface JournalSinkLike {
   flush: () => Promise<void>
 }
 
-/** Collapse newlines/whitespace and neutralize HTML comments and backticks for one-line bullets. */
-export function sanitizeJournalText(value: string, maxLen = 240): string {
-  const cleaned = value
-    .replace(/<!--/g, '&lt;!--')
-    .replace(/-->/g, '--&gt;')
+/**
+ * Collapse newlines/whitespace, escape HTML (`&`, `<`, `>`), and neutralize
+ * backticks and Markdown link/image brackets for safe single-line Obsidian bullets.
+ */
+export function sanitizeJournalText(
+  value: string,
+  maxLen = 240,
+  opts: { codeSpan?: boolean } = {},
+): string {
+  const collapsed = value
     .replace(/\r?\n|\r/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-  if (cleaned.length <= maxLen) return cleaned
-  return `${cleaned.slice(0, Math.max(0, maxLen - 1)).trimEnd()}…`
+  const truncated = collapsed.length <= maxLen
+    ? collapsed
+    : `${collapsed.slice(0, Math.max(0, maxLen - 1)).trimEnd()}…`
+  if (opts.codeSpan === true) {
+    // Inside Markdown inline code (`...`), HTML entities are NOT decoded, so
+    // replacing backticks prevents breaking out of the span while keeping text readable.
+    return truncated.replace(/`/g, '\'')
+  }
+  return truncated
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/`/g, '&#96;')
+    .replace(/\[/g, '\\[')
+    .replace(/\]/g, '\\]')
 }
 
 const formatTimeHHMM = (at: number): string => {
@@ -196,12 +214,12 @@ export class JournalSink implements JournalSinkLike {
     if (!this.rememberKey(key)) return
 
     const hhmm = formatTimeHHMM(at)
-    const tool = sanitizeJournalText(input.toolName, 64)
+    const tool = sanitizeJournalText(input.toolName, 64, { codeSpan: true })
     const summary = typeof input.summary === 'string'
-      ? sanitizeJournalText(input.summary, 160).replace(/`/g, '\'')
+      ? sanitizeJournalText(input.summary, 160, { codeSpan: true })
       : ''
     const suffix = summary.length > 0 ? `（\`${summary}\`）` : ''
-    const line = `- **${hhmm}** \`[approval]\` \`${input.taskId}\` \`${input.outcome}\` \`${tool}\`${suffix}`
+    const line = `- **${hhmm}** \`[approval]\` \`${sanitizeJournalText(input.taskId, 64, { codeSpan: true })}\` \`${sanitizeJournalText(input.outcome, 32, { codeSpan: true })}\` \`${tool}\`${suffix}`
     this.enqueue(at, line)
   }
 

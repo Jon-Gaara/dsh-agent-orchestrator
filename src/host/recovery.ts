@@ -11,6 +11,7 @@
  *    confirmed alive is moved to `blocked`, so the panel shows it instead of an
  *    arrow that will never move. No resume, no replay: the spec's simple version.
  */
+import { join } from 'node:path'
 import type { TaskStore } from '../core/store.ts'
 import { matchTaskFromSessionHeader, readSessionTitle } from './session-index.ts'
 import { debugLog } from '../core/debug.ts'
@@ -18,6 +19,8 @@ import { debugLog } from '../core/debug.ts'
 /** A Worker session the Host can still answer for. */
 interface SessionBridge {
   resolveAgent: (sessionId: string) => Promise<unknown>
+  cancel?: (sessionId: string) => void
+  sessionCwd?: (sessionId: string) => Promise<string | undefined>
 }
 
 /** What recovery reaches outside itself. */
@@ -28,7 +31,12 @@ export interface RecoveryDeps {
   bridge: SessionBridge
   /** Rebuild persisted review session mappings and reconcile interrupted reviews. */
   reviewManager?: {
-    restoreSession: (sessionId: string, taskId: string, runId: string) => void
+    restoreSession: (
+      sessionId: string,
+      taskId: string,
+      runId: string,
+      roots?: { taskDir?: string; workspaceRoot?: string },
+    ) => void
   }
   /** Report a failure that should reach the Host console. */
   onError: (error: unknown) => void
@@ -127,14 +135,55 @@ export const recoverOnStartup = async (deps: RecoveryDeps): Promise<void> => {
     }
   }
 
-  // Rebuild `reviewSessions` from persisted `task.review` and reconcile
-  // interrupted running/pending reviews so review sessions retain read-only
-  // isolation across restarts and never stay stuck in flight.
+  // Rebuild `reviewSessions` from persisted `task.review` (including read-only
+  // roots so resumed sessions retain dual-root instructions) and reconcile all
+  // interrupted `pending`/`running` reviews to `cancelled` so no unslotted
+  // background review survives a restart/reload outside `WorkerSlots`.
+  const persistence = (deps.ctx as unknown as {
+    sessionPersistence?: {
+      list?: () => Promise<readonly { header?: { id?: unknown; cwd?: unknown } }[]>
+      stat?: (id: string) => Promise<{ header?: { cwd?: unknown } } | undefined>
+    }
+  }).sessionPersistence
+  const resolveRootsForReview = async (
+    taskId: string,
+    reviewSessionId: string | undefined,
+    routerSessionId: string | undefined,
+  ): Promise<{ taskDir?: string; workspaceRoot?: string } | undefined> => {
+    let workspaceRoot: string | undefined
+    if (reviewSessionId !== undefined && typeof persistence?.stat === 'function') {
+      try {
+        const stat = await persistence.stat(reviewSessionId)
+        if (typeof stat?.header?.cwd === 'string' && stat.header.cwd.length > 0) {
+          workspaceRoot = stat.header.cwd
+        }
+      } catch { /* ignore */ }
+    }
+    if (workspaceRoot === undefined && routerSessionId && typeof bridge.sessionCwd === 'function') {
+      workspaceRoot = await bridge.sessionCwd(routerSessionId)
+    }
+    if (workspaceRoot === undefined) {
+      const wd = (deps.ctx as {
+        get?: (n: string) => unknown
+        workingDirectory?: { defaultDirectory?: unknown }
+      } | undefined)
+      const dirService = (typeof wd?.get === 'function' ? wd.get('workingDirectory') : wd?.workingDirectory) as
+        | { defaultDirectory?: unknown }
+        | undefined
+      if (typeof dirService?.defaultDirectory === 'string' && dirService.defaultDirectory.trim().length > 0) {
+        workspaceRoot = dirService.defaultDirectory
+      }
+    }
+    if (workspaceRoot === undefined) return undefined
+    return { workspaceRoot, taskDir: join(workspaceRoot, 'tasks', taskId) }
+  }
+
   for (const task of store.listTasks()) {
     const review = task.review
     if (review === undefined) continue
     if (review.reviewSessionId !== undefined && review.reviewSessionId.length > 0) {
-      deps.reviewManager?.restoreSession(review.reviewSessionId, task.id, review.runId)
+      const roots = await resolveRootsForReview(task.id, review.reviewSessionId, task.routerSessionId)
+      deps.reviewManager?.restoreSession(review.reviewSessionId, task.id, review.runId, roots)
     }
     if (review.state === 'pending') {
       try {
@@ -149,19 +198,17 @@ export const recoverOnStartup = async (deps: RecoveryDeps): Promise<void> => {
       continue
     }
     if (review.state !== 'running') continue
-    let alive = false
-    if (review.reviewSessionId) {
+    if (review.reviewSessionId !== undefined && review.reviewSessionId.length > 0) {
       try {
         await bridge.resolveAgent(review.reviewSessionId)
-        alive = true
+        bridge.cancel?.(review.reviewSessionId)
       } catch {
-        alive = false
+        // Session is already gone; still mark cancelled below.
       }
     }
-    if (alive) continue
     const reason = review.reviewSessionId === undefined
       ? 'review launch never completed: no review session recorded'
-      : 'its review session no longer exists'
+      : 'review cancelled on restart'
     try {
       store.setReview(task.id, {
         ...review,
