@@ -19,7 +19,7 @@
  * Client inspect provider was unreachable for the whole task). Both plausible
  * shapes are attempted, in order, and the first that answers wins.
  */
-import type { PanelSnapshot } from '../types.ts'
+import type { ApprovalPreviewDetail, PanelSnapshot } from '../types.ts'
 /**
  * The plugin's own HTTP route (see src/host/panel-route.ts).
  *
@@ -57,10 +57,10 @@ export const REMOTE_NAMESPACE = 'routerWorkerPanel'
 /** The endpoint suffix of each Remote method. */
 export type RemoteMethod =
   | 'snapshot' | 'selectTarget' | 'stopTask' | 'openWorker' | 'viewSource' | 'viewReport'
-  | 'deleteTask' | 'pruneUnopenable' | 'answerApproval' | 'markSessionBroken'
+  | 'viewApprovalPreview' | 'deleteTask' | 'pruneUnopenable' | 'answerApproval' | 'markSessionBroken'
 
 /** Read-only methods stay GET; every mutation is POST. */
-const READ_METHODS = new Set<RemoteMethod>(['snapshot', 'viewSource', 'viewReport'])
+const READ_METHODS = new Set<RemoteMethod>(['snapshot', 'viewSource', 'viewReport', 'viewApprovalPreview'])
 
 /**
  * MINOR: log a transport failure once per method, so a wire-format mismatch is
@@ -219,6 +219,8 @@ export async function snapshot(ctx: RemoteContext): Promise<PanelSnapshot | null
   const candidate = value as Partial<PanelSnapshot>
   if (!Array.isArray(candidate.tasks)) return null
   return {
+    ...(candidate.selectedTaskId !== undefined ? { selectedTaskId: candidate.selectedTaskId } : {}),
+    ...(candidate.selectedTargets !== undefined ? { selectedTargets: candidate.selectedTargets } : {}),
     running: candidate.running ?? 0,
     maxWorkers: candidate.maxWorkers ?? 0,
     queued: candidate.queued ?? 0,
@@ -338,12 +340,35 @@ export async function pruneUnopenable(ctx: RemoteContext): Promise<number | null
  * @param decision - `allow` (once) or `deny`.
  * @returns true when the Host answered an open request; false when none was open.
  */
+export async function viewApprovalPreview(
+  ctx: RemoteContext,
+  taskId: string,
+  approvalId: string,
+): Promise<ApprovalPreviewDetail | null> {
+  const value = await callRemote(ctx, 'viewApprovalPreview', { taskId, approvalId })
+  if (value === null || typeof value !== 'object') return null
+  const record = value as Partial<ApprovalPreviewDetail>
+  if (typeof record.id !== 'string' || typeof record.toolName !== 'string') return null
+  return {
+    id: record.id,
+    toolName: record.toolName,
+    ...(typeof record.summary === 'string' ? { summary: record.summary } : {}),
+    ...(typeof record.preview === 'string' ? { preview: record.preview } : {}),
+    ...(typeof record.reason === 'string' ? { reason: record.reason } : {}),
+  }
+}
+
 export async function answerApproval(
   ctx: RemoteContext,
   taskId: string,
   decision: 'allow' | 'deny',
+  approvalId?: string,
 ): Promise<boolean> {
-  return (await callRemote(ctx, 'answerApproval', { taskId, decision })) !== null
+  return (await callRemote(ctx, 'answerApproval', {
+    taskId,
+    decision,
+    ...(approvalId !== undefined && approvalId.length > 0 ? { approvalId } : {}),
+  })) !== null
 }
 
 /**

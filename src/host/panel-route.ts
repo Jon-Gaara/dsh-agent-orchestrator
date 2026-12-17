@@ -34,10 +34,10 @@ const WRITE_ACTIONS = new Set([
 ])
 
 /** JSON response helper (Content-Type must be explicit for `res.json()`). */
-const json = (status: number, body: unknown): Response =>
+const json = (status: number, body: unknown, extraHeaders?: Record<string, string>): Response =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8' },
+    headers: { 'content-type': 'application/json; charset=utf-8', ...extraHeaders },
   })
 
 /**
@@ -108,6 +108,7 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
           const snapshot = makeSnapshot(
             deps.store, deps.cfg, deps.liveCounts, storedSessions, deps.pendingApprovals,
             deps.sessionOpenable, deps.selectedTaskId?.(), deps.selectedTargets?.(),
+            deps.pendingApprovalDetails,
           )
           debugLog('route: snapshot served', {
             tasks: snapshot.tasks.length,
@@ -156,6 +157,16 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
           if (summary === undefined) return json(404, { error: 'no report' })
           return json(200, { taskId, summary })
         }
+        case 'viewApprovalPreview': {
+          const taskId = arg('taskId')
+          const approvalId = arg('approvalId')
+          if (taskId.length === 0 || approvalId.length === 0) {
+            return json(400, { error: 'taskId and approvalId are required' })
+          }
+          const detail = deps.viewApprovalPreview?.(taskId, approvalId) ?? null
+          if (detail === null) return json(404, { error: 'no approval preview found' }, { 'cache-control': 'no-store' })
+          return json(200, detail, { 'cache-control': 'no-store' })
+        }
         case 'deleteTask': {
           const taskId = arg('taskId')
           if (taskId.length === 0) return json(400, { error: 'taskId is required' })
@@ -170,14 +181,16 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
         case 'answerApproval': {
           const taskId = arg('taskId')
           const decision = arg('decision')
+          const rawApprovalId = arg('approvalId')
+          const approvalId = rawApprovalId.length > 0 ? rawApprovalId : undefined
           if (taskId.length === 0 || (decision !== 'allow' && decision !== 'deny')) {
             return json(400, { error: 'taskId and decision=allow|deny are required' })
           }
-          const answered = deps.answerApproval?.(taskId, decision) === true
+          const answered = deps.answerApproval?.(taskId, decision, approvalId) === true
           return answered
-            ? json(200, { taskId, decision })
+            ? json(200, { taskId, decision, ...(approvalId ? { approvalId } : {}) })
             // 409: the request is gone (decided in the conversation UI, or the
-            // Worker moved on). The panel refreshes instead of retrying.
+            // Worker moved on) or ambiguous without approvalId.
             : json(409, { error: 'no approval is open for that task' })
         }
         case 'pruneUnopenable': {

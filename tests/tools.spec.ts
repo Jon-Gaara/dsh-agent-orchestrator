@@ -429,6 +429,61 @@ describe('worker tools', () => {
     expect(deps.relay.submit).toHaveBeenCalledWith(t.id, expect.objectContaining({ kind: 'ready', summary: 'done' }))
   })
 
+  it('worker_report validates actionNeeded.required=true requires non-empty text', async () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    store.transition(t.id, 'running', 'router')
+    const deps = makeTestDeps(store, t.id)
+    const { worker_report } = defsOf(deps, makeWorkerTools)
+    await expect(
+      worker_report.execute({
+        taskId: t.id,
+        kind: 'ready',
+        summary: 'done',
+        align: { actionNeeded: { required: true, text: '   ' } },
+      }, exec),
+    ).rejects.toThrow(/actionNeeded\.text/)
+    expect(deps.relay.submit).not.toHaveBeenCalled()
+  })
+
+  it('worker_report truncates oversized headline/align fields and returns trimmedFields without failing', async () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    store.transition(t.id, 'running', 'router')
+    const deps = makeTestDeps(store, t.id)
+    const { worker_report } = defsOf(deps, makeWorkerTools)
+    const res: any = await worker_report.execute({
+      taskId: t.id,
+      kind: 'ready',
+      summary: 'done',
+      headline: 'H'.repeat(150),
+      align: {
+        goal: 'G'.repeat(140),
+        status: 'S'.repeat(250),
+        approach: ['A1', 'A2', 'A3', 'A4'],
+        verification: 'V'.repeat(220),
+        actionNeeded: { required: true, text: 'T'.repeat(250) },
+      },
+    }, exec)
+    expect(res.submitted).toBe(true)
+    expect(res.trimmedFields).toEqual([
+      'headline',
+      'align.goal',
+      'align.status',
+      'align.approach',
+      'align.verification',
+      'align.actionNeeded.text',
+    ])
+    const submittedReport = vi.mocked(deps.relay.submit).mock.calls[0][1] as any
+    expect(submittedReport.headline).toHaveLength(120)
+    expect(submittedReport.align.goal).toHaveLength(120)
+    expect(submittedReport.align.status).toHaveLength(200)
+    expect(submittedReport.align.approach).toHaveLength(3)
+    expect(submittedReport.align.verification).toHaveLength(200)
+    expect(submittedReport.align.actionNeeded.text).toHaveLength(200)
+    expect(submittedReport.trimmedFields).toEqual(res.trimmedFields)
+  })
+
   it('worker_handback requeues to slow path and never re-attaches to origin', async () => {
     const store = new TaskStore()
     const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')

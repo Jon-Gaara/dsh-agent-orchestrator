@@ -22,8 +22,11 @@ const setup = () => {
   const onStopTask = vi.fn()
   const onSelectTarget = vi.fn()
   const answerApproval = vi.fn(() => true)
-  registerPanelRoute(ctx, { store, cfg: { maxWorkers: 3 }, onStopTask, onSelectTarget, answerApproval } as never)
-  return { resource: resource!, store, task, onStopTask, onSelectTarget, answerApproval }
+  const viewApprovalPreview = vi.fn((taskId: string, approvalId: string) =>
+    approvalId === 'apr-1' ? { id: 'apr-1', toolName: 'bash', preview: '{"command":"ls"}' } : null,
+  )
+  registerPanelRoute(ctx, { store, cfg: { maxWorkers: 3 }, onStopTask, onSelectTarget, answerApproval, viewApprovalPreview } as never)
+  return { resource: resource!, store, task, onStopTask, onSelectTarget, answerApproval, viewApprovalPreview }
 }
 
 const url = (query = '') => `http://dsh.invalid${PANEL_ROUTE_PATH}${query}`
@@ -68,6 +71,29 @@ describe('panel route method rules', () => {
     expect(snap.status).toBe(200)
     const bad = await h.resource(new Request(url(), { method: 'POST', body: '{bad' }))
     expect(bad.status).toBe(400)
+  })
+
+  it('serves viewApprovalPreview on GET and forwards approvalId on POST answerApproval', async () => {
+    const h = setup()
+    const okPreview = await h.resource(
+      new Request(url(`?action=viewApprovalPreview&taskId=${h.task.id}&approvalId=apr-1`), { method: 'GET' }),
+    )
+    expect(okPreview.status).toBe(200)
+    expect(okPreview.headers.get('cache-control')).toBe('no-store')
+    expect(await okPreview.json()).toEqual({ id: 'apr-1', toolName: 'bash', preview: '{"command":"ls"}' })
+
+    const missing = await h.resource(
+      new Request(url(`?action=viewApprovalPreview&taskId=${h.task.id}&approvalId=apr-missing`), { method: 'GET' }),
+    )
+    expect(missing.status).toBe(404)
+
+    const ans = await h.resource(new Request(url(), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'answerApproval', args: { taskId: h.task.id, decision: 'allow', approvalId: 'apr-1' } }),
+    }))
+    expect(ans.status).toBe(200)
+    expect(h.answerApproval).toHaveBeenCalledWith(h.task.id, 'allow', 'apr-1')
   })
 })
 

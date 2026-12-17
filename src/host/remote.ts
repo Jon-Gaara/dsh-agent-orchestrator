@@ -29,9 +29,11 @@ import { Context } from '@deepseek-ai/cordis'
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { TaskStore } from '../core/store.ts'
 import { shortTitle, SHORT_TITLE_MAX } from '../core/short-title.ts'
+import { isTaskNeedingHuman } from '../core/report-align.ts'
 import { debugLog } from '../core/debug.ts'
 import type { PluginConfig } from '../config.ts'
-import type { PanelSnapshot, PanelTask, Task } from '../types.ts'
+import type { ApprovalPreviewDetail } from './approval-bridge.ts'
+import type { PanelSnapshot, PanelTask, PendingApprovalSummary, Task } from '../types.ts'
 
 /** Prototype descriptor key typert-protocol's `Remote` decorator writes. */
 const REMOTE_METHOD_DESCRIPTOR = '@deepseek-ai/dsh-typert-protocol/remote-methods'
@@ -57,26 +59,6 @@ function markRemoteMethod(prototype: object, method: string): void {
 /** Panel summary budget. Longer summaries are truncated and flagged. */
 const SUMMARY_LIMIT = 600
 
-/**
- * A Task needs a human when it is `waiting`, `blocked`, `failed`, or its
- * latest report carries an `attention` question (spec §13).
- */
-const needsHuman = (task: Task): boolean => {
-  // A STOPPED Task never needs a human, whatever it was asking before.
-  //
-  // The attention check below reads latestReport, and stopping a Task does not
-  // clear that report: a waiting Task that still carried a question was counted
-  // as needing a human AFTER being stopped, so it appeared under both "needs
-  // you" and "finished" in the panel filters.
-  if (task.state === 'stopped') return false
-  return (
-    task.state === 'waiting' ||
-    task.state === 'blocked' ||
-    task.state === 'failed' ||
-    task.latestReport?.attention !== undefined
-  )
-}
-
 const panelTask = (
   task: Task,
   now: number,
@@ -91,9 +73,17 @@ const panelTask = (
    */
   pendingApprovals?: ReadonlyMap<string, string>,
   sessionOpenable?: (sessionId: string) => boolean,
+  pendingApprovalDetails?: ReadonlyMap<string, readonly PendingApprovalSummary[]>,
 ): PanelTask => {
   const raw = task.latestReport?.summary
   const truncated = raw !== undefined && raw.length > SUMMARY_LIMIT
+  const details = pendingApprovalDetails?.get(task.id)
+  const approvalsList = details !== undefined && details.length > 0 ? [...details] : undefined
+  const legacyApprovalTool = approvalsList !== undefined ? approvalsList[0].toolName : pendingApprovals?.get(task.id)
+  const headline = task.latestReport?.headline
+  const align = task.latestReport?.align
+  const actionNeeded = align?.actionNeeded
+  const trimmedFields = task.latestReport?.trimmedFields
   return {
     id: task.id,
     type: task.type,
@@ -122,6 +112,10 @@ const panelTask = (
         }
       : {}),
     ...(raw !== undefined ? { summary: truncated ? raw.slice(0, SUMMARY_LIMIT) : raw } : {}),
+    ...(headline !== undefined && headline.length > 0 ? { headline } : {}),
+    ...(align !== undefined ? { align } : {}),
+    ...(actionNeeded !== undefined ? { actionNeeded } : {}),
+    ...(trimmedFields !== undefined && trimmedFields.length > 0 ? { trimmedFields } : {}),
     // The short name, from the request itself. Same helper the sidebar uses,
     // so one Task cannot read as two different things.
     title: shortTitle(task.source.text, SHORT_TITLE_MAX, task.id),
@@ -138,10 +132,9 @@ const panelTask = (
     ...(task.source !== undefined ? { source: { ref: task.source.ref } } : {}),
     // An open approval request means a human must act before the Worker can
     // continue, even though the Task itself is still `running`.
-    ...(pendingApprovals?.get(task.id) === undefined
-      ? {}
-      : { pendingApprovalTool: pendingApprovals.get(task.id) }),
-    needsHuman: needsHuman(task) || pendingApprovals?.has(task.id) === true,
+    ...(legacyApprovalTool === undefined ? {} : { pendingApprovalTool: legacyApprovalTool }),
+    ...(approvalsList === undefined ? {} : { pendingApprovals: approvalsList }),
+    needsHuman: isTaskNeedingHuman(task, approvalsList ?? (legacyApprovalTool !== undefined)),
     stoppedByHuman: task.stoppedByHuman,
   }
 }
@@ -170,10 +163,15 @@ export function makeSnapshot(
   selectedTaskId?: string,
   /** Every Router's Fast Path target, for the panel's multi-highlight. */
   selectedTargets?: Record<string, string>,
+  /** Task id → lightweight approval summaries for all open approvals. */
+  pendingApprovalDetails?: () => ReadonlyMap<string, readonly PendingApprovalSummary[]>,
 ): PanelSnapshot {
   const now = Date.now()
   const approvals = pendingApprovals?.()
-  const projected = store.listTasks().map(t => panelTask(t, now, storedSessions, approvals, sessionOpenable))
+  const approvalDetails = pendingApprovalDetails?.()
+  const projected = store.listTasks().map(t =>
+    panelTask(t, now, storedSessions, approvals, sessionOpenable, approvalDetails),
+  )
   const counts = liveCounts?.() ?? { running: 0, queued: 0 }
   return {
     // The HOST owns this: sending a message consumes the selection, so a
@@ -201,7 +199,6 @@ export interface RemoteDeps {
    * `queued` were hardcoded to 0.
    */
   liveCounts?: () => { running: number; queued: number }
-  /** Called after the panel selects a task, so the next message can Fast Path to it. */
   /**
    * Whether a stored Worker session is actually worth opening.
    *
@@ -210,9 +207,9 @@ export interface RemoteDeps {
    */
   sessionOpenable?: (sessionId: string) => boolean
   /** The Task currently selected as the Fast Path target. */
-  selectedTaskId?: () => string | undefined,
+  selectedTaskId?: () => string | undefined
   /** Every Router target, for the panel multi-highlight. */
-  selectedTargets?: () => Record<string, string>,
+  selectedTargets?: () => Record<string, string>
   /** `undefined` CLEARS the target: arming by mistake must be undoable. */
   onSelectTarget?: (taskId: string | undefined) => void
   /** Stop a task from the panel (spec §13 叫停优先). */
@@ -226,14 +223,18 @@ export interface RemoteDeps {
    * on an unapproved tool is `running`, so the Task state alone cannot show it.
    */
   pendingApprovals?: () => ReadonlyMap<string, string>
+  /** Task id → lightweight approval summaries for all open approvals. */
+  pendingApprovalDetails?: () => ReadonlyMap<string, readonly PendingApprovalSummary[]>
+  /** On-demand read of the full redacted parameter preview for one approval. */
+  viewApprovalPreview?: (taskId: string, approvalId: string) => ApprovalPreviewDetail | null
   /**
    * Decide one pending approval.
    *
-   * Returns false when no request is open for that Task (already decided, or
-   * never one), so the panel can say "no longer waiting" instead of pretending
-   * the click did something.
+   * Returns false when no request is open for that Task (already decided,
+   * ambiguous without `approvalId`, or never one), so the panel can say
+   * "no longer waiting" instead of pretending the click did something.
    */
-  answerApproval?: (taskId: string, decision: 'allow' | 'deny') => boolean
+  answerApproval?: (taskId: string, decision: 'allow' | 'deny', approvalId?: string) => boolean
   /**
    * Read the ids of sessions whose transcript is stored.
    *
@@ -273,6 +274,7 @@ class RouterWorkerPanel extends TypertRemoteService {
       this.deps.pendingApprovals, this.deps.sessionOpenable,
       this.deps.selectedTaskId?.(),
       this.deps.selectedTargets?.(),
+      this.deps.pendingApprovalDetails,
     )
     // Served-snapshot diagnostics: this line distinguishes "the Client never
     // called" (a Client-half loading problem) from "the Client called and got
@@ -315,33 +317,25 @@ class RouterWorkerPanel extends TypertRemoteService {
   }
 
   /**
-   * The FULL (untruncated) report summary — a READ-ONLY method.
-   *
-   * IMPORTANT #11: the truncated-summary affordance in the panel must fetch
-   * the full SUMMARY, never the ORIGINAL REQUEST (which `viewSource` returns
-   * and which has its own unconditional button).
-   */
-  /**
    * Decide one pending approval on behalf of the user.
    *
    * @param taskId - the Task whose Worker is waiting.
    * @param decision - `allow` (once) or `deny`.
+   * @param approvalId - optional specific approval id for concurrent approvals.
    * @returns whether a request was open and has now been answered.
    */
-  async answerApproval(taskId: string, decision: string): Promise<{ answered: boolean }> {
+  async answerApproval(taskId: string, decision: string, approvalId?: string): Promise<{ answered: boolean }> {
     const normalized = decision === 'allow' ? 'allow' : 'deny'
-    return { answered: this.deps.answerApproval?.(taskId, normalized) === true }
+    return { answered: this.deps.answerApproval?.(taskId, normalized, approvalId) === true }
   }
 
   /**
-   * Remove one finished Task (the Client's `deleteTask` action).
-   *
-   * Without this the Client's fallback chain found no method and reported a
-   * failure on every call, even though the HTTP route supports it.
-   *
-   * @param taskId - the Task to remove.
-   * @returns whether the store removed it.
+   * Read the full redacted parameter preview for one pending approval (READ-ONLY).
    */
+  async viewApprovalPreview(taskId: string, approvalId: string): Promise<ApprovalPreviewDetail | null> {
+    return this.deps.viewApprovalPreview?.(taskId, approvalId) ?? null
+  }
+
   /**
    * Record that this Task's Worker session shows an empty page.
    *
@@ -360,6 +354,7 @@ class RouterWorkerPanel extends TypertRemoteService {
       return { marked: false }
     }
   }
+
   async deleteTask(taskId: string): Promise<{ deleted: boolean }> {
     try {
       this.deps.store.removeTask(taskId)
@@ -411,6 +406,7 @@ markRemoteMethod(RouterWorkerPanel.prototype, 'stopTask')
 markRemoteMethod(RouterWorkerPanel.prototype, 'openWorker')
 markRemoteMethod(RouterWorkerPanel.prototype, 'viewSource')
 markRemoteMethod(RouterWorkerPanel.prototype, 'viewReport')
+markRemoteMethod(RouterWorkerPanel.prototype, 'viewApprovalPreview')
 markRemoteMethod(RouterWorkerPanel.prototype, 'answerApproval')
 markRemoteMethod(RouterWorkerPanel.prototype, 'deleteTask')
 markRemoteMethod(RouterWorkerPanel.prototype, 'pruneUnopenable')

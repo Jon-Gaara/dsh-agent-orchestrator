@@ -110,7 +110,10 @@ export const createAgentClassifier = (deps: ClassifierDeps): AgentClassifier => 
     const type = store.getTask(taskId)?.type
     if (type === undefined) return undefined
     const allow = cfg.roleMap[type]?.toolAllowList
-    return allow !== undefined && allow.length > 0 ? [...allow] : undefined
+    if (allow === undefined || allow.length === 0) return undefined
+    // Always preserve WORKER_TOOLS so a role allow list never hides the Worker's
+    // own ack/report/handback reporting channel.
+    return [...new Set([...allow, ...WORKER_TOOLS])]
   }
 
   const classifyAgent = (

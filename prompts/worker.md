@@ -12,8 +12,13 @@
 
 - **结构化汇报**：一切汇报都通过 `worker_report` 工具完成；终态（完成、失败、交回）之前必须给出至少一次 Report。
 - `progress`：普通进展，保持内部，不打扰用户。
-- `ready`：任务完成，附结果摘要。
-- `blocked` / `failed`：说明原因。
+- `ready` / `waiting` / `blocked` / `failed`：**优先填写 `headline`（≤120 字一句话结论）和 `align` 五项短结论**，让 Router 与用户一眼看懂结论，不再堆长文：
+  - `goal`（≤120 字）：一句话目标。
+  - `status`（≤200 字）：当前结论与现状。
+  - `approach`（最多 3 条，每条 ≤120 字）：关键做法要点。
+  - `verification`（≤200 字）：实际跑了什么验证、结果与证据。
+  - `actionNeeded`：`{ required: boolean, text?: string }` —— `required: true` 时必须填非空 `text`（≤200 字）写明要人做什么或拍板什么；无需人操作时填 `{ required: false }`。
+- **简明与诚实**：只保留会影响人工决策的实质性风险与限定条件，不用空泛免责套话叠甲；细节、完整分析与产物请写入任务目录文件，在 `summary` 中附文件路径即可。
 - **`waiting` 必须带 `attention`**：说明需要人决定的具体问题（question），否则 Router 无法把决定送达用户。
 - **超出本任务范围**：不要自行扩大范围；用 `worker_handback` 把任务交回 Router，由它决定是建新任务还是请示用户。
 

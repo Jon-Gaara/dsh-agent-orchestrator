@@ -51,7 +51,7 @@ export interface RoleConfig {
    * concept, so the plugin cannot guess one. Without a mapping the Worker uses
    * the preset's default model.
    */
-  modelTier: 'light' | 'strong'
+  modelTier: string
 }
 
 /**
@@ -77,6 +77,11 @@ export interface PluginConfig {
    * with `sessionController.selectModel` when a Worker Session is created.
    */
   modelTiers?: Record<string, ModelTierConfig>
+  /**
+   * Optional model tier (key in `modelTiers`) to apply automatically to newly
+   * created Router sessions that have no recorded model selection yet.
+   */
+  routerModelTier?: string
   retry: RetryConfig
   watchdog: WatchdogSettings
   relay: RelaySettings
@@ -85,7 +90,7 @@ export interface PluginConfig {
 const roleMapSchema = Schema.dict(Schema.object({
   promptFragment: Schema.string().default(''),
   toolAllowList: Schema.array(Schema.string()).default([]),
-  modelTier: Schema.union(['light', 'strong']).default('strong'),
+  modelTier: Schema.string().default('strong'),
 })).default({ general: { promptFragment: '', toolAllowList: [], modelTier: 'strong' } })
 
 const configSchema = Schema.object({
@@ -98,6 +103,7 @@ const configSchema = Schema.object({
     model: Schema.string().required(),
     reasoningEffort: Schema.string(),
   })).default({}),
+  routerModelTier: Schema.string(),
   retry: Schema.object({
     baseMs: Schema.number().default(5000),
     maxMs: Schema.number().default(300000),

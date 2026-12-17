@@ -14,7 +14,8 @@ import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import { TaskStore } from '../core/store.ts'
 import { handback } from '../core/routing.ts'
-import type { Report, ReportKind, Attention, Input } from '../types.ts'
+import { normalizeReportAlign } from '../core/report-align.ts'
+import type { Report, ReportKind, Attention, Input, ReportAlign } from '../types.ts'
 import type { ToolDeps } from './router-tools.ts'
 import { resolveActingTaskId, losslessTool } from './router-tools.ts'
 import { anyObject, jsonOutput, parse, renderJson } from './tool-kit.ts'
@@ -24,11 +25,34 @@ export type { ToolDeps } from './router-tools.ts'
 
 const REPORT_KINDS = ['progress', 'waiting', 'ready', 'blocked', 'failed'] as const
 
+const actionNeededSchema = z.object({
+  required: z.boolean(),
+  text: z.string().optional(),
+}).superRefine((val, ctx) => {
+  if (val.required && (typeof val.text !== 'string' || val.text.trim().length === 0)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['text'],
+      message: 'actionNeeded.text must be non-empty when actionNeeded.required is true',
+    })
+  }
+})
+
+const alignArgsSchema = z.object({
+  goal: z.string().optional(),
+  status: z.string().optional(),
+  approach: z.array(z.string()).optional(),
+  verification: z.string().optional(),
+  actionNeeded: actionNeededSchema.optional(),
+}).loose()
+
 const ackArgsSchema = z.object({ taskId: z.string() })
 const reportArgsSchema = z.object({
   taskId: z.string(),
   kind: z.enum(REPORT_KINDS),
   summary: z.string(),
+  headline: z.string().optional(),
+  align: alignArgsSchema.optional(),
   attention: z.object({ question: z.string() }).loose().optional(),
 })
 const handbackArgsSchema = z.object({ taskId: z.string(), inputId: z.string(), reason: z.string() })
@@ -97,6 +121,8 @@ export function makeWorkerTools(deps: ToolDeps): { defs: ToolDefinition[] } {
     name: 'worker_report',
     description:
       'Submit a structured report to the Router. kind waiting REQUIRES attention with a question. ' +
+      'Prefer concise headline (<= 120 chars) and align (5-item summary: goal, status, approach <= 3, verification, actionNeeded). ' +
+      'Over-length headline/align fields are truncated automatically with trimmedFields reported. ' +
       'Reports on a terminal (stopped) task are refused.',
     parameters: {
       type: 'object',
@@ -104,13 +130,40 @@ export function makeWorkerTools(deps: ToolDeps): { defs: ToolDefinition[] } {
         taskId: { type: 'string' },
         kind: { type: 'string', enum: [...REPORT_KINDS] },
         summary: { type: 'string' },
+        headline: {
+          type: 'string',
+          description: 'One-line conclusion headline (<= 120 chars).',
+        },
+        align: {
+          type: 'object',
+          description: 'Structured 5-item concise conclusion for human/Router alignment.',
+          properties: {
+            goal: { type: 'string', description: 'One-sentence goal (<= 120 chars).' },
+            status: { type: 'string', description: 'Current conclusion/status (<= 200 chars).' },
+            approach: {
+              type: 'array',
+              description: 'Key approach bullet points (at most 3 items, each <= 120 chars).',
+              items: { type: 'string' },
+            },
+            verification: { type: 'string', description: 'Verification result and evidence (<= 200 chars).' },
+            actionNeeded: {
+              type: 'object',
+              description: 'Whether human action or decision is required.',
+              properties: {
+                required: { type: 'boolean', description: 'True when human decision/action is required.' },
+                text: { type: 'string', description: 'Required non-empty action description when required=true (<= 200 chars).' },
+              },
+              required: ['required'],
+            },
+          },
+        },
         attention: anyObject,
       },
       required: ['taskId', 'kind', 'summary'],
     },
     output: { schema: jsonOutput, render: renderJson },
     async execute(args, exec) {
-      const { taskId, kind, summary, attention } = parse(reportArgsSchema, args)
+      const { taskId, kind, summary, headline, align, attention } = parse(reportArgsSchema, args)
       if (!ownTask(taskId, exec)) {
         return forbid(taskId, exec)
       }
@@ -121,10 +174,17 @@ export function makeWorkerTools(deps: ToolDeps): { defs: ToolDefinition[] } {
       if (kind === 'waiting' && !attention) {
         throw new Error('attention required: a waiting report must carry attention.question')
       }
+      const normalized = normalizeReportAlign({
+        ...(headline !== undefined ? { headline } : {}),
+        ...(align !== undefined ? { align: align as ReportAlign } : {}),
+      })
       const report: Report = {
         kind: kind as ReportKind,
         summary,
         producedAt: Date.now(),
+        ...(normalized.headline !== undefined ? { headline: normalized.headline } : {}),
+        ...(normalized.align !== undefined ? { align: normalized.align } : {}),
+        ...(normalized.trimmedFields.length > 0 ? { trimmedFields: normalized.trimmedFields } : {}),
         ...(attention ? { attention: attention as Attention } : {}),
       }
       // The coordinator is the single writer: record, release the slot, notify.
@@ -132,7 +192,12 @@ export function makeWorkerTools(deps: ToolDeps): { defs: ToolDefinition[] } {
       // test) that did not wire one, and does the same three things itself.
       if (deps.coordinator !== undefined) await deps.coordinator.report(taskId, report)
       else await deps.relay.submit(taskId, report)
-      return { submitted: true, taskId, kind }
+      return {
+        submitted: true,
+        taskId,
+        kind,
+        ...(normalized.trimmedFields.length > 0 ? { trimmedFields: normalized.trimmedFields } : {}),
+      }
     },
   }
 

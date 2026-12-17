@@ -22,4 +22,18 @@ describe('Config', () => {
     expect(configured.modelTiers?.strong).toEqual({ provider: 'deepseek', model: 'deepseek-chat' })
     expect(() => Config({ modelTiers: { strong: { provider: 'deepseek' } } } as never)).toThrow()
   })
+  it('allows arbitrary custom modelTier names in roleMap and optional routerModelTier', () => {
+    const c = Config({
+      roleMap: {
+        planner: { promptFragment: 'plan', toolAllowList: ['read'], modelTier: 'reasoning-xl' },
+      },
+      modelTiers: {
+        'reasoning-xl': { provider: 'deepseek', model: 'deepseek-reasoner' },
+        'router-fast': { provider: 'deepseek', model: 'deepseek-chat' },
+      },
+      routerModelTier: 'router-fast',
+    })
+    expect(c.roleMap.planner.modelTier).toBe('reasoning-xl')
+    expect(c.routerModelTier).toBe('router-fast')
+  })
 })
