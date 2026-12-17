@@ -12,8 +12,12 @@
  * instead of a search for every cast.
  */
 
+import { debugLog } from '../core/debug.ts'
+
 /** A cancel handle returned by `ctx.setTimeout`. */
 export type Cancel = () => void
+
+let warnedMissingOn = false
 
 /** The fiber slice this plugin relies on. */
 interface FiberSlots {
@@ -57,8 +61,16 @@ export const fiberOn = (
 ): Cancel => {
   const slots = ctx as FiberSlots | undefined
   const on = slots?.on
-  if (typeof on !== 'function') return () => {}
+  if (typeof on !== 'function') {
+    if (!warnedMissingOn) {
+      warnedMissingOn = true
+      debugLog('fiberOn: host context has no `on` hook; event listeners skipped', { event })
+      console.warn(`[dsh-agent-orchestrator] host context has no 'on' hook; cannot listen to '${event}'`)
+    }
+    return () => {}
+  }
   // `prepend` puts the listener AHEAD of the shipped one: the approval bridge must
   // see the request before the Host answers it.
-  return on.call(ctx, event, listener, { global: true, ...options })
+  const dispose = on.call(ctx, event, listener, { global: true, ...options })
+  return typeof dispose === 'function' ? dispose : () => {}
 }

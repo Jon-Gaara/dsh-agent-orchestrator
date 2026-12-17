@@ -21,13 +21,13 @@ const findingSchema = z.object({
   severity: z.enum(SEVERITIES),
   file: z.string().optional(),
   line: z.number().int().positive().optional(),
-  summary: z.string().min(1),
+  summary: z.string().trim().min(1),
   evidence: z.string().optional(),
 })
 
 const reviewReportArgsSchema = z.object({
   verdict: z.enum(VERDICTS),
-  summary: z.string().min(1),
+  summary: z.string().trim().min(1),
   findings: z.array(findingSchema).optional(),
 })
 
@@ -77,7 +77,14 @@ export function makeReviewReportTool(reviewManager: Pick<ReviewManager, 'submitR
           reason: 'forbidden: review_report requires an identified review session',
         }
       }
-      return reviewManager.submitReport(sessionId, parsed, exec?.agent)
+      try {
+        return await reviewManager.submitReport(sessionId, parsed, exec?.agent)
+      } catch (error) {
+        return {
+          refused: true,
+          reason: error instanceof Error ? error.message : String(error),
+        }
+      }
     },
   }
   return losslessTool(def)

@@ -46,7 +46,7 @@ export interface TaskCoordinatorDeps {
     /** Deliver into an existing session, borrowing a slot if the Worker had none. */
     deliverRevived: (taskId: string, content: string, via: AttachPath) => Promise<'delivered' | 'queued'>
     /** Queue follow-up text when a relaunch had to wait behind a full pool. */
-    queuePendingDelivery?: (taskId: string, content: string) => void
+    queuePendingDelivery?: (taskId: string, content: string, via?: AttachPath) => void
     stop: (taskId: string, by: string) => void
     /** Release the Task's slot; idempotent. */
     complete: (taskId: string) => void
@@ -191,7 +191,7 @@ export class TaskCoordinator {
       if (hasLiveSession) {
         return await workerManager.deliverRevived(taskId, content, via)
       }
-      workerManager.queuePendingDelivery?.(taskId, content)
+      workerManager.queuePendingDelivery?.(taskId, content, via)
       this.deps.wake?.(taskId)
       return 'queued'
     }

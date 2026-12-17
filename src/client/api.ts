@@ -162,9 +162,19 @@ async function callChannel(
  * @param args - the named wire arguments.
  * @returns the unwrapped value, or null.
  */
-async function callHttp(method: RemoteMethod, args: Record<string, unknown>): Promise<unknown> {
+const HTTP_TIMEOUT_MS = 15_000
+
+type HttpCallResult =
+  | { kind: 'ok'; value: unknown }
+  | { kind: 'client-error'; status: number }
+  | { kind: 'transport-error' }
+
+async function callHttp(method: RemoteMethod, args: Record<string, unknown>): Promise<HttpCallResult> {
   try {
     let response: Response
+    const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(HTTP_TIMEOUT_MS)
+      : undefined
     if (READ_METHODS.has(method)) {
       const query = new URLSearchParams({ action: method })
       for (const [key, value] of Object.entries(args)) {
@@ -174,6 +184,7 @@ async function callHttp(method: RemoteMethod, args: Record<string, unknown>): Pr
         method: 'GET',
         headers: { accept: 'application/json' },
         credentials: 'same-origin',
+        ...(signal !== undefined ? { signal } : {}),
       })
     } else {
       response = await fetch(PANEL_ROUTE, {
@@ -181,16 +192,20 @@ async function callHttp(method: RemoteMethod, args: Record<string, unknown>): Pr
         headers: { accept: 'application/json', 'content-type': 'application/json' },
         credentials: 'same-origin',
         body: JSON.stringify({ action: method, args }),
+        ...(signal !== undefined ? { signal } : {}),
       })
     }
     if (!response.ok) {
       logFailureOnce('http', method, new Error(`HTTP ${response.status}`))
-      return null
+      if (response.status >= 400 && response.status < 500) {
+        return { kind: 'client-error', status: response.status }
+      }
+      return { kind: 'transport-error' }
     }
-    return await response.json()
+    return { kind: 'ok', value: await response.json() }
   } catch (error) {
     logFailureOnce('http', method, error)
-    return null
+    return { kind: 'transport-error' }
   }
 }
 
@@ -200,10 +215,11 @@ export async function callRemote(
   args: Record<string, unknown> = {},
 ): Promise<unknown> {
   // The bundle's own HTTP route first: it is the only carrier a third-party
-  // bundle can rely on (see PANEL_ROUTE). The other two remain as fallbacks for
-  // a deployment that does mount the namespace.
+  // bundle can rely on (see PANEL_ROUTE). Do NOT fall back to RPC transports
+  // when HTTP explicitly refused the request with a 4xx business error.
   const http = await callHttp(method, args)
-  if (http !== null) return http
+  if (http.kind === 'ok') return http.value
+  if (http.kind === 'client-error') return null
   const direct = await callNamespace(ctx, method, args)
   if (direct !== null) return direct
   return callChannel(ctx, method, args)

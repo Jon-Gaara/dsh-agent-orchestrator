@@ -100,5 +100,6 @@ export function computeHeterogeneity(
   const w = normalizeModelInfo(workerModel)
   const r = normalizeModelInfo(reviewerModel)
   if (w === undefined || r === undefined) return false
-  return w.provider !== r.provider || w.model !== r.model
+  return w.provider.toLowerCase() !== r.provider.toLowerCase()
+    || w.model.toLowerCase() !== r.model.toLowerCase()
 }

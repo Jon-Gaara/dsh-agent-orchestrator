@@ -283,7 +283,7 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
           if (detail !== null) {
             setApprovalPreviews((previous) => ({ ...previous, [key]: detail }))
           }
-        })
+        }).catch(() => {})
       }
     },
     // The original request is READ-ONLY: it is fetched, never aliased to a
@@ -301,7 +301,7 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
           if (text !== null) {
             setSources((previous: SourceMap) => ({ ...previous, [taskId]: text }))
           }
-        })
+        }).catch(() => {})
       }
     },
     // IMPORTANT #11: the truncated summary's "more" button shows the FULL
@@ -318,7 +318,7 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
           if (text !== null) {
             setReports((previous: SourceMap) => ({ ...previous, [taskId]: text }))
           }
-        })
+        }).catch(() => {})
       }
     },
   }
@@ -327,7 +327,7 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
   // the state because Panel is a pure component.
   const [notify, setNotify] = R.useState(notificationStatus())
   const toggleNotify = (on: boolean): void => {
-    void setNotificationsEnabled(on).then(setNotify)
+    void setNotificationsEnabled(on).then(setNotify).catch(() => {})
   }
 
   return h(Panel, {

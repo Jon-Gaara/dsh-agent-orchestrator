@@ -70,12 +70,9 @@ const useFeedFallback = (R: { useState: <S>(initial: S) => [S, (next: S) => void
 export function TaskBadge(props: SessionRowTrailingProps): ReactElement | null {
   const R = react()
   const h = R.createElement
-  // `useSyncExternalStore` is the correct hook for an external feed; when the
-  // installed React does not expose it, fall back to a plain subscription so
-  // the badge still updates.
-  const snapshot = R.useSyncExternalStore !== undefined
-    ? R.useSyncExternalStore(subscribeTaskFeed, getTaskFeed, getTaskFeed)
-    : useFeedFallback(R)
+  // Unconditional subscription hook preserves React's Rules of Hooks across
+  // environments regardless of whether `useSyncExternalStore` is exposed.
+  const snapshot = useFeedFallback(R)
   const { total, needsHuman, active } = countSessionTasks(snapshot, props.sessionId)
   if (total === 0) return null
 

@@ -36,6 +36,7 @@ let ctx: RemoteContext | undefined
 let loader: Loader | undefined
 /** The panel's cadence; changed through `setTaskFeedLoader(loader, pollMs)`. */
 const POLL_MS = 2_000
+const PULL_TIMEOUT_MS = 15_000
 let pollMs = POLL_MS
 let inFlight = false
 let refreshQueued = false
@@ -86,8 +87,14 @@ const pull = (): void => {
   inFlight = true
   const gen = generation
   const active = loader
-  void Promise.resolve()
-    .then(() => active())
+  let timeoutId: ReturnType<typeof setTimeout> | undefined
+  const timed = Promise.race([
+    Promise.resolve().then(() => active()),
+    new Promise<null>((resolve) => {
+      timeoutId = setTimeout(() => resolve(null), PULL_TIMEOUT_MS)
+    }),
+  ])
+  void timed
     .then((next) => {
       if (gen !== generation) return
       if (next === null) publishFailure()
@@ -98,10 +105,13 @@ const pull = (): void => {
       publishFailure()
     })
     .finally(() => {
-      inFlight = false
-      if (refreshQueued) {
-        refreshQueued = false
-        pull()
+      if (timeoutId !== undefined) clearTimeout(timeoutId)
+      if (gen === generation) {
+        inFlight = false
+        if (refreshQueued) {
+          refreshQueued = false
+          pull()
+        }
       }
     })
 }
@@ -154,6 +164,7 @@ export const setTaskFeedLoader = (next: Loader | undefined, nextPollMs?: number)
   current = null
   offline = false
   settled = false
+  inFlight = false
   refreshQueued = false
   // Do not notify here: subscribers that already had a snapshot (sidebar
   // badges) should keep showing it until the new source answers, instead of

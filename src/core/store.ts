@@ -149,7 +149,8 @@ export class TaskStore {
       if (t) return t
     }
     const now = Date.now()
-    const id = makeTaskId()
+    let id = makeTaskId()
+    while (this.tasks.has(id)) id = makeTaskId()
     const task: Task = {
       id,
       threadId: id,

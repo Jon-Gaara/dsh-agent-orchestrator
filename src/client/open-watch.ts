@@ -68,10 +68,14 @@ export const watchOpenedConversation = (deps: {
   settleMs?: number
   /** Timer factory (a seam for tests). */
   schedule?: (fn: () => void, ms: number) => unknown
-}): void => {
-  if (deps.projectionHasTurns === false) return
+  /** Timer cancel hook (a seam for tests; defaults to `clearTimeout`). */
+  cancel?: (handle: unknown) => void
+}): (() => void) => {
+  if (deps.projectionHasTurns === false) return () => {}
   const settle = deps.settleMs ?? SETTLE_MS
+  let cancelled = false
   const run = (): void => {
+    if (cancelled) return
     const turns = deps.count()
     // Negative means "could not tell" — never act on that.
     if (turns < 0) return
@@ -83,5 +87,12 @@ export const watchOpenedConversation = (deps: {
     }
   }
   const schedule = deps.schedule ?? ((fn, ms) => setTimeout(fn, ms))
-  schedule(run, settle)
+  const cancel = deps.cancel ?? ((handle) => {
+    if (handle !== undefined) clearTimeout(handle as ReturnType<typeof setTimeout>)
+  })
+  const handle = schedule(run, settle)
+  return () => {
+    cancelled = true
+    cancel(handle)
+  }
 }

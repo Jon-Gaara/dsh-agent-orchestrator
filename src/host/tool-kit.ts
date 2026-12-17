@@ -6,6 +6,7 @@
  */
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
+import { toLosslessJson } from '../core/json.ts'
 
 /** Schema for an argument object whose shape the tool validates itself. */
 export const anyObject: JsonSchemaNode = { type: 'object' }
@@ -14,9 +15,14 @@ export const anyObject: JsonSchemaNode = { type: 'object' }
 export const jsonOutput: JsonSchemaNode = {}
 
 /** Render a tool result as one JSON text block. */
-export const renderJson = (_args: unknown, value: unknown) => [
-  { type: 'text' as const, text: JSON.stringify(value) },
-]
+export const renderJson = (_args: unknown, value: unknown) => {
+  try {
+    const text = JSON.stringify(toLosslessJson(value)) ?? 'null'
+    return [{ type: 'text' as const, text }]
+  } catch {
+    return [{ type: 'text' as const, text: 'null' }]
+  }
+}
 
 /**
  * Parse tool arguments, throwing a zod error the model can read.

@@ -189,8 +189,8 @@ export class WorkerManager {
   private readonly held = new Map<string, 'normal' | 'human'>()
   /** Tasks with a launch in flight, so a duplicate `launch` cannot mint two sessions. */
   private readonly launching = new Set<string>()
-  /** Follow-ups that found no free slot, kept as TEXT so they can be delivered later. */
-  private readonly pendingDeliveries = new Map<string, string[]>()
+  /** Follow-ups that found no free slot, kept with delivery mode so Fast Path retains +1 priority. */
+  private readonly pendingDeliveries = new Map<string, Array<{ content: string; via: 'fast-path' | 'slow-path' }>>()
 
   /** How many queued follow-ups are waiting for a slot (diagnostics/tests). */
   get pendingDeliveryCount(): number {
@@ -200,9 +200,9 @@ export class WorkerManager {
   }
 
   /** Queue follow-up text for a Task waiting for a slot before its session exists. */
-  queuePendingDelivery(taskId: string, content: string): void {
+  queuePendingDelivery(taskId: string, content: string, via: 'fast-path' | 'slow-path' = 'slow-path'): void {
     const queued = this.pendingDeliveries.get(taskId) ?? []
-    queued.push(content)
+    queued.push({ content, via })
     this.pendingDeliveries.set(taskId, queued)
     this.slots.enqueueWake(taskId)
   }
@@ -275,9 +275,9 @@ export class WorkerManager {
       const waiting = this.pendingDeliveries.get(taskId)
       if (waiting !== undefined && waiting.length > 0) {
         this.pendingDeliveries.delete(taskId)
-        for (const text of waiting) {
+        for (const item of waiting) {
           try {
-            await this.deliver(taskId, text)
+            await this.deliver(taskId, item.content)
           } catch (error) {
             this.deps.onError?.(error)
           }
@@ -478,7 +478,7 @@ export class WorkerManager {
       // call launch, which is a no-op for a Task that already has a session — so
       // the message waited for a slot and then never reached the Worker.
       const queued = this.pendingDeliveries.get(taskId) ?? []
-      queued.push(content)
+      queued.push({ content, via })
       this.pendingDeliveries.set(taskId, queued)
       this.slots.enqueueWake(taskId)
       return 'queued'
@@ -613,8 +613,8 @@ export class WorkerManager {
         const queuedTask = this.store.getTask(id)
         if (queuedTask !== undefined && sessionOf(queuedTask) !== undefined) {
           this.pendingDeliveries.delete(id)
-          for (const text of waiting) {
-            void this.deliverRevived(id, text, 'slow-path').catch((error: unknown) => {
+          for (const item of waiting) {
+            void this.deliverRevived(id, item.content, item.via).catch((error: unknown) => {
               this.deps.onError?.(error)
             })
           }

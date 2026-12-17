@@ -59,6 +59,23 @@ function markRemoteMethod(prototype: object, method: string): void {
 /** Panel summary budget. Longer summaries are truncated and flagged. */
 const SUMMARY_LIMIT = 600
 
+/**
+ * Shared predicate determining whether a Task's Worker session is openable in the UI.
+ */
+export const isWorkerSessionOpenable = (
+  task: Task,
+  storedSessions: ReadonlySet<string> | undefined,
+  sessionOpenable?: (sessionId: string) => boolean,
+): boolean => {
+  const sessionId = task.assignments[0]?.workerSessionId
+  if (storedSessions === undefined || sessionId === undefined) return true
+  return (
+    storedSessions.has(sessionId)
+    && (sessionOpenable?.(sessionId) ?? true)
+    && task.workerSessionBroken !== true
+  )
+}
+
 const panelTask = (
   task: Task,
   now: number,
@@ -103,11 +120,7 @@ const panelTask = (
             : {
                 // Both checks must pass: the session is listed AND is worth
                 // opening. A listed-but-blank session still gets no button.
-                workerSessionOpenable:
-                  storedSessions.has(task.assignments[0].workerSessionId)
-                  && (sessionOpenable?.(task.assignments[0].workerSessionId) ?? true)
-                  // A person who found an empty page is the authority.
-                  && task.workerSessionBroken !== true,
+                workerSessionOpenable: isWorkerSessionOpenable(task, storedSessions, sessionOpenable),
               }),
         }
       : {}),
@@ -274,7 +287,7 @@ export interface RemoteDeps {
  * The namespace MUST equal the string the Client uses:
  * `ctx.remote.routerWorkerPanel` (src/client/api.ts, `REMOTE_NAMESPACE`).
  */
-class RouterWorkerPanel extends TypertRemoteService {
+export class RouterWorkerPanel extends TypertRemoteService {
   private readonly deps: RemoteDeps
 
   constructor(ctx: Context, deps: RemoteDeps) {
@@ -310,12 +323,18 @@ class RouterWorkerPanel extends TypertRemoteService {
   }
 
   async stopTask(taskId: string): Promise<{ stopped: string }> {
-    this.deps.onStopTask?.(taskId)
+    if (taskId.length === 0 || this.deps.store.getTask(taskId) === undefined || this.deps.onStopTask === undefined) {
+      return { stopped: '' }
+    }
+    this.deps.onStopTask(taskId)
     return { stopped: taskId }
   }
 
   async openWorker(taskId: string): Promise<{ opened: string }> {
-    this.deps.onOpenWorker?.(taskId)
+    if (taskId.length === 0 || this.deps.store.getTask(taskId) === undefined || this.deps.onOpenWorker === undefined) {
+      return { opened: '' }
+    }
+    this.deps.onOpenWorker(taskId)
     return { opened: taskId }
   }
 
@@ -340,8 +359,10 @@ class RouterWorkerPanel extends TypertRemoteService {
    * @returns whether a request was open and has now been answered.
    */
   async answerApproval(taskId: string, decision: string, approvalId?: string): Promise<{ answered: boolean }> {
-    const normalized = decision === 'allow' ? 'allow' : 'deny'
-    return { answered: this.deps.answerApproval?.(taskId, normalized, approvalId) === true }
+    if (taskId.length === 0 || (decision !== 'allow' && decision !== 'deny')) {
+      return { answered: false }
+    }
+    return { answered: this.deps.answerApproval?.(taskId, decision, approvalId) === true }
   }
 
   /**
@@ -386,15 +407,14 @@ class RouterWorkerPanel extends TypertRemoteService {
    * @returns how many were removed, and how many were skipped as in-flight.
    */
   async pruneUnopenable(): Promise<{ removed: number; skipped: string[] }> {
-    const storedSessions = await this.deps.listStoredSessions?.()
+    const storedSessions = await this.deps.listStoredSessions?.().catch(() => undefined)
+    if (storedSessions === undefined || storedSessions.size === 0) {
+      return { removed: 0, skipped: [] }
+    }
     const removed: string[] = []
     const skipped: string[] = []
     for (const task of this.deps.store.listTasks()) {
-      const sessionId = task.assignments[0]?.workerSessionId
-      const openable = storedSessions === undefined || sessionId === undefined
-        ? true
-        : storedSessions.has(sessionId)
-      if (openable) continue
+      if (isWorkerSessionOpenable(task, storedSessions, this.deps.sessionOpenable)) continue
       try {
         this.deps.store.removeTask(task.id)
         removed.push(task.id)

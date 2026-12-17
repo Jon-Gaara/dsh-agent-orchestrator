@@ -49,6 +49,7 @@ export async function createRouterModelApplier(opts: {
   const { ctx, cfg, bridge, kv, isRouter, onError } = opts
   const applied = new Set<string>()
   const inFlight = new Map<string, Promise<void>>()
+  let persistQueue: Promise<void> = Promise.resolve()
 
   if (kv !== undefined) {
     try {
@@ -76,11 +77,15 @@ export async function createRouterModelApplier(opts: {
       applied.delete(oldest)
     }
     if (kv === undefined) return
-    try {
-      await kv.set(APPLIED_ROUTER_MODEL_SESSIONS_KEY, JSON.stringify([...applied]))
-    } catch (error) {
-      debugLog('router-model: persist failed', { sessionId, message: String(error) })
-    }
+    const snapshot = JSON.stringify([...applied])
+    persistQueue = persistQueue.then(async () => {
+      try {
+        await kv.set(APPLIED_ROUTER_MODEL_SESSIONS_KEY, snapshot)
+      } catch (error) {
+        debugLog('router-model: persist failed', { sessionId, message: String(error) })
+      }
+    })
+    await persistQueue
   }
 
   const resolveProjections = (): ProjectionShape | undefined => {
@@ -88,11 +93,11 @@ export async function createRouterModelApplier(opts: {
       sessionProjections?: ProjectionShape
       get?: (name: string) => unknown
     }
-    if (carrier.sessionProjections !== undefined) return carrier.sessionProjections
     if (typeof carrier.get === 'function') {
-      return carrier.get('sessionProjections') as ProjectionShape | undefined
+      const viaGet = carrier.get('sessionProjections') as ProjectionShape | undefined
+      if (viaGet !== undefined) return viaGet
     }
-    return undefined
+    return carrier.sessionProjections
   }
 
   const maybeApply = async (agent: unknown): Promise<void> => {

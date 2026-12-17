@@ -57,7 +57,9 @@ export async function selectTierModel(opts: {
   const { bridge, sessionId, tier, modelTiers, roleLabel, taskId, onError } = opts
   const cleanTier = typeof tier === 'string' ? tier.trim() : ''
   if (cleanTier.length === 0) return undefined
-  const model = modelTiers?.[cleanTier]
+  const model = modelTiers !== undefined && Object.hasOwn(modelTiers, cleanTier)
+    ? modelTiers[cleanTier]
+    : undefined
   if (model === undefined) {
     debugLog(`${roleLabel}: configured modelTier not found in modelTiers`, { taskId, tier: cleanTier })
     return undefined
@@ -115,11 +117,11 @@ const resolveProjections = (ctx: unknown): ProjectionServiceLike | undefined => 
     sessionProjections?: ProjectionServiceLike
     get?: (name: string) => unknown
   } | undefined
-  if (carrier?.sessionProjections !== undefined) return carrier.sessionProjections
   if (typeof carrier?.get === 'function') {
-    return carrier.get('sessionProjections') as ProjectionServiceLike | undefined
+    const viaGet = carrier.get('sessionProjections') as ProjectionServiceLike | undefined
+    if (viaGet !== undefined) return viaGet
   }
-  return undefined
+  return carrier?.sessionProjections
 }
 
 /**

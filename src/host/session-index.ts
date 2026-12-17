@@ -97,15 +97,25 @@ export const forgetRememberedSessionHeaders = (): void => {
   rememberedHeaders = new Map()
 }
 
-/** Normalise a directory for prefix comparison: no trailing separator. */
-const normalize = (path: string): string => path.replace(/[\\/]+$/, '')
+/** Normalise a directory for prefix comparison: no trailing separator except root `/`. */
+const normalize = (path: string): string => {
+  const unified = path.replace(/\\/g, '/')
+  if (/^\/+$/.test(unified)) return '/'
+  return unified.replace(/\/+$/, '')
+}
 
 /** Whether `cwd` is `root` itself or a descendant of it. */
 const isUnder = (cwd: string, root: string): boolean => {
-  const dir = normalize(cwd)
-  const base = normalize(root)
+  if (cwd.length === 0 || root.length === 0) return false
+  let dir = normalize(cwd)
+  let base = normalize(root)
   if (base.length === 0) return false
-  return dir === base || dir.startsWith(`${base}\\`) || dir.startsWith(`${base}/`)
+  if (process.platform === 'win32') {
+    dir = dir.toLowerCase()
+    base = base.toLowerCase()
+  }
+  if (base === '/') return dir.startsWith('/')
+  return dir === base || dir.startsWith(`${base}/`)
 }
 
 /**
@@ -242,18 +252,25 @@ export const matchTaskFromSessionHeader = (
  */
 const SAFE_SESSION_ID_RE = /^[A-Za-z0-9_-]+$/
 
+/** Resolve `<DSH_HOME>/storages/session_projcache/sessions/<id>.json` safely. */
+export const resolveSessionProjFile = (sessionId: string): string | undefined => {
+  if (typeof sessionId !== 'string' || !SAFE_SESSION_ID_RE.test(sessionId)) {
+    return undefined
+  }
+  const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
+  const baseDir = resolve(home, 'storages', 'session_projcache', 'sessions')
+  const file = resolve(baseDir, `${sessionId}.json`)
+  const rel = relative(baseDir, file)
+  if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) || rel.length === 0) {
+    return undefined
+  }
+  return file
+}
+
 export const readStoredSessionTitle: (sessionId: string) => string | undefined = (sessionId) => {
   try {
-    if (typeof sessionId !== 'string' || !SAFE_SESSION_ID_RE.test(sessionId)) {
-      return undefined
-    }
-    const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-    const baseDir = resolve(home, 'storages', 'session_projcache', 'sessions')
-    const file = resolve(baseDir, `${sessionId}.json`)
-    const rel = relative(baseDir, file)
-    if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) || rel.length === 0) {
-      return undefined
-    }
+    const file = resolveSessionProjFile(sessionId)
+    if (file === undefined) return undefined
     const parsed = JSON.parse(readFileSync(file, 'utf8')) as {
       record?: { rows?: { title?: { val?: unknown } } }
     }

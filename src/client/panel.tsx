@@ -189,7 +189,7 @@ export function orderTasks(tasks: readonly PanelTaskLike[]): PanelTaskLike[] {
 }
 
 /** The dictionary used when the caller supplies no translate function. */
-const fallback: Record<PanelKey, string> = { ...en, ...zh } as unknown as Record<PanelKey, string>
+const fallback: Record<PanelKey, string> = { ...zh, ...en } as unknown as Record<PanelKey, string>
 
 const REVIEW_STATE_KEY: Record<TaskReviewState, PanelKey> = {
   pending: 'task.reviewStatePending',
@@ -362,8 +362,9 @@ export function Panel(props: PanelProps): ReactElement {
         : (task.pendingApprovalTool !== undefined
             ? [{ id: '', toolName: task.pendingApprovalTool, hasPreview: false }]
             : [])
-    // Mirrors TaskStore.removeTask: the store refuses an in-flight Task.
-    const deletable = state !== 'running' && state !== 'pending' && state !== 'waiting'
+    // Mirrors TaskStore.removeTask: the store refuses an in-flight Task or active final review.
+    const reviewInFlight = task.review?.state === 'pending' || task.review?.state === 'running'
+    const deletable = state !== 'running' && state !== 'pending' && state !== 'waiting' && !reviewInFlight
     const children: unknown[] = [
       // Left rail: the state, at a glance, without reading the badge.
       h('span', { key: 'rail', className: `dsrw-task-rail dsrw-rail-${state}`, 'aria-hidden': 'true' }),

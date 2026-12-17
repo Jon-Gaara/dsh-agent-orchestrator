@@ -76,15 +76,18 @@ export function registerRouterPrompt(scope: SectionCtx): () => void {
   return typeof dispose === 'function' ? dispose as () => void : () => {}
 }
 
+const formatRoleText = (roleMap: PluginConfig['roleMap']): string =>
+  Object.entries(roleMap ?? {})
+    .filter(([, role]) => typeof role?.promptFragment === 'string' && role.promptFragment.trim().length > 0)
+    .map(([type, role]) => `- **${type}**: ${role.promptFragment}`)
+    .join('\n')
+
 /** Register ONLY the Worker prompt section (with role fragments); returns the disposer. */
 export function registerWorkerPrompt(scope: SectionCtx, cfg: PluginConfig): () => void {
   // Same this-binding rule as registerRouterPrompt: call on the service object.
   const prompt = scope.systemPrompt
   if (typeof prompt?.section !== 'function') return () => {}
-  const roleText = Object.entries(cfg.roleMap)
-    .filter(([, role]) => role.promptFragment.trim().length > 0)
-    .map(([type, role]) => `- **${type}**: ${role.promptFragment}`)
-    .join('\n')
+  const roleText = formatRoleText(cfg.roleMap)
   const workerText = roleText.length > 0 ? `${WORKER_TEXT}\n\n## 各类型任务的角色片段\n\n${roleText}\n` : WORKER_TEXT
   const dispose = prompt.section({ name: 'dsh-worker', order: 11, text: workerText })
   return typeof dispose === 'function' ? dispose as () => void : () => {}
@@ -126,16 +129,15 @@ export function registerReviewerPrompt(
  * per-preset functions on the agent's own ctx.
  */
 export function registerPrompts(ctx: Context, cfg: PluginConfig): () => void {
-  const roleText = Object.entries(cfg.roleMap)
-    .filter(([, role]) => role.promptFragment.trim().length > 0)
-    .map(([type, role]) => `- **${type}**: ${role.promptFragment}`)
-    .join('\n')
+  const prompt = (ctx as unknown as SectionCtx | undefined)?.systemPrompt
+  if (typeof prompt?.section !== 'function') return () => {}
+  const roleText = formatRoleText(cfg.roleMap)
   const workerText = roleText.length > 0 ? `${WORKER_TEXT}\n\n## 各类型任务的角色片段\n\n${roleText}\n` : WORKER_TEXT
-  const disposeRouter = ctx.systemPrompt.section({ name: 'dsh-router', order: 10, text: ROUTER_TEXT })
-  const disposeWorker = ctx.systemPrompt.section({ name: 'dsh-worker', order: 11, text: workerText })
+  const disposeRouter = prompt.section({ name: 'dsh-router', order: 10, text: ROUTER_TEXT })
+  const disposeWorker = prompt.section({ name: 'dsh-worker', order: 11, text: workerText })
   return () => {
-    disposeRouter()
-    disposeWorker()
+    if (typeof disposeRouter === 'function') (disposeRouter as () => void)()
+    if (typeof disposeWorker === 'function') (disposeWorker as () => void)()
   }
 }
 

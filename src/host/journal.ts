@@ -186,12 +186,14 @@ export class JournalSink implements JournalSinkLike {
     if (!this.rememberKey(key)) return
 
     const hhmm = formatTimeHHMM(at)
-    const title = sanitizeJournalText(shortTitle(input.task.source.text, SHORT_TITLE_MAX, input.task.id), SHORT_TITLE_MAX)
+    const safeKind = sanitizeJournalText(input.kind, 32, { codeSpan: true })
+    const safeTaskId = sanitizeJournalText(input.task.id, 64, { codeSpan: true })
+    const title = sanitizeJournalText(shortTitle(input.task.source.text, SHORT_TITLE_MAX, safeTaskId), SHORT_TITLE_MAX)
     const rawDetail = input.kind === 'stopped'
       ? (input.task.stoppedByHuman ? '人工停止' : (input.task.ended?.reason || '已停止'))
       : (input.report?.headline || input.report?.align?.status || input.report?.summary || input.kind)
     const detail = sanitizeJournalText(rawDetail, 200)
-    const line = `- **${hhmm}** \`[${input.kind}]\` ${title}（\`${input.task.id}\`）— ${detail}（产物：\`tasks/${input.task.id}/\`）`
+    const line = `- **${hhmm}** \`[${safeKind}]\` ${title}（\`${safeTaskId}\`）— ${detail}（产物：\`tasks/${safeTaskId}/\`）`
     this.enqueue(at, line)
   }
 
@@ -202,8 +204,9 @@ export class JournalSink implements JournalSinkLike {
     if (!this.rememberKey(key)) return
 
     const hhmm = formatTimeHHMM(at)
+    const safeTaskId = sanitizeJournalText(input.taskId, 64, { codeSpan: true })
     const reply = sanitizeJournalText(input.content, 240)
-    const line = `- **${hhmm}** \`[decision]\` \`${input.taskId}\` 回复追问：${reply}`
+    const line = `- **${hhmm}** \`[decision]\` \`${safeTaskId}\` 回复追问：${reply}`
     this.enqueue(at, line)
   }
 

@@ -65,7 +65,9 @@ const relinkWorkerSessions = async (deps: RecoveryDeps): Promise<number> => {
 
   const byTask = new Map<string, { sessionId: string; createdAt: number }>()
   // Tasks with no session link, for the title fallback below.
-  const unlinked = store.listTasks().filter((t) => t.assignments[0]?.workerSessionId === undefined)
+  const unlinked = store.listTasks().filter(
+    (t) => t.assignments.length > 0 && t.assignments[0]?.workerSessionId === undefined,
+  )
   try {
     for (const snapshot of await persistence.list()) {
       const header = snapshot?.header
@@ -160,7 +162,11 @@ export const recoverOnStartup = async (deps: RecoveryDeps): Promise<void> => {
       } catch { /* ignore */ }
     }
     if (workspaceRoot === undefined && routerSessionId && typeof bridge.sessionCwd === 'function') {
-      workspaceRoot = await bridge.sessionCwd(routerSessionId)
+      try {
+        workspaceRoot = await bridge.sessionCwd(routerSessionId)
+      } catch (error) {
+        onError(error)
+      }
     }
     if (workspaceRoot === undefined) {
       const wd = (deps.ctx as {
