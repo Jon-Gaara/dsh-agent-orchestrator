@@ -69,8 +69,14 @@ const NOTIFIED_LIMIT = 1024
  * @param report - what the Worker said.
  * @returns a single short line.
  */
-export const renderReportNotice = (taskId: string, report: { kind: string }): string =>
-  `[Worker] ${taskId} · ${report.kind} — 用 \`router_read\` 查看详情，再用 \`router_reply\` 回复用户。`
+export const renderReportNotice = (
+  taskId: string,
+  report: { kind: string; headline?: string },
+): string => {
+  const headline = typeof report.headline === 'string' ? report.headline.replace(/\s+/g, ' ').trim() : ''
+  const head = headline.length > 0 ? ` · ${headline}` : ''
+  return `[Worker] ${taskId} · ${report.kind}${head} — 用 \`router_read\` 查看详情，再用 \`router_reply\` 回复用户。`
+}
 
 export const DEFAULT_RELAY_DELAYS_MS: readonly number[] = [1_000, 5_000, 30_000, 300_000]
 

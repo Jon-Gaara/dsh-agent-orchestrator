@@ -17,7 +17,7 @@ import { react } from './react.ts'
 import { notificationStatus, setNotificationsEnabled } from './notify.ts'
 import { Panel, type PanelActions, type PanelTaskLike , type TaskFilter } from './panel.tsx'
 import type { PanelKey } from './locale.ts'
-import type { PanelSnapshot } from '../types.ts'
+import type { ApprovalPreviewDetail, PanelSnapshot } from '../types.ts'
 import type { ReactElement } from 'react'
 import { getTaskFeedState, refreshTaskFeed, setTaskFeedLoader, subscribeTaskFeed } from './task-feed.ts'
 import type { TaskFeedState } from './task-feed.ts'
@@ -47,6 +47,8 @@ export interface PanelContainerProps {
    * unreachable. The truncated-summary affordance calls this (IMPORTANT #11).
    */
   loadReport?: (taskId: string) => Promise<string | null>
+  /** Read the full redacted parameter preview for one open approval. */
+  loadApprovalPreview?: (taskId: string, approvalId: string) => Promise<ApprovalPreviewDetail | null>
   /** The Host-backed actions. */
   actions: HostActions
   /** The translate function. */
@@ -74,7 +76,7 @@ export interface PanelContainerProps {
    */
   markSessionBroken: (taskId: string) => void | Promise<void>
   /** Decide a pending approval for a task. */
-  answerApproval?: (taskId: string, decision: 'allow' | 'deny') => void | Promise<void>
+  answerApproval?: (taskId: string, decision: 'allow' | 'deny', approvalId?: string) => void | Promise<void>
 }
 
 /**
@@ -92,6 +94,8 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
   const [openSources, setOpenSources] = R.useState<string[]>([])
   const [openReports, setOpenReports] = R.useState<string[]>([])
   const [reports, setReports] = R.useState<SourceMap>({})
+  const [openApprovalPreviews, setOpenApprovalPreviews] = R.useState<string[]>([])
+  const [approvalPreviews, setApprovalPreviews] = R.useState<Record<string, ApprovalPreviewDetail>>({})
   // Whether the last pull FAILED. A panel that cannot reach the Host must say
   // so; showing "no tasks yet" for a broken transport hides the real problem.
   const [offline, setOffline] = R.useState(false)
@@ -142,14 +146,43 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
     // rule; the panel is just another subscriber.
     const applySnapshot = (next: PanelSnapshot): void => {
       setSnapshot(next)
+      const activeApprovalKeys = new Set<string>()
+      for (const t of next.tasks) {
+        for (const apr of t.pendingApprovals ?? []) {
+          if (apr.id.length > 0) activeApprovalKeys.add(`${t.id}:${apr.id}`)
+        }
+      }
+      setOpenApprovalPreviews((prev) => {
+        if (prev.length === 0) return prev
+        const kept = prev.filter((k) => activeApprovalKeys.has(k))
+        return kept.length === prev.length ? prev : kept
+      })
+      setApprovalPreviews((prev) => {
+        const keys = Object.keys(prev)
+        if (keys.length === 0) return prev
+        let changed = false
+        const nextMap: Record<string, ApprovalPreviewDetail> = {}
+        for (const k of keys) {
+          if (activeApprovalKeys.has(k)) {
+            nextMap[k] = prev[k]!
+          } else {
+            changed = true
+          }
+        }
+        return changed ? nextMap : prev
+      })
       // Forget decided ids whose banner the Host has dropped: keeping them would
       // leak the set for the life of the page, and a Task can be approved twice in
       // one session when its Worker asks again.
       setDeciding((prev) => {
         if (prev.length === 0) return prev
-        const pending = new Set(
-          next.tasks.filter((t) => t.pendingApprovalTool !== undefined).map((t) => t.id),
-        )
+        const pending = new Set<string>()
+        for (const t of next.tasks) {
+          if (t.pendingApprovalTool !== undefined) pending.add(t.id)
+          for (const apr of t.pendingApprovals ?? []) {
+            pending.add(`${t.id}:${apr.id}`)
+          }
+        }
         const kept = prev.filter((id) => pending.has(id))
         return kept.length === prev.length ? prev : kept
       })
@@ -225,8 +258,24 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
       // stops offering the button.
       refreshAfter(props.markSessionBroken(taskId))
     },
-    answerApproval: (taskId: string, decision: 'allow' | 'deny') => {
-      if (props.answerApproval !== undefined) refreshAfter(props.answerApproval(taskId, decision))
+    answerApproval: (taskId: string, decision: 'allow' | 'deny', approvalId?: string) => {
+      if (props.answerApproval !== undefined) refreshAfter(props.answerApproval(taskId, decision, approvalId))
+    },
+    viewApprovalPreview: (taskId: string, approvalId: string) => {
+      if (props.loadApprovalPreview === undefined || approvalId.length === 0) return
+      const key = `${taskId}:${approvalId}`
+      if (openApprovalPreviews.includes(key)) {
+        setOpenApprovalPreviews((prev) => prev.filter((item) => item !== key))
+        return
+      }
+      setOpenApprovalPreviews((prev) => [...prev, key])
+      if (approvalPreviews[key] === undefined) {
+        void props.loadApprovalPreview(taskId, approvalId).then((detail) => {
+          if (detail !== null) {
+            setApprovalPreviews((previous) => ({ ...previous, [key]: detail }))
+          }
+        })
+      }
     },
     // The original request is READ-ONLY: it is fetched, never aliased to a
     // mutating action (the review's IMPORTANT #2).
@@ -277,6 +326,7 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
     actions,
     sources,
     reports,
+    approvalPreviews,
     offline,
     selectedTaskId,
     notify,
@@ -287,7 +337,8 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
     decidingIds: new Set(deciding),
     openSources: new Set(openSources),
     openReports: new Set(openReports),
-    onDeciding: (taskId: string) => { setDeciding((prev) => prev.includes(taskId) ? prev : [...prev, taskId]) },
+    openApprovalPreviews: new Set(openApprovalPreviews),
+    onDeciding: (key: string) => { setDeciding((prev) => prev.includes(key) ? prev : [...prev, key]) },
     // The id is copied by the container: the panel is pure and has no clipboard.
     onCopyId: (taskId: string) => {
       try {

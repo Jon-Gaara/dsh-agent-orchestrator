@@ -43,6 +43,17 @@ describe('ReportRelay', () => {
     expect(content.split('\n')).toHaveLength(1)
   })
 
+  it('includes headline in the single-line notice when provided', async () => {
+    const store = new TaskStore()
+    const bridge = makeBridge()
+    const relay = new ReportRelay(store, bridge, 'router-session')
+    const t = store.createTask({ text: 'x', ref: 'r1' }, 'general')
+    await relay.submit(t.id, { kind: 'ready', summary: 'long details', headline: '已修复鉴权竞态并通过测试', producedAt: 1 })
+    const content = bridge.inject.mock.calls[0][1] as string
+    expect(content).toContain('已修复鉴权竞态并通过测试')
+    expect(content.split('\n')).toHaveLength(1)
+  })
+
   it('never makes the Router wait: no job_output / sleep / polling', async () => {
     const store = new TaskStore()
     const bridge = makeBridge()

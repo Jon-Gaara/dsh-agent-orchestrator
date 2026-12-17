@@ -36,14 +36,42 @@ const fireApproval = (
   sessionId: string,
   toolName: string,
   bottom: () => Promise<unknown> = async () => 'unavailable',
+  extra: Record<string, unknown> = {},
 ): Promise<unknown> => {
   const listeners = fake.ctx.__listeners.get('approval/request') ?? []
   let downstream: () => Promise<unknown> = bottom
   for (const fn of listeners) {
     const previous = downstream
-    downstream = () => Promise.resolve(fn({ agent: { id: sessionId }, toolName }, previous))
+    downstream = () => Promise.resolve(fn({ agent: { id: sessionId }, toolName, ...extra }, previous))
   }
   return downstream()
+}
+
+const firePreExecute = async (
+  fake: ReturnType<typeof makeTestCtx>,
+  sessionId: string,
+  toolName: string,
+  callId: string,
+  args: unknown,
+): Promise<unknown> => {
+  const listeners = fake.ctx.__listeners.get('tools/pre-execute') ?? []
+  let downstream: () => Promise<unknown> = async () => ({ kind: 'ask' })
+  for (const fn of listeners) {
+    const previous = downstream
+    downstream = () => Promise.resolve(fn({ agent: { session: { id: sessionId } }, name: toolName, callId, arguments: args }, previous))
+  }
+  return downstream()
+}
+
+const fireToolResult = (
+  fake: ReturnType<typeof makeTestCtx>,
+  sessionId: string,
+  toolName: string,
+  callId: string,
+): void => {
+  for (const fn of fake.ctx.__listeners.get('tools/result') ?? []) {
+    fn({ agent: { session: { id: sessionId } }, name: toolName, callId })
+  }
 }
 
 describe('panel approval answers', () => {
@@ -135,5 +163,157 @@ describe('approval timeout lifecycle', () => {
     const scheduled = fake.timeouts[before]
     expect(scheduled, 'a timeout was scheduled').toBeTruthy()
     expect(scheduled.canceled, 'and cancelled when the request settled').toBe(true)
+  })
+})
+
+describe('parameter preview and concurrent approvals (v1.3)', () => {
+  it('captures parameters across pre-execute -> approval/request (after waterfall ends) and serves preview on demand', async () => {
+    const fake = await bootWithApprovals()
+    const runtime = fake.runtime()!
+    const task = runtime.store.createTask({ text: 'x', ref: 'r-pre' }, 'general')
+    runtime.store.transition(task.id, 'running', 'router')
+    task.assignments.length = 0
+    task.assignments.push({ id: 'a', taskId: task.id, state: 'running', workerSessionId: 'w-pre' } as never)
+
+    // Real DSH order: entire tools/pre-execute waterfall settles BEFORE approval/request fires.
+    await firePreExecute(fake, 'w-pre', 'bash', 'call-1', {
+      command: 'curl -H "Authorization: Bearer tok-secret-1" https://x.test?token=url-secret',
+    })
+
+    const pending = fireApproval(fake, 'w-pre', 'bash', async () => 'unavailable', {
+      callId: 'call-1',
+      displayReason: { en: 'Run shell command', 'zh-CN': '需要执行 shell 命令' },
+    })
+
+    const snap = await fake.ctx.remote.routerWorkerPanel.snapshot()
+    const list = snap.tasks[0].pendingApprovals
+    expect(list).toHaveLength(1)
+    expect(list![0].toolName).toBe('bash')
+    expect(list![0].reason).toBe('需要执行 shell 命令')
+    expect(list![0].summary).toContain('Bearer ***')
+    expect(list![0].summary).not.toContain('tok-secret-1')
+    expect(list![0].hasPreview).toBe(true)
+    // Snapshot itself must NOT carry the full preview payload.
+    expect((list![0] as Record<string, unknown>).preview).toBeUndefined()
+
+    const detail = await fake.ctx.remote.routerWorkerPanel.viewApprovalPreview(task.id, list![0].id)
+    expect(detail).not.toBeNull()
+    expect(detail!.preview).toContain('Bearer ***')
+    expect(detail!.preview).toContain('token=***')
+    expect(detail!.preview).not.toContain('url-secret')
+
+    await fake.ctx.remote.routerWorkerPanel.answerApproval(task.id, 'allow', list![0].id)
+    await pending
+    fireToolResult(fake, 'w-pre', 'bash', 'call-1')
+  })
+
+  it('isolates identical provider callIds across different sessions', async () => {
+    const fake = await bootWithApprovals()
+    const runtime = fake.runtime()!
+    const tA = runtime.store.createTask({ text: 'a', ref: 'ra' }, 'general')
+    const tB = runtime.store.createTask({ text: 'b', ref: 'rb' }, 'general')
+    runtime.store.transition(tA.id, 'running', 'router')
+    runtime.store.transition(tB.id, 'running', 'router')
+    tA.assignments[0].workerSessionId = 'w-A'
+    tB.assignments[0].workerSessionId = 'w-B'
+
+    await firePreExecute(fake, 'w-A', 'bash', 'shared-call-1', { command: 'echo sessionA' })
+    await firePreExecute(fake, 'w-B', 'bash', 'shared-call-1', { command: 'echo sessionB' })
+
+    const pA = fireApproval(fake, 'w-A', 'bash', async () => 'unavailable', { callId: 'shared-call-1' })
+    const pB = fireApproval(fake, 'w-B', 'bash', async () => 'unavailable', { callId: 'shared-call-1' })
+
+    const snap = await fake.ctx.remote.routerWorkerPanel.snapshot()
+    const rowA = snap.tasks.find((t: any) => t.id === tA.id)!
+    const rowB = snap.tasks.find((t: any) => t.id === tB.id)!
+    expect(rowA.pendingApprovals![0].summary).toBe('echo sessionA')
+    expect(rowB.pendingApprovals![0].summary).toBe('echo sessionB')
+
+    await fake.ctx.remote.routerWorkerPanel.answerApproval(tA.id, 'allow', rowA.pendingApprovals![0].id)
+    await fake.ctx.remote.routerWorkerPanel.answerApproval(tB.id, 'deny', rowB.pendingApprovals![0].id)
+    expect(await pA).toBe('allowed-once')
+    expect(await pB).toBe('rejected')
+  })
+
+  it('tracks concurrent approvals on the same Task independently and refuses blind answers without approvalId', async () => {
+    const fake = await bootWithApprovals()
+    const runtime = fake.runtime()!
+    const task = runtime.store.createTask({ text: 'x', ref: 'r-conc' }, 'general')
+    runtime.store.transition(task.id, 'running', 'router')
+    task.assignments[0].workerSessionId = 'w-conc'
+
+    await firePreExecute(fake, 'w-conc', 'bash', 'c1', { command: 'npm test' })
+    await firePreExecute(fake, 'w-conc', 'write', 'c2', { file_path: 'out.txt', content: 'hi' })
+
+    const p1 = fireApproval(fake, 'w-conc', 'bash', async () => 'unavailable', { callId: 'c1' })
+    const p2 = fireApproval(fake, 'w-conc', 'write', async () => 'unavailable', { callId: 'c2' })
+
+    const snap = await fake.ctx.remote.routerWorkerPanel.snapshot()
+    const approvals = snap.tasks[0].pendingApprovals!
+    expect(approvals).toHaveLength(2)
+    expect(approvals.map((a: any) => a.toolName)).toEqual(['bash', 'write'])
+
+    // Blind answer without approvalId is refused while 2 approvals are open.
+    const blind = await fake.ctx.remote.routerWorkerPanel.answerApproval(task.id, 'allow')
+    expect(blind.answered).toBe(false)
+
+    // Answering the 2nd approval by its opaque id leaves the 1st open.
+    const ans2 = await fake.ctx.remote.routerWorkerPanel.answerApproval(task.id, 'deny', approvals[1].id)
+    expect(ans2.answered).toBe(true)
+    expect(await p2).toBe('rejected')
+
+    const mid = await fake.ctx.remote.routerWorkerPanel.snapshot()
+    expect(mid.tasks[0].pendingApprovals).toHaveLength(1)
+    expect(mid.tasks[0].pendingApprovals![0].id).toBe(approvals[0].id)
+
+    const ans1 = await fake.ctx.remote.routerWorkerPanel.answerApproval(task.id, 'allow', approvals[0].id)
+    expect(ans1.answered).toBe(true)
+    expect(await p1).toBe('allowed-once')
+  })
+
+  it('cleans up captured call parameters on tools/result for calls without approval', async () => {
+    const fake = await bootWithApprovals()
+    const runtime = fake.runtime()!
+    const task = runtime.store.createTask({ text: 'x', ref: 'r-clean' }, 'general')
+    runtime.store.transition(task.id, 'running', 'router')
+    task.assignments[0].workerSessionId = 'w-clean'
+
+    await firePreExecute(fake, 'w-clean', 'bash', 'c-fast', { command: 'echo ok' })
+    fireToolResult(fake, 'w-clean', 'bash', 'c-fast')
+
+    // Subsequent approval with same callId (without a new pre-execute) must not see stale args.
+    const pending = fireApproval(fake, 'w-clean', 'bash', async () => 'unavailable', { callId: 'c-fast' })
+    const snap = await fake.ctx.remote.routerWorkerPanel.snapshot()
+    expect(snap.tasks[0].pendingApprovals![0].hasPreview).toBe(false)
+    expect(snap.tasks[0].pendingApprovals![0].summary).toBeUndefined()
+
+    await fake.ctx.remote.routerWorkerPanel.answerApproval(task.id, 'allow', snap.tasks[0].pendingApprovals![0].id)
+    await pending
+  })
+
+  it('does not build previews for non-approval calls in pre-execute and contains malformed arguments safely', async () => {
+    const fake = await bootWithApprovals()
+    const runtime = fake.runtime()!
+    const task = runtime.store.createTask({ text: 'x', ref: 'r-lazy' }, 'general')
+    runtime.store.transition(task.id, 'running', 'router')
+    task.assignments[0].workerSessionId = 'w-lazy'
+
+    // An argument object whose getter throws if eagerly traversed in pre-execute.
+    const explosiveArgs = Object.defineProperty({}, 'command', {
+      enumerable: true,
+      get() { throw new Error('unexpected eager read') },
+    })
+
+    // Non-approval call: pre-execute must not throw or eagerly read arguments.
+    await expect(firePreExecute(fake, 'w-lazy', 'bash', 'c-ok', explosiveArgs)).resolves.toEqual({ kind: 'ask' })
+    fireToolResult(fake, 'w-lazy', 'bash', 'c-ok')
+
+    // Even if approval/request runs with an unserializable/throwing getter, approval still proceeds.
+    await firePreExecute(fake, 'w-lazy', 'bash', 'c-bad', explosiveArgs)
+    const pending = fireApproval(fake, 'w-lazy', 'bash', async () => 'unavailable', { callId: 'c-bad' })
+    const snap = await fake.ctx.remote.routerWorkerPanel.snapshot()
+    expect(snap.tasks[0].pendingApprovals).toHaveLength(1)
+    await fake.ctx.remote.routerWorkerPanel.answerApproval(task.id, 'allow', snap.tasks[0].pendingApprovals![0].id)
+    expect(await pending).toBe('allowed-once')
   })
 })

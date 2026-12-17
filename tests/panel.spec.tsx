@@ -75,7 +75,7 @@ describe('Panel render', () => {
       viewSource: vi.fn(async () => undefined),
       viewReport: vi.fn(async () => undefined),
       deleteTask: vi.fn(async () => undefined),
-      pruneUnopenable: vi.fn(async () => undefined),
+      pruneUnopenable: vi.fn(async () => undefined),
   markSessionBroken: vi.fn(async () => {}),
       answerApproval: vi.fn(async () => undefined),
     }
@@ -715,6 +715,74 @@ describe('card title', () => {
       }))
     })
     expect(container.querySelector('.dsrw-task-name')?.textContent).toBe('task-xyz')
+    await act(async () => { root.unmount() })
+  })
+})
+
+describe('PanelContainer approval preview cache lifecycle', () => {
+  it('prunes openApprovalPreviews and cached approvalPreviews once an approval settles', async () => {
+    let phase = 1
+    const load = vi.fn(async () =>
+      phase === 1 || phase === 3
+        ? baseSnapshot([task({
+            id: 't-prev',
+            state: 'running',
+            needsHuman: true,
+            pendingApprovalTool: 'bash',
+            pendingApprovals: [{ id: 'apr-1', toolName: 'bash', hasPreview: true }],
+          })])
+        : baseSnapshot([task({ id: 't-prev', state: 'running', needsHuman: false })]),
+    )
+    const loadApprovalPreview = vi.fn(async () => ({
+      id: 'apr-1',
+      toolName: 'bash',
+      preview: '{"command":"ls"}',
+    }))
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    await act(async () => {
+      root.render(React.createElement(PanelContainer, {
+        markSessionBroken: vi.fn(async () => undefined),
+        load,
+        loadSource: async () => null,
+        loadApprovalPreview,
+        answerApproval: vi.fn(async () => { phase = 2 }),
+        actions: {
+          openWorker: vi.fn(async () => undefined),
+          selectTarget: vi.fn(async () => undefined),
+          stopTask: vi.fn(async () => undefined),
+        },
+        t: (key: string) => (zh as Record<string, string>)[key] ?? key,
+        pollMs: 0,
+      }))
+    })
+
+    // Open preview in phase 1
+    await act(async () => {
+      ;(container.querySelector('.dsrw-btn-preview') as HTMLButtonElement).click()
+    })
+    expect(loadApprovalPreview).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('.dsrw-approval-preview-code')?.textContent).toBe('{"command":"ls"}')
+
+    // Approve -> transitions to phase 2 (approval settled) and refreshes feed
+    await act(async () => {
+      ;(container.querySelector('.dsrw-btn-approve') as HTMLButtonElement).click()
+    })
+    expect(container.querySelector('.dsrw-approval-preview')).toBeNull()
+
+    // If a new snapshot later carries the same key again, cache must have been pruned (re-fetches & stays closed)
+    phase = 3
+    // Trigger a refresh via stopTask so feed pulls phase 3
+    await act(async () => {
+      const stopBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('停止')) as HTMLButtonElement
+      stopBtn.click()
+    })
+    expect(container.querySelector('.dsrw-approval-preview')).toBeNull()
+    await act(async () => {
+      ;(container.querySelector('.dsrw-btn-preview') as HTMLButtonElement).click()
+    })
+    expect(loadApprovalPreview).toHaveBeenCalledTimes(2)
     await act(async () => { root.unmount() })
   })
 })

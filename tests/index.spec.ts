@@ -462,7 +462,9 @@ describe('plugin entry', () => {
     expect(scope.tools.restrict).toHaveBeenCalledWith({
       deny: ['router_route', 'router_read', 'router_reply'],
     })
-    expect(scope.tools.restrict).toHaveBeenCalledWith({ allow: ['read', 'grep'] })
+    expect(scope.tools.restrict).toHaveBeenCalledWith({
+      allow: ['read', 'grep', 'worker_ack', 'worker_report', 'worker_handback'],
+    })
 
     // A type with no allow list keeps the preset-only mask.
     const plainTask = runtime.store.createTask({ text: 'y', ref: 'r2' }, 'plain')

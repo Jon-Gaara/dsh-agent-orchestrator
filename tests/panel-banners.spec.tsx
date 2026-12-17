@@ -29,6 +29,7 @@ const mount = async (snapshot: Record<string, unknown>, props: Record<string, un
     openWorker: vi.fn(), selectTarget: vi.fn(), stopTask: vi.fn(),
     viewSource: vi.fn(), viewReport: vi.fn(), deleteTask: vi.fn(),
     pruneUnopenable: vi.fn(), markSessionBroken: vi.fn(), answerApproval: vi.fn(),
+    viewApprovalPreview: vi.fn(),
   }
   await act(async () => {
     root.render(React.createElement(Panel, {
@@ -318,5 +319,77 @@ describe('visual symmetry', () => {
     )
     expect(container.querySelectorAll('.dsrw-source-head')).toHaveLength(2)
     expect(container.querySelectorAll('.dsrw-drawer-close')).toHaveLength(2)
+  })
+})
+
+describe('v1.3 concurrent approvals, preview, and align display', () => {
+  it('renders multiple concurrent approvals with summary, reason, preview drawer + disclaimer, and exact approvalId', async () => {
+    const { container, actions } = await mount(
+      {
+        tasks: [task({
+          id: 't1',
+          state: 'running',
+          needsHuman: true,
+          pendingApprovalTool: 'bash',
+          pendingApprovals: [
+            { id: 'apr-1', toolName: 'bash', summary: 'npm test', reason: 'Run tests', hasPreview: true },
+            { id: 'apr-2', toolName: 'write', summary: 'out.txt', hasPreview: false },
+          ],
+        })],
+      },
+      {
+        openApprovalPreviews: new Set(['t1:apr-1']),
+        approvalPreviews: {
+          't1:apr-1': { id: 'apr-1', toolName: 'bash', preview: '{\n  "command": "npm test"\n}' },
+        },
+        decidingIds: new Set(['t1:apr-2']),
+      },
+    )
+    const banners = container.querySelectorAll('.dsrw-approval-banner')
+    expect(banners).toHaveLength(2)
+    expect(banners[0].textContent).toContain('npm test')
+    expect(banners[0].textContent).toContain('原因: Run tests')
+    expect(banners[0].textContent).toContain('"command": "npm test"')
+    expect(banners[0].textContent).toContain('已尽力脱敏常见凭据，不保证覆盖全部敏感内容')
+    expect((banners[0].querySelector('.dsrw-btn-approve') as HTMLButtonElement).disabled).toBe(false)
+    expect((banners[1].querySelector('.dsrw-btn-approve') as HTMLButtonElement).disabled).toBe(true)
+
+    await act(async () => {
+      ;(banners[0].querySelector('.dsrw-btn-preview') as HTMLButtonElement).click()
+      ;(banners[0].querySelector('.dsrw-btn-approve') as HTMLButtonElement).click()
+    })
+    expect(actions.viewApprovalPreview).toHaveBeenCalledWith('t1', 'apr-1')
+    expect(actions.answerApproval).toHaveBeenCalledWith('t1', 'allow', 'apr-1')
+  })
+
+  it('renders headline, all 5 align items, and trimmedFields notice directing to Worker session', async () => {
+    const { container } = await mount({
+      tasks: [task({
+        id: 't2',
+        state: 'ready',
+        needsHuman: true,
+        headline: '修复完成，待确认发布',
+        summary: '详细修复说明',
+        align: {
+          goal: '完成 v1.3 审批与对齐能力',
+          status: '主路径已实现',
+          approach: ['单次叶子脱敏', '按需预览缓存'],
+          verification: '全量测试与构建通过',
+          actionNeeded: { required: true, text: '请拍板是否发布 v1.3' },
+        },
+        actionNeeded: { required: true, text: '请拍板是否发布 v1.3' },
+        trimmedFields: ['align.status'],
+      })],
+    }, { filter: 'needs' })
+    expect(container.querySelector('.dsrw-task-headline')?.textContent).toBe('修复完成，待确认发布')
+    const alignText = container.querySelector('.dsrw-align')?.textContent ?? ''
+    expect(alignText).toContain('目标: 完成 v1.3 审批与对齐能力')
+    expect(alignText).toContain('现状: 主路径已实现')
+    expect(alignText).toContain('做法:')
+    expect(alignText).toContain('单次叶子脱敏')
+    expect(alignText).toContain('按需预览缓存')
+    expect(alignText).toContain('验证: 全量测试与构建通过')
+    expect(container.querySelector('.dsrw-action-needed-banner')?.textContent).toContain('请拍板是否发布 v1.3')
+    expect(container.querySelector('.dsrw-trimmed-note')?.textContent).toContain('部分字段已截断，完整内容请查看 Worker 会话')
   })
 })

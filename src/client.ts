@@ -52,6 +52,7 @@ import {
   selectTarget,
   snapshot,
   stopTask,
+  viewApprovalPreview,
   viewReport,
   viewSource,
 } from './client/api.ts'
@@ -146,9 +147,10 @@ function PanelHost(): unknown {
     },
     // Deciding an approval from the panel: the shipped approval UI lives in the
     // conversation composer, which an unopenable Worker session never reaches.
-    answerApproval: async (taskId: string, decision: 'allow' | 'deny') => {
-      await answerApproval(ctx, taskId, decision)
+    answerApproval: async (taskId: string, decision: 'allow' | 'deny', approvalId?: string) => {
+      await answerApproval(ctx, taskId, decision, approvalId)
     },
+    loadApprovalPreview: (taskId: string, approvalId: string) => viewApprovalPreview(ctx, taskId, approvalId),
     // The original request is READ-ONLY — a genuine Host read, never an
     // alias of a mutating action.
     loadSource: (taskId: string) => viewSource(ctx, taskId),

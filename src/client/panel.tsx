@@ -14,7 +14,7 @@
 import type { ReactElement } from 'react'
 import { react } from './react.ts'
 import { en, zh, type PanelKey } from './locale.ts'
-import type { PanelSnapshot, PanelTask } from '../types.ts'
+import type { ApprovalPreviewDetail, PanelSnapshot, PanelTask, PendingApprovalSummary } from '../types.ts'
 import { notificationStatus, type NotificationStatus } from './notify.ts'
 import { IconBell, IconCheck, IconCopy, IconDoc, IconExternal, IconLayers, IconStop, IconTarget, IconTrash, IconWarn, IconX } from './icons.ts'
 import { renderSlotBar } from './slot-bar.ts'
@@ -60,8 +60,10 @@ export interface PanelActions {
   pruneUnopenable: () => void | Promise<void>
   /** Hide the open button for a Worker session that renders as an empty page. */
   markSessionBroken: (taskId: string, broken?: boolean) => void | Promise<void>
-  /** Decide a pending tool approval for one task. */
-  answerApproval: (taskId: string, decision: 'allow' | 'deny') => void | Promise<void>
+  /** Decide a pending tool approval for one task (optionally scoped by approvalId). */
+  answerApproval: (taskId: string, decision: 'allow' | 'deny', approvalId?: string) => void | Promise<void>
+  /** Toggle/load full redacted parameter preview for one open approval. */
+  viewApprovalPreview?: (taskId: string, approvalId: string) => void | Promise<void>
   /** Show the original request behind the task. */
   viewSource: (taskId: string) => void | Promise<void>
   /**
@@ -118,11 +120,14 @@ export function matchesFilter(task: PanelTaskLike, filter: TaskFilter): boolean 
   return !needs && !inFlight
 }
 export function deriveNeedsHuman(task: PanelTaskLike): boolean {
+  if (task.state === 'stopped') return false
   // A pending tool approval is the same situation as a `waiting` report: the
   // Worker is alive but cannot continue without a person. It used to be missing
   // here, so such a Task sat under "active" while the panel showed its banner —
   // the tab said "in progress" about work that was stopped on a question.
   if (task.pendingApprovalTool !== undefined) return true
+  if ((task.pendingApprovals?.length ?? 0) > 0) return true
+  if (task.actionNeeded?.required === true || task.align?.actionNeeded?.required === true) return true
   if (typeof task.needsHuman === 'boolean') return task.needsHuman
   const attention = task.attention
   return (
@@ -217,6 +222,10 @@ export interface PanelProps {
   openSources?: ReadonlySet<string>
   /** Task ids whose full-report drawer is open. */
   openReports?: ReadonlySet<string>
+  /** Approval preview keys (`${taskId}:${approvalId}`) currently expanded. */
+  openApprovalPreviews?: ReadonlySet<string>
+  /** Fetched full approval previews keyed by `${taskId}:${approvalId}`. */
+  approvalPreviews?: Record<string, ApprovalPreviewDetail>
   filter?: TaskFilter
   /** Called when a tab is clicked. */
   onFilterChange?: (filter: TaskFilter) => void
@@ -267,6 +276,7 @@ export function Panel(props: PanelProps): ReactElement {
   const { snapshot, actions } = props
   const sources = props.sources ?? {}
   const reports = props.reports ?? {}
+  const approvalPreviews = props.approvalPreviews ?? {}
   const ordered = orderTasks(snapshot.tasks as PanelTaskLike[])
   // Filtering happens AFTER ordering, so a tab never reshuffles the list — it
   // only hides rows.
@@ -332,7 +342,12 @@ export function Panel(props: PanelProps): ReactElement {
     // Stop is only meaningful while the Task can still run.
     const stoppable = state !== 'stopped'
     const openable = task.workerSessionId !== undefined && task.workerSessionOpenable !== false
-    const deciding = props.decidingIds?.has(task.id) === true
+    const approvals: PendingApprovalSummary[] =
+      task.pendingApprovals !== undefined && task.pendingApprovals.length > 0
+        ? task.pendingApprovals
+        : (task.pendingApprovalTool !== undefined
+            ? [{ id: '', toolName: task.pendingApprovalTool, hasPreview: false }]
+            : [])
     // Mirrors TaskStore.removeTask: the store refuses an in-flight Task.
     const deletable = state !== 'running' && state !== 'pending' && state !== 'waiting'
     const children: unknown[] = [
@@ -380,27 +395,44 @@ export function Panel(props: PanelProps): ReactElement {
           ? h('span', { key: 'sel', className: 'dsrw-badge dsrw-badge-target' }, t('task.selected'))
           : null,
       ),
-      // A Worker blocked on an approval is `running`, so the state badge cannot
-      // show it; without this line the row looked busy rather than waiting.
       // A Worker blocked on a tool approval is `running`, so the state badge cannot
       // show it — and the shipped approval UI lives in the conversation composer,
-      // which an unopenable Worker session never reaches. This banner is where the
-      // decision happens.
-      task.pendingApprovalTool === undefined
-        ? null
-        : h(
+      // which an unopenable Worker session never reaches. Each concurrent open
+      // approval gets its own banner with an opaque approvalId.
+      ...approvals.map((apr, idx) => {
+        const hasId = apr.id.length > 0
+        const aprKey = hasId ? `${task.id}:${apr.id}` : task.id
+        const deciding = props.decidingIds?.has(task.id) === true
+          || (hasId && props.decidingIds?.has(aprKey) === true)
+        const previewOpen = hasId && props.openApprovalPreviews?.has(aprKey) === true
+        const previewDetail = hasId ? approvalPreviews[aprKey] : undefined
+        return h(
+          'div',
+          { key: hasId ? `approval-${apr.id}` : `approval-${idx}`, className: 'dsrw-approval-banner' },
+          h(
             'div',
-            { key: 'approval', className: 'dsrw-approval-banner' },
+            { key: 'row', className: 'dsrw-approval-row' },
             h(
               'div',
               { key: 'text', className: 'dsrw-approval-text' },
               h('span', { key: 'icon', className: 'dsrw-approval-icon' }, IconWarn(h)),
               h('span', { key: 'label' }, `${t('task.awaitingApproval')}: `),
-              h('code', { key: 'tool', className: 'dsrw-approval-tool' }, task.pendingApprovalTool),
+              h('code', { key: 'tool', className: 'dsrw-approval-tool' }, apr.toolName),
             ),
             h(
               'span',
               { key: 'actions', className: 'dsrw-approval-actions' },
+              hasId && apr.hasPreview && actions.viewApprovalPreview !== undefined
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dsrw-action dsrw-btn-preview',
+                      onClick: () => { void actions.viewApprovalPreview?.(task.id, apr.id) },
+                    },
+                    previewOpen ? t('task.hideApprovalPreview') : t('task.viewApprovalPreview'),
+                  )
+                : null,
               // LOCAL DEBOUNCE: the panel polls, so the banner outlives the
               // click by up to a snapshot. Disabling on click is what stops a
               // second press on a decision that was already made.
@@ -413,8 +445,9 @@ export function Panel(props: PanelProps): ReactElement {
                   title: t('task.approve'),
                   onClick: () => {
                     if (deciding === true) return
-                    props.onDeciding?.(task.id)
-                    void actions.answerApproval(task.id, 'allow')
+                    props.onDeciding?.(aprKey)
+                    if (hasId) void actions.answerApproval(task.id, 'allow', apr.id)
+                    else void actions.answerApproval(task.id, 'allow')
                   },
                 },
                 IconCheck(h),
@@ -429,8 +462,9 @@ export function Panel(props: PanelProps): ReactElement {
                   title: t('task.reject'),
                   onClick: () => {
                     if (deciding === true) return
-                    props.onDeciding?.(task.id)
-                    void actions.answerApproval(task.id, 'deny')
+                    props.onDeciding?.(aprKey)
+                    if (hasId) void actions.answerApproval(task.id, 'deny', apr.id)
+                    else void actions.answerApproval(task.id, 'deny')
                   },
                 },
                 IconX(h),
@@ -438,6 +472,24 @@ export function Panel(props: PanelProps): ReactElement {
               ),
             ),
           ),
+          apr.summary !== undefined && apr.summary.length > 0
+            ? h('div', { key: 'summary', className: 'dsrw-approval-summary' }, apr.summary)
+            : null,
+          apr.reason !== undefined && apr.reason.length > 0
+            ? h('div', { key: 'reason', className: 'dsrw-approval-reason' }, `${t('task.approvalReason')}: ${apr.reason}`)
+            : null,
+          previewOpen
+            ? h(
+                'div',
+                { key: 'preview', className: 'dsrw-approval-preview' },
+                previewDetail?.preview !== undefined && previewDetail.preview.length > 0
+                  ? h('pre', { key: 'code', className: 'dsrw-approval-preview-code' }, previewDetail.preview)
+                  : null,
+                h('div', { key: 'disclaimer', className: 'dsrw-approval-disclaimer' }, t('task.approvalPreviewDisclaimer')),
+              )
+            : null,
+        )
+      }),
       // The structured question, in full: this is what a person has to answer.
       task.attentionQuestion === undefined
         ? null
@@ -452,6 +504,68 @@ export function Panel(props: PanelProps): ReactElement {
               h('p', { key: 'q', className: 'dsrw-attention-question' }, task.attentionQuestion),
             ),
           ),
+      (() => {
+        const actionNeeded = task.actionNeeded ?? task.align?.actionNeeded
+        return actionNeeded?.required === true && typeof actionNeeded.text === 'string' && !sameText(actionNeeded.text, task.attentionQuestion)
+          ? h(
+              'div',
+              { key: 'action-needed', className: 'dsrw-attention-banner dsrw-action-needed-banner' },
+              h('span', { key: 'icon', className: 'dsrw-attention-icon' }, IconWarn(h)),
+              h(
+                'div',
+                { key: 'body', className: 'dsrw-attention-body' },
+                h('span', { key: 'label', className: 'dsrw-attention-label' }, t('task.actionNeededLabel')),
+                h('p', { key: 'q', className: 'dsrw-attention-question' }, actionNeeded.text),
+              ),
+            )
+          : null
+      })(),
+      task.headline !== undefined && task.headline.length > 0
+        ? h('div', { key: 'headline', className: 'dsrw-task-headline' }, task.headline)
+        : null,
+      (() => {
+        const align = task.align
+        if (align === undefined) return null
+        const items: unknown[] = []
+        if (typeof align.goal === 'string' && align.goal.length > 0) {
+          items.push(h(
+            'div',
+            { key: 'goal', className: 'dsrw-align-row' },
+            h('span', { key: 'k', className: 'dsrw-align-key' }, `${t('task.alignGoal')}: `),
+            h('span', { key: 'v', className: 'dsrw-align-val' }, align.goal),
+          ))
+        }
+        if (typeof align.status === 'string' && align.status.length > 0) {
+          items.push(h(
+            'div',
+            { key: 'status', className: 'dsrw-align-row' },
+            h('span', { key: 'k', className: 'dsrw-align-key' }, `${t('task.alignStatus')}: `),
+            h('span', { key: 'v', className: 'dsrw-align-val' }, align.status),
+          ))
+        }
+        if (Array.isArray(align.approach) && align.approach.length > 0) {
+          items.push(h(
+            'div',
+            { key: 'approach', className: 'dsrw-align-row' },
+            h('span', { key: 'k', className: 'dsrw-align-key' }, `${t('task.alignApproach')}: `),
+            h(
+              'ul',
+              { key: 'ul', className: 'dsrw-align-list' },
+              ...align.approach.map((step, i) => h('li', { key: i }, step)),
+            ),
+          ))
+        }
+        if (typeof align.verification === 'string' && align.verification.length > 0) {
+          items.push(h(
+            'div',
+            { key: 'verification', className: 'dsrw-align-row' },
+            h('span', { key: 'k', className: 'dsrw-align-key' }, `${t('task.alignVerification')}: `),
+            h('span', { key: 'v', className: 'dsrw-align-val' }, align.verification),
+          ))
+        }
+        if (items.length === 0) return null
+        return h('div', { key: 'align', className: 'dsrw-align' }, ...items)
+      })(),
       // The armed capsule lives on the meta line (see `badge-target`). This used
       // to render a SECOND "already selected" note further down the same card.
       // The Worker session id is NOT shown here: it lives in the open button's
@@ -460,7 +574,7 @@ export function Panel(props: PanelProps): ReactElement {
       // Q9: a Worker reporting `waiting` frequently writes the same sentence into
       // `summary` and `attention.question`. Rendering both puts identical text on
       // two adjacent lines, so the summary yields to the banner in that case.
-      task.summary === undefined || sameText(task.summary, task.attentionQuestion)
+      task.summary === undefined || sameText(task.summary, task.attentionQuestion) || sameText(task.summary, task.headline) || sameText(task.summary, task.align?.status)
         ? null
         : h(
             'div',
@@ -488,6 +602,9 @@ export function Panel(props: PanelProps): ReactElement {
                 )
               : null,
           ),
+      task.trimmedFields !== undefined && task.trimmedFields.length > 0
+        ? h('div', { key: 'trimmed', className: 'dsrw-trimmed-note' }, t('task.trimmedNotice'))
+        : null,
       // The full report summary, once fetched (IMPORTANT #11).
       reports[task.id] === undefined || props.openReports?.has(task.id) !== true
         ? null
@@ -661,7 +778,7 @@ const header = h(
             // that tells them apart without opening devtools. At the end of the
             // subtitle it is always on screen and never competes with the title.
             h('span', { key: 'sep', className: 'dsrw-subtitle-sep' }, '·'),
-            h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b12'),
+            h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b13'),
           ),
         ),
       ),

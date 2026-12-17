@@ -182,13 +182,10 @@ export async function openStore(ctx: Context, kv?: InjectableKv): Promise<TaskSt
   return attach(new TaskStore(), medium)
 }
 
-/**
- * Restore a previously-persisted store. On the production path (no explicit
- * `kv`) the domain handle's `dispose` is registered via `ctx.effect` so the
- * domain is closed when the plugin is torn down. The effect is only registered
- * when a real domain was opened (not for the in-memory fallback).
- */
-export async function restoreStore(ctx: Context, kv?: InjectableKv): Promise<TaskStore> {
+export async function restoreStoreWithKv(
+  ctx: Context,
+  kv?: InjectableKv,
+): Promise<{ store: TaskStore; kv: InjectableKv }> {
   let medium: InjectableKv
   if (kv) {
     medium = kv
@@ -229,5 +226,16 @@ export async function restoreStore(ctx: Context, kv?: InjectableKv): Promise<Tas
       )
     }
   }
-  return attach(store, medium)
+  return { store: attach(store, medium), kv: medium }
+}
+
+/**
+ * Restore a previously-persisted store. On the production path (no explicit
+ * `kv`) the domain handle's `dispose` is registered via `ctx.effect` so the
+ * domain is closed when the plugin is torn down. The effect is only registered
+ * when a real domain was opened (not for the in-memory fallback).
+ */
+export async function restoreStore(ctx: Context, kv?: InjectableKv): Promise<TaskStore> {
+  const { store } = await restoreStoreWithKv(ctx, kv)
+  return store
 }

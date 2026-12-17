@@ -23,7 +23,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { Config } from './config.ts'
 import type { PluginConfig } from './config.ts'
-import { openStore, restoreStore } from './core/store-domain.ts'
+import { openStore, restoreStore, restoreStoreWithKv } from './core/store-domain.ts'
 import type { InjectableKv } from './core/store-domain.ts'
 import { WorkerSlots } from './core/slots.ts'
 import { SessionBridge } from './host/session-bridge.ts'
@@ -52,6 +52,7 @@ import { dirname, join } from 'node:path'
 import { fiberOn, fiberTimer } from './host/dsh-adapter.ts'
 import { installApprovalBridge } from './host/approval-bridge.ts'
 import { createAgentClassifier } from './host/agent-classifier.ts'
+import { createRouterModelApplier } from './host/router-model.ts'
 import { recoverOnStartup } from './host/recovery.ts'
 
 export const name = 'dsh-agent-orchestrator'
@@ -177,7 +178,7 @@ export async function buildRuntime(
   // The declared export type is the validated shape, so the cast only bridges
   // schemastery's generic return to this plugin's named alias.
   const cfg = Config(config as never) as PluginConfig
-  const store = await restoreStore(ctx, opts.kv)
+  const { store, kv } = await restoreStoreWithKv(ctx, opts.kv)
   // A failing persist used to be completely silent: the store exposed
   // `onPersistError` and nobody registered it, so a disk/QUOTA problem looked
   // like normal operation until a restart lost the work.
@@ -217,7 +218,7 @@ export async function buildRuntime(
     set selectedTaskId(taskId: string | undefined) { routerRegistry.setSelectedTarget(taskId) },
     workDirs: new Map<string, string>(),
     turnReport: undefined as unknown as TurnReportWatch,
-    ...(opts.kv ? { kv: opts.kv } : {}),
+    kv,
   }
   // Spec §11: a Worker turn that ends without a terminal report gets ONE ask,
   // then the Task fails. Without it the Task sits `running` until the
@@ -384,7 +385,12 @@ export async function apply(
   // conversation composer — which a Worker session whose transcript cannot be
   // opened never reaches. `approval-bridge.ts` owns that ledger and the answer
   // channel; this call is the only wiring it needs.
-  const { pendingApprovalsFor, answerApproval } = installApprovalBridge(ctx, store)
+  const {
+    pendingApprovalsFor,
+    pendingApprovalDetailsFor,
+    getApprovalPreview,
+    answerApproval,
+  } = installApprovalBridge(ctx, store)
   // IMPORTANT #7: handed-back messages that arrive before Router
   // identification are queued (never dropped) and flushed once the session is
   // known. Declared BEFORE `workerDeps` (whose `onSlowPath` closes over it).
@@ -527,6 +533,8 @@ export async function apply(
     selectedTargets: () => runtime.routerRegistry.snapshotSelectedTargets(),
     // And whether a Worker is blocked on an approval the user has not given.
     pendingApprovals: pendingApprovalsFor,
+    pendingApprovalDetails: pendingApprovalDetailsFor,
+    viewApprovalPreview: getApprovalPreview,
     answerApproval,
       })
       debugLog('remote: routerWorkerPanel registered')
@@ -539,6 +547,8 @@ export async function apply(
         onStopTask: (taskId) => { runtime.coordinator.stop(taskId, 'human') },
         listStoredSessions,
         pendingApprovals: pendingApprovalsFor,
+        pendingApprovalDetails: pendingApprovalDetailsFor,
+        viewApprovalPreview: getApprovalPreview,
         // A listed session is not the same as a loadable one: this asks the
         // projection cache whether the GUI will show anything.
         sessionOpenable: isSessionOpenable,
@@ -719,6 +729,14 @@ export async function apply(
     onError: recordError,
   })
   const { classifyFromAgent } = classifier
+  const routerModel = await createRouterModelApplier({
+    ctx,
+    cfg,
+    bridge,
+    kv: runtime.kv,
+    isRouter: (id) => runtime.routerRegistry.isRouter(id),
+    onError: recordError,
+  })
 
 
   // --- Watchdog -----------------------------------------------------------
@@ -766,6 +784,10 @@ export async function apply(
   ctx.on('agent/created', ({ agent }) => {
     debugLog('event: agent/created', { id: String((agent?.session as { id?: unknown })?.id ?? '') })
     classifyFromAgent(agent)
+    if (cfg.routerModelTier) {
+      return routerModel.maybeApply(agent).then(() => undefined)
+    }
+    return undefined
   }, GLOBAL)
 
   // The preset-commit signal: the `agentPresets` service (the preset-registry
@@ -781,7 +803,11 @@ export async function apply(
     const id = String(sessionId ?? '')
     debugLog('event: agent-preset/selected', { id, preset: agentPreset })
     if (!id) return
-    classifyFromAgent(agentsOf?.get?.(id), typeof agentPreset === 'string' ? agentPreset : undefined)
+    const agent = agentsOf?.get?.(id)
+    classifyFromAgent(agent, typeof agentPreset === 'string' ? agentPreset : undefined)
+    if (agent !== undefined && cfg.routerModelTier) {
+      void routerModel.maybeApply(agent)
+    }
   })
 
   // `agent/pre-step` is the SAFETY NET: it fires before every step with the
@@ -821,6 +847,9 @@ export async function apply(
   ctx.on('agent/pre-step', async (payload, next) => {
     const p = payload as { agent?: { session?: { id?: unknown } } } | undefined
     classifyFromAgent(p?.agent)
+    if (cfg.routerModelTier) {
+      await routerModel.maybeApply(p?.agent)
+    }
     const decision = await next()
     // Fast Path interception: a message this plugin already delivered to a
     // Worker must not ALSO be judged by the Router (that double handling is what

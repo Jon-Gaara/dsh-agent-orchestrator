@@ -117,4 +117,40 @@ describe('needsHuman fails closed on stopped', () => {
     store.transition(t.id, 'stopped', 'human')
     expect(snapshotOf(store).needsHuman).toBe(0)
   })
+
+  it('treats ready + align.actionNeeded.required=true as needsHuman (and stopped still overrides)', () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'x', ref: 'r-action' }, 'general')
+    store.transition(t.id, 'running', 'router')
+    store.setReport(t.id, {
+      kind: 'ready',
+      summary: 'done',
+      headline: '已完成验证，等待你确认是否合并',
+      align: {
+        goal: '修复并发审批覆盖问题',
+        status: '已修复并补齐单测',
+        approach: ['改为按 approvalId 索引', '前端按 id 精确回答'],
+        verification: 'vitest 499/499 通过',
+        actionNeeded: { required: true, text: '请确认是否合并 PR #42' },
+      },
+      trimmedFields: ['align.status'],
+      producedAt: 1,
+    })
+    const row = snapshotOf(store).tasks[0]!
+    expect(row.state).toBe('ready')
+    expect(row.needsHuman).toBe(true)
+    expect(row.headline).toBe('已完成验证，等待你确认是否合并')
+    expect(row.align).toEqual({
+      goal: '修复并发审批覆盖问题',
+      status: '已修复并补齐单测',
+      approach: ['改为按 approvalId 索引', '前端按 id 精确回答'],
+      verification: 'vitest 499/499 通过',
+      actionNeeded: { required: true, text: '请确认是否合并 PR #42' },
+    })
+    expect(row.actionNeeded).toEqual({ required: true, text: '请确认是否合并 PR #42' })
+    expect(row.trimmedFields).toEqual(['align.status'])
+
+    store.transition(t.id, 'stopped', 'human')
+    expect(snapshotOf(store).tasks[0]!.needsHuman).toBe(false)
+  })
 })

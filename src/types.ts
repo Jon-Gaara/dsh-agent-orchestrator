@@ -9,7 +9,58 @@ export type InputKind = 'trigger' | 'fan-out' | 'resume' | 'note'
 
 export interface SourceRef { text: string; ref: string }
 export interface Attention { question: string; [k: string]: unknown }
-export interface Report { kind: ReportKind; summary: string; attention?: Attention; producedAt: number }
+export interface ReportActionNeeded {
+  /** Whether human confirmation or action is required. */
+  required: boolean
+  /** Required non-empty text when `required === true` (<= 200 chars). */
+  text?: string
+}
+
+export interface ReportAlign {
+  /** One-sentence goal (<= 120 chars). */
+  goal?: string
+  /** Current conclusion / status (<= 200 chars). */
+  status?: string
+  /** Key approach points (at most 3 items, each <= 120 chars). */
+  approach?: string[]
+  /** Verification result and evidence (<= 200 chars). */
+  verification?: string
+  /** Whether human action / decision is needed. */
+  actionNeeded?: ReportActionNeeded
+}
+
+export interface Report {
+  kind: ReportKind
+  summary: string
+  /** One-line headline conclusion (<= 120 chars). */
+  headline?: string
+  /** Structured five-item concise conclusion (optional, backward compatible). */
+  align?: ReportAlign
+  /** Field names truncated by the tool layer due to length/count limits. */
+  trimmedFields?: string[]
+  attention?: Attention
+  producedAt: number
+}
+
+export interface PendingApprovalSummary {
+  /** Plugin-generated unique opaque approval ID. */
+  id: string
+  toolName: string
+  /** Redacted single-line summary (<= 160 chars). */
+  summary?: string
+  /** Resolved approval reason text. */
+  reason?: string
+  /** Whether an expandable full parameter preview is available. */
+  hasPreview: boolean
+}
+
+export interface ApprovalPreviewDetail {
+  id: string
+  toolName: string
+  summary?: string
+  preview?: string
+  reason?: string
+}
 export interface Input { id: string; taskId: string; kind: InputKind; content: string; deliveredAt: number; readAt?: number }
 export interface Assignment {
   id: string; taskId: string; workerSessionId?: string
@@ -46,6 +97,14 @@ export interface Disposition { sourceRef: string; kind: string; taskId?: string;
 export interface PanelTask {
   id: string; type: string; state: TaskState; elapsedMs: number
   workerSessionId?: string; summary?: string; truncated?: boolean
+  /** One-line headline conclusion from `latestReport.headline`. */
+  headline?: string
+  /** Structured 5-item concise conclusion from `latestReport.align`. */
+  align?: ReportAlign
+  /** Structured action-needed indicator from `latestReport.align.actionNeeded`. */
+  actionNeeded?: ReportActionNeeded
+  /** Field names truncated by the tool layer in `latestReport`. */
+  trimmedFields?: string[]
   /**
    * A short human-readable name, from the first line of the original request.
    *
@@ -72,6 +131,8 @@ export interface PanelTask {
    * user had not approved yet.
    */
   pendingApprovalTool?: string
+  /** Every open approval request for this Task's Worker (concurrent-safe). */
+  pendingApprovals?: PendingApprovalSummary[]
   needsHuman: boolean; stoppedByHuman: boolean
   /**
    * The original request's REF only.
