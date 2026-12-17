@@ -188,4 +188,17 @@ describe('live sessions and cache invalidation', () => {
     expect(sessionHealth('session-arch2', Date.now(), ctx)).toEqual({ openable: false, reason: 'archived' })
     expect(vi.mocked(readFileSync)).not.toHaveBeenCalled()
   })
+
+  it('lets a live archive decision override a cached positive verdict', () => {
+    forgetSessionHealth('session-arch-cache')
+    forgetArchivedSessions()
+    vi.mocked(readFileSync).mockReset()
+    vi.mocked(readFileSync).mockReturnValue(
+      projection({ sessionListMetadata: { val: { blank: false } }, sessionStats: { val: { turns: 3 } } }) as never,
+    )
+    expect(sessionHealth('session-arch-cache')).toEqual({ openable: true })
+    const ctx = { workspaceRegistry: { archivedSessionIds: ['session-arch-cache'] } }
+    expect(sessionHealth('session-arch-cache', Date.now(), ctx))
+      .toEqual({ openable: false, reason: 'archived' })
+  })
 })

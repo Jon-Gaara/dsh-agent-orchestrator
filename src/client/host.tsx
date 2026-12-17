@@ -215,12 +215,10 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
       // Clear the local target marker if it pointed at the removed row, then
       // ask the Host; a refusal (still in flight) changes nothing locally.
       if (selectedTaskId === taskId) setSelectedTaskId(undefined)
-      const result = props.deleteTask?.(taskId)
-      if (result !== undefined) refreshAfter(result)
+      if (props.deleteTask !== undefined) refreshAfter(props.deleteTask(taskId))
     },
     pruneUnopenable: () => {
-      const result = props.pruneUnopenable?.()
-      if (result !== undefined) refreshAfter(result)
+      if (props.pruneUnopenable !== undefined) refreshAfter(props.pruneUnopenable())
     },
     markSessionBroken: (taskId: string) => {
       // The person reports it; the Host records it and the next snapshot
@@ -228,8 +226,7 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
       refreshAfter(props.markSessionBroken(taskId))
     },
     answerApproval: (taskId: string, decision: 'allow' | 'deny') => {
-      const result = props.answerApproval?.(taskId, decision)
-      if (result !== undefined) refreshAfter(result)
+      if (props.answerApproval !== undefined) refreshAfter(props.answerApproval(taskId, decision))
     },
     // The original request is READ-ONLY: it is fetched, never aliased to a
     // mutating action (the review's IMPORTANT #2).

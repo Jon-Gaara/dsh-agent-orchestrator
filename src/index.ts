@@ -60,6 +60,9 @@ export const inject = [
   'agents',
   'tools',
   'systemPrompt',
+  // Validation for modelTiers: SessionBridge.selectModel reads `llm` through
+  // ctx.get, but declaring it here is the honest service dependency.
+  'llm',
   'sessionPersistence',
   'sessionProjections',
   'storageDomain',

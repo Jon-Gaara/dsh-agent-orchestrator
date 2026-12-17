@@ -115,7 +115,7 @@ const applyPollMs = (next: number): void => {
     clearInterval(timer)
     timer = undefined
   }
-  if (pollMs > 0 && listeners.size > 0) timer = setInterval(pull, pollMs)
+  if (pollMs > 0 && listeners.size > 0 && loader !== undefined) timer = setInterval(pull, pollMs)
 }
 
 /**
@@ -143,6 +143,10 @@ export const setTaskFeedLoader = (next: Loader | undefined, nextPollMs?: number)
   } else {
     loader = undefined
   }
+  if (loader === undefined && timer !== undefined) {
+    clearInterval(timer)
+    timer = undefined
+  }
   // A different source invalidates what the old one said. Without this the first
   // render after a swap showed the PREVIOUS source's snapshot — which in a test
   // means one test seeing another test's tasks. `settled` stays false so the
@@ -155,12 +159,17 @@ export const setTaskFeedLoader = (next: Loader | undefined, nextPollMs?: number)
   // badges) should keep showing it until the new source answers, instead of
   // blinking empty during the first round trip. The container reads the state
   // directly and subscribes immediately after this call.
-  if (listeners.size > 0) pull()
+  if (loader !== undefined && listeners.size > 0) {
+    if (timer === undefined) ensureTimer()
+    else pull()
+  }
 }
 
 /** Ensure exactly one poller is running while there are subscribers. */
 const ensureTimer = (): void => {
-  if (listeners.size === 0) return
+  // A subscriber may arrive before configureTaskFeed/setTaskFeedLoader; do not
+  // create an empty timer that then blocks the first pull once a loader exists.
+  if (listeners.size === 0 || loader === undefined) return
   if (timer !== undefined) return
   // Always pull once on subscription, even when polling is disabled (pollMs 0).
   pull()
@@ -183,7 +192,10 @@ export const configureTaskFeed = (context: RemoteContext): void => {
   ctx = context
   loader = () => fetchSnapshot(context)
   if (listeners.size > 0) {
-    ensureTimer()
+    // If a timer was already created before the loader existed, ensureTimer()
+    // would return; pull immediately instead.
+    if (timer !== undefined) pull()
+    else ensureTimer()
   }
 }
 

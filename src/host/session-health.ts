@@ -47,6 +47,12 @@ const TTL_MS = 30_000
  * @returns the verdict, cached for {@link TTL_MS}.
  */
 export const sessionHealth = (sessionId: string, now = Date.now(), ctx?: unknown): SessionHealth => {
+  // Archived is the FIRST thing to check, before the positive cache: the live
+  // workspaceRegistry list is zero-I/O, so a just-archived Session must not
+  // keep showing its open button from a 30s-old positive verdict.
+  if ((contextArchivedIds(ctx) ?? archivedSessionIds()).has(sessionId)) {
+    return { openable: false, reason: 'archived' }
+  }
   const hit = cache.get(sessionId)
   if (hit !== undefined && now - hit.at < TTL_MS) return hit.health
 
@@ -118,12 +124,6 @@ const readFileHealth = (sessionId: string): SessionHealth => {
 }
 
 const readHealth = (sessionId: string, ctx?: unknown): SessionHealth => {
-  // Archiving is the FIRST thing to check: an archived session has a complete
-  // log and a healthy projection, so every other rule says "openable" while the
-  // GUI shows an empty page.
-  if ((contextArchivedIds(ctx) ?? archivedSessionIds()).has(sessionId)) {
-    return { openable: false, reason: 'archived' }
-  }
   // A live Agent is definitionally openable: its cold projection may still say
   // blank/no-turns for a brand-new Worker, and trusting that would hide the
   // open button for a session the GUI can clearly show.

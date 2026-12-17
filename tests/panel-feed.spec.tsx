@@ -34,7 +34,25 @@ const snapshotWithRunning = (): PanelSnapshot => ({
   } as never],
 })
 
-const renderContainer = async (load: () => Promise<PanelSnapshot | null>) => {
+const snapshotWithReady = (): PanelSnapshot => ({
+  running: 0,
+  maxWorkers: 3,
+  queued: 0,
+  needsHuman: 0,
+  tasks: [{
+    id: 'task-done',
+    type: 'general',
+    state: 'ready',
+    elapsedMs: 0,
+    needsHuman: false,
+    stoppedByHuman: false,
+  } as never],
+})
+
+const renderContainer = async (
+  load: () => Promise<PanelSnapshot | null>,
+  extraProps: Record<string, unknown> = {},
+) => {
   const container = document.createElement('div')
   document.body.appendChild(container)
   const root = createRoot(container)
@@ -51,6 +69,7 @@ const renderContainer = async (load: () => Promise<PanelSnapshot | null>) => {
       markSessionBroken: vi.fn(async () => undefined),
       t,
       pollMs: 0,
+      ...extraProps,
     } as never))
   })
   return { container, root, actions }
@@ -92,6 +111,24 @@ describe('PanelContainer over the shared feed', () => {
       await Promise.resolve()
     })
     expect(actions.stopTask).toHaveBeenCalledWith('task-a')
+    await vi.waitFor(() => { expect(load.mock.calls.length).toBeGreaterThan(before) })
+    await act(async () => { root.unmount() })
+  })
+
+  it('still refreshes when a callback prop exists but returns synchronous void', async () => {
+    const load = vi.fn(async () => snapshotWithReady())
+    const deleteTask = vi.fn((): void => undefined)
+    const { container, root } = await renderContainer(load, { deleteTask })
+    await vi.waitFor(() => { expect(container.textContent).toContain('task-done') })
+    const before = load.mock.calls.length
+    const remove = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('移除'))
+    expect(remove, 'remove button').toBeTruthy()
+    await act(async () => {
+      remove!.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(deleteTask).toHaveBeenCalledWith('task-done')
     await vi.waitFor(() => { expect(load.mock.calls.length).toBeGreaterThan(before) })
     await act(async () => { root.unmount() })
   })

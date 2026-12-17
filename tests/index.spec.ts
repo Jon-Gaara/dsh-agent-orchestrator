@@ -77,7 +77,7 @@ describe('plugin entry', () => {
     // adopting Worker sessions into a workspace.
     //  is deliberately absent: nothing read it, and an inject entry blocks
     // activation on a service the plugin never uses.
-    for (const dep of ['agents', 'tools', 'systemPrompt', 'sessionPersistence', 'sessionProjections', 'storageDomain', 'webServer', 'sessionController', 'workingDirectory', 'agentPresets', 'workspaceRegistry', 'timer']) {
+    for (const dep of ['agents', 'tools', 'systemPrompt', 'llm', 'sessionPersistence', 'sessionProjections', 'storageDomain', 'webServer', 'sessionController', 'workingDirectory', 'agentPresets', 'workspaceRegistry', 'timer']) {
       expect(plugin.inject).toContain(dep)
     }
   })

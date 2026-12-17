@@ -93,4 +93,18 @@ describe('task feed', () => {
     await vi.advanceTimersByTimeAsync(2000)
     expect(loader).toHaveBeenCalledTimes(2)
   })
+
+  it('pulls immediately when a loader arrives after a subscriber', async () => {
+    // Subscribing before configureTaskFeed/setTaskFeedLoader must not create an
+    // empty timer that blocks the first pull.
+    setTaskFeedLoader(undefined, 0)
+    const loader = vi.fn(async () => snap())
+    const unsub = subscribeTaskFeed(() => {})
+    cleanups.push(unsub)
+    await flush()
+    expect(loader).not.toHaveBeenCalled()
+    setTaskFeedLoader(loader, 0)
+    await flush()
+    expect(loader).toHaveBeenCalledTimes(1)
+  })
 })

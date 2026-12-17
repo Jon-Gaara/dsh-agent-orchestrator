@@ -365,4 +365,31 @@ describe('SessionBridge.selectModel', () => {
     await expect(bridge.selectModel('sess-1', { provider: 'p', model: 'm' }))
       .rejects.toThrow(/model\.select/)
   })
+
+  it('reads llm through ctx.get, so a forbidden direct property read does not break modelTiers', async () => {
+    // Mirrors Cordis 4.2: reading an undeclared property throws, while
+    // ctx.get(name) works without inject.
+    const { controller, llm } = makeCtx()
+    const select = vi.fn()
+    controller.resolveAgent.mockResolvedValueOnce({
+      agent: { id: 'agent-1', model: { select } },
+    } as unknown as ApiSessionAgentResult)
+    const base = {
+      sessionController: controller,
+      get: (name: string) => (name === 'llm' ? llm : undefined),
+    }
+    const proxy = new Proxy(base, {
+      get(target, key, receiver) {
+        if (key === 'llm') throw new Error('cannot get property "llm" without inject')
+        return Reflect.get(target, key, receiver)
+      },
+    })
+    const bridge = new SessionBridge(proxy as unknown as Context)
+    await bridge.selectModel('sess-1', { provider: 'deepseek', model: 'deepseek-chat' })
+    expect(llm.resolveCallConfig).toHaveBeenCalledWith({
+      provider: 'deepseek',
+      model: 'deepseek-chat',
+    })
+    expect(select).toHaveBeenCalledWith({ provider: 'deepseek', model: 'deepseek-chat' })
+  })
 })

@@ -340,9 +340,19 @@ export class SessionBridge {
         : { reasoningEffort: selection.reasoningEffort }),
     }
     // Validate availability/capability without recording anything globally.
-    const llm = (this.ctx as unknown as {
+    const services = this.ctx as unknown as {
+      get?: (name: string) => unknown
       llm?: { resolveCallConfig?: (selected: unknown) => Promise<unknown> | unknown }
-    }).llm
+    }
+    // Cordis refuses a direct property read on an undeclared service. Prefer
+    // `ctx.get('llm')` (which works without inject) and keep the property read
+    // only for plain test stubs that have no `get`.
+    let llm: typeof services.llm
+    if (typeof services.get === 'function') {
+      llm = services.get('llm') as typeof services.llm
+    } else {
+      llm = services.llm
+    }
     if (typeof llm?.resolveCallConfig === 'function') {
       await llm.resolveCallConfig(selectionWithOptionalEffort)
     }
