@@ -150,18 +150,23 @@ function attach(store: TaskStore, kv: InjectableKv): TaskStore {
   let inFlight: Promise<void> | undefined
   const flush = async (): Promise<void> => {
     if (inFlight !== undefined) return inFlight
-    const run = (async (): Promise<void> => {
-      try {
-        while (dirty) {
-          dirty = false
+    let run!: Promise<void>
+    run = (async (): Promise<void> => {
+      while (dirty) {
+        dirty = false
+        try {
           // `latest` is the NEWEST snapshot; intermediate states are skipped
           // deliberately — they were superseded before the disk saw them.
           await kv.set(KEY, JSON.stringify(latest))
+        } catch (error) {
+          // Restore dirty so a subsequent mutation can retry the newest snapshot.
+          dirty = true
+          throw error
         }
-      } finally {
-        inFlight = undefined
       }
-    })()
+    })().finally(() => {
+      if (inFlight === run) inFlight = undefined
+    })
     inFlight = run
     return run
   }

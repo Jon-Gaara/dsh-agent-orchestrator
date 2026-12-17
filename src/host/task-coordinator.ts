@@ -45,6 +45,8 @@ export interface TaskCoordinatorDeps {
     launch: (taskId: string) => Promise<void>
     /** Deliver into an existing session, borrowing a slot if the Worker had none. */
     deliverRevived: (taskId: string, content: string, via: AttachPath) => Promise<'delivered' | 'queued'>
+    /** Queue follow-up text when a relaunch had to wait behind a full pool. */
+    queuePendingDelivery?: (taskId: string, content: string) => void
     stop: (taskId: string, by: string) => void
     /** Release the Task's slot; idempotent. */
     complete: (taskId: string) => void
@@ -170,12 +172,12 @@ export class TaskCoordinator {
    * @returns 'delivered', or 'queued' when the pool is full.
    */
   private async deliver(taskId: string, content: string, via: AttachPath): Promise<'delivered' | 'queued'> {
-    const { workerManager } = this.deps
+    const { workerManager, store } = this.deps
     try {
       return await workerManager.deliverRevived(taskId, content, via)
     } catch (error) {
-      // No live session at all: start one. The Input is already recorded, so the
-      // message survives being queued behind a full pool.
+      // No live session at all: launch a fresh Worker session, then deliver or
+      // queue the follow-up message so `content` is never silently dropped.
       this.deps.onError?.(error)
       try {
         await workerManager.launch(taskId)
@@ -184,7 +186,14 @@ export class TaskCoordinator {
         this.deps.wake?.(taskId)
         return 'queued'
       }
-      return 'delivered'
+      const task = store.getTask(taskId)
+      const hasLiveSession = task?.assignments.some((a) => a.workerSessionId && a.state !== 'ended') ?? false
+      if (hasLiveSession) {
+        return await workerManager.deliverRevived(taskId, content, via)
+      }
+      workerManager.queuePendingDelivery?.(taskId, content)
+      this.deps.wake?.(taskId)
+      return 'queued'
     }
   }
 

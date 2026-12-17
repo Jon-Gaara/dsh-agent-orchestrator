@@ -345,6 +345,18 @@ export class TaskStore {
     assignment.workerModel = { provider: model.provider, model: model.model }
     this.persist()
   }
+  markAssignmentRunning(taskId: string): boolean {
+    if (this.isTerminal(taskId)) return false
+    const task = this.tasks.get(taskId)
+    const assignment = task?.assignments[0]
+    if (task === undefined || assignment === undefined || assignment.state === 'ended') return false
+    const now = Date.now()
+    assignment.state = 'running'
+    assignment.startedAt ??= now
+    task.updatedAt = now
+    this.persist()
+    return true
+  }
   endAssignment(taskId: string): void {
     const task = this.tasks.get(taskId)
     const assignment = task?.assignments[0]

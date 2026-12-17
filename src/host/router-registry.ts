@@ -42,6 +42,12 @@ export class RouterRegistry {
     this.lastActive = sessionId
     const fresh = !this.active.has(sessionId)
     this.active.add(sessionId)
+    // Migrate any pre-registration target from the unbound `''` slot to the
+    // first Router so later Routers don't inherit it and clearing works cleanly.
+    if (this.selected.has('') && !this.selected.has(sessionId)) {
+      this.selected.set(sessionId, this.selected.get('')!)
+      this.selected.delete('')
+    }
     return fresh
   }
 
@@ -113,8 +119,14 @@ export class RouterRegistry {
     // registered (the selection is Host state, not Router state), and it must
     // survive until a Router exists to consume it.
     const router = routerSessionId ?? this.lastActive ?? ''
-    if (taskId === undefined) this.selected.delete(router)
-    else this.selected.set(router, taskId)
+    if (taskId === undefined) {
+      this.selected.delete(router)
+      if (routerSessionId === undefined || router === this.lastActive) {
+        this.selected.delete('')
+      }
+    } else {
+      this.selected.set(router, taskId)
+    }
   }
 
   /** The Task one Router has armed, if any. */

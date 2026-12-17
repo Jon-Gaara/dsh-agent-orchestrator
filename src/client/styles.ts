@@ -282,6 +282,7 @@ export const PANEL_CSS = `/*
 }
 
 .dsrw-task {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -317,8 +318,8 @@ export const PANEL_CSS = `/*
   /* The colour is set per state below. A literal fallback follows every token
      because a token that is absent in the active theme would otherwise leave
      the dot transparent — which is exactly how it looked (an invisible dot). */
-  // A TOKEN first: the literal was the reason the dot ignored the theme. It
-  // remains only as the last-resort fallback inside the var().
+  /* A TOKEN first: the literal was the reason the dot ignored the theme. It
+     remains only as the last-resort fallback inside the var(). */
   background: var(--dsw-alias-label-secondary, #94a3b8);
 }
 
@@ -1205,19 +1206,19 @@ export const PANEL_CSS = `/*
 
 .dsrw-badge-review-passed,
 .dsrw-review-hetero {
-  background: color-mix(in srgb, var(--dsw-alias-status-success, #22c55e) 14%, transparent);
-  color: var(--dsw-alias-status-success, #16a34a);
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary, #22c55e) 14%, transparent);
+  color: var(--dsw-alias-state-success-primary, #16a34a);
 }
 
 .dsrw-badge-review-issues,
 .dsrw-review-warn {
-  background: color-mix(in srgb, var(--dsw-alias-status-warning, #f59e0b) 16%, transparent);
-  color: var(--dsw-alias-status-warning, #d97706);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #f59e0b) 16%, transparent);
+  color: var(--dsw-alias-state-warn-primary, #d97706);
 }
 
 .dsrw-badge-review-failed {
-  background: color-mix(in srgb, var(--dsw-alias-status-error, #ef4444) 15%, transparent);
-  color: var(--dsw-alias-status-error, #dc2626);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #ef4444) 15%, transparent);
+  color: var(--dsw-alias-state-error-primary, #dc2626);
 }
 
 .dsrw-badge-review-running,
@@ -1232,7 +1233,7 @@ export const PANEL_CSS = `/*
 }
 
 .dsrw-review-error {
-  color: var(--dsw-alias-status-error, #dc2626);
+  color: var(--dsw-alias-state-error-primary, #dc2626);
   font-size: 11.5px;
 }
 

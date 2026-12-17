@@ -206,6 +206,9 @@ export const installApprovalBridge = (
       debugLog('approval: answer for a request that is no longer open', { taskId, approvalId })
       return false
     }
+    // Remove immediately so duplicate concurrent POSTs in the same microtask
+    // window cannot answer the same request twice.
+    pendingById.delete(pending.id)
     const outcome: ApprovalOutcome = decision === 'allow' ? 'allowed-once' : 'rejected'
     debugLog('approval: answered from the panel', {
       taskId,
@@ -316,7 +319,10 @@ export const installApprovalBridge = (
     // answer — the exact case this channel exists for. So a real native outcome
     // wins, `unavailable` is ignored, and the panel keeps it open until it answers
     // or the timeout fires.
-    const native = callNext()
+    const native = (async () => {
+      if (typeof callNext !== 'function') return 'unavailable' as ApprovalOutcome
+      return await callNext()
+    })()
       .catch((): ApprovalOutcome => 'unavailable')
       .then((outcome): Promise<ApprovalOutcome> =>
         outcome === 'unavailable' ? new Promise<ApprovalOutcome>(() => {}) : Promise.resolve(outcome))

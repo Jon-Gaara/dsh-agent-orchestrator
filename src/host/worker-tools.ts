@@ -108,10 +108,11 @@ export function makeWorkerTools(deps: ToolDeps): { defs: ToolDefinition[] } {
       }
       const task = store.getTask(taskId)
       if (!task) return { refused: true, reason: 'task not found' }
-      const assignment = task.assignments[0]
-      if (assignment) {
-        assignment.state = 'running'
-        assignment.startedAt ??= Date.now()
+      if (store.isTerminal(taskId)) {
+        return { refused: true, reason: `terminal: task ${taskId} is ${task.state}` }
+      }
+      if (!store.markAssignmentRunning(taskId)) {
+        return { refused: true, reason: 'assignment is ended or missing' }
       }
       if (task.state === 'pending') store.transition(taskId, 'running', 'worker')
       return { acknowledged: true, taskId }

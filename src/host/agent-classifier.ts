@@ -47,12 +47,33 @@ const REVIEW_FORBIDDEN_TOOLS = new Set<string>([
 interface Classified {
   role?: 'router' | 'worker' | 'reviewer'
   scoped?: boolean
+  scopedForPreset?: string
   prompted?: boolean
   pathGuarded?: boolean
   listed?: boolean
   reviewToolRegistered?: boolean
   scopedDisposer?: () => void
   promptDisposer?: () => void
+  allowDisposer?: () => void
+  pathGuardDisposers?: Array<() => void>
+}
+
+const resetSessionClassification = (done: Classified): void => {
+  try { done.scopedDisposer?.() } catch { /* ignore */ }
+  try { done.promptDisposer?.() } catch { /* ignore */ }
+  try { done.allowDisposer?.() } catch { /* ignore */ }
+  for (const dispose of done.pathGuardDisposers ?? []) {
+    try { dispose() } catch { /* ignore */ }
+  }
+  delete done.scopedDisposer
+  delete done.promptDisposer
+  delete done.allowDisposer
+  delete done.pathGuardDisposers
+  done.scoped = false
+  done.scopedForPreset = undefined
+  done.prompted = false
+  done.listed = false
+  done.pathGuarded = false
 }
 
 /** Everything the classifier reaches outside itself. */
@@ -178,28 +199,23 @@ export const createAgentClassifier = (deps: ClassifierDeps): AgentClassifier => 
       registry.unregister(sessionId)
     }
 
+    const done = classified.get(sessionId) ?? {}
     if (preset !== cfg.routerPreset && preset !== cfg.workerPreset) {
+      if (done.role !== undefined) {
+        resetSessionClassification(done)
+        classified.delete(sessionId)
+      }
       debugLog('classify: preset not ours', { sessionId, preset })
       return
     }
-    const done = classified.get(sessionId) ?? {}
 
     // 0. Independent read-only Reviewer branch (uses `workerPreset` for session
     //    creation, identified via `reviewSessions` rather than `task.assignments`).
     const reviewInfo = preset === cfg.workerPreset ? review?.getSession(sessionId) : undefined
     if (reviewInfo !== undefined && review !== undefined) {
-      if (done.role === 'worker') {
-        // `agent/created` can fire during `createWorkerSession` before `reviewSessions`
-        // is populated; unwind the temporary Worker restriction/prompt before
-        // applying the strict read-only Reviewer mask.
-        try { done.scopedDisposer?.() } catch { /* ignore */ }
-        try { done.promptDisposer?.() } catch { /* ignore */ }
-        delete done.scopedDisposer
-        delete done.promptDisposer
-        done.scoped = false
-        done.prompted = false
-        done.listed = false
-        done.pathGuarded = false
+      if (done.role === 'worker' || done.role === 'router') {
+        // Unwind any prior Router/Worker restrictions, prompts, allowLists, and path guards.
+        resetSessionClassification(done)
       }
       done.role = 'reviewer'
       const agentTools = (agent.ctx as unknown as {
@@ -277,7 +293,11 @@ export const createAgentClassifier = (deps: ClassifierDeps): AgentClassifier => 
       return
     }
 
-    done.role = preset === cfg.routerPreset ? 'router' : 'worker'
+    const targetRole = preset === cfg.routerPreset ? 'router' : 'worker'
+    if (done.scopedForPreset !== undefined && done.scopedForPreset !== preset) {
+      resetSessionClassification(done)
+    }
+    done.role = targetRole
 
     // 1. EVERY router-preset session is a Router.
     //
@@ -311,7 +331,7 @@ export const createAgentClassifier = (deps: ClassifierDeps): AgentClassifier => 
     // 2. Tool scoping. `restrict` resolves its scope from the CONTEXT the tools
     //    service is read through, so it must be the AGENT's own scoped context —
     //    a plugin-global read is rejected ("requires a scoped context").
-    if (!done.scoped) {
+    if (done.scopedForPreset !== preset) {
       const agentTools = (agent.ctx as unknown as {
         tools?: { restrict?: (f: unknown) => unknown; register?: (d: unknown) => unknown }
       }).tools
@@ -326,6 +346,7 @@ export const createAgentClassifier = (deps: ClassifierDeps): AgentClassifier => 
           const disposer = agentTools.restrict({ deny })
           if (typeof disposer === 'function') done.scopedDisposer = disposer as () => void
           done.scoped = true
+          done.scopedForPreset = preset
           debugLog('classify: scoped', { sessionId, preset, deny })
         } catch (error) {
           // A preset whose agent context exposes no scope (or an already-torn-down
@@ -354,7 +375,8 @@ export const createAgentClassifier = (deps: ClassifierDeps): AgentClassifier => 
         if (allow !== undefined && allow.length > 0) {
           try {
             // `restrict` intersects, so this narrows the preset mask further.
-            workerTools.restrict({ allow })
+            const allowDispose = workerTools.restrict({ allow })
+            if (typeof allowDispose === 'function') done.allowDisposer = allowDispose as () => void
             done.listed = true
             debugLog('classify: allow list applied', { sessionId, allow })
           } catch (error) {
@@ -366,17 +388,20 @@ export const createAgentClassifier = (deps: ClassifierDeps): AgentClassifier => 
         const workDir = workerTaskDirectory(sessionId)
         if (workDir !== undefined) {
           let guarded = 0
+          const disposers: Array<() => void> = []
           for (const definition of guardFileTools(
             (ctx as unknown as { tools?: ToolRegistryLike }).tools,
             workDir,
           )) {
             try {
-              workerTools.register(definition)
+              const d = workerTools.register(definition)
+              if (typeof d === 'function') disposers.push(d as () => void)
               guarded++
             } catch (error) {
               debugLog('classify: path guard registration failed', { sessionId, message: String(error) })
             }
           }
+          done.pathGuardDisposers = disposers
           done.pathGuarded = true
           debugLog('classify: file paths guarded', { sessionId, workDir, guarded })
         }

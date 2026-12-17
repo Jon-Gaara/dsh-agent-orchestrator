@@ -199,6 +199,14 @@ export class WorkerManager {
     return total
   }
 
+  /** Queue follow-up text for a Task waiting for a slot before its session exists. */
+  queuePendingDelivery(taskId: string, content: string): void {
+    const queued = this.pendingDeliveries.get(taskId) ?? []
+    queued.push(content)
+    this.pendingDeliveries.set(taskId, queued)
+    this.slots.enqueueWake(taskId)
+  }
+
   constructor(private readonly deps: WorkerManagerDeps) {}
 
   private get store(): TaskStore { return this.deps.store }
@@ -261,8 +269,22 @@ export class WorkerManager {
     const taskId = task.id
     const outcome = await this.runAttempts(task)
 
-    // Live Worker: the slot stays held, nothing else to do.
-    if (outcome.kind === 'launched') return
+    // Live Worker: the slot stays held. If follow-up messages queued while the
+    // task had no live session yet, deliver them now that the session is ready.
+    if (outcome.kind === 'launched') {
+      const waiting = this.pendingDeliveries.get(taskId)
+      if (waiting !== undefined && waiting.length > 0) {
+        this.pendingDeliveries.delete(taskId)
+        for (const text of waiting) {
+          try {
+            await this.deliver(taskId, text)
+          } catch (error) {
+            this.deps.onError?.(error)
+          }
+        }
+      }
+      return
+    }
 
     if (outcome.kind === 'stopped') {
       // The Session EXISTS on disk even though the run was cancelled — cancelling
@@ -583,17 +605,21 @@ export class WorkerManager {
         this.pendingDeliveries.delete(id)
         continue
       }
-      // A Task waiting to DELIVER already has a live session, and `launch` is a
-      // no-op for those: deliver the queued text instead of starting nothing.
+      // A Task waiting to DELIVER already has a live session, OR needs a fresh
+      // launch before its queued follow-ups can be delivered (`startWorker`
+      // drains `pendingDeliveries` once the new session is ready).
       const waiting = this.pendingDeliveries.get(id)
       if (waiting !== undefined && waiting.length > 0) {
-        this.pendingDeliveries.delete(id)
-        for (const text of waiting) {
-          void this.deliverRevived(id, text, 'slow-path').catch((error: unknown) => {
-            this.deps.onError?.(error)
-          })
+        const queuedTask = this.store.getTask(id)
+        if (queuedTask !== undefined && sessionOf(queuedTask) !== undefined) {
+          this.pendingDeliveries.delete(id)
+          for (const text of waiting) {
+            void this.deliverRevived(id, text, 'slow-path').catch((error: unknown) => {
+              this.deps.onError?.(error)
+            })
+          }
+          continue
         }
-        continue
       }
       // Unknown or terminal ids can never start: drop them instead of leaving
       // them to occupy a queue slot forever (a stopped queued Task).

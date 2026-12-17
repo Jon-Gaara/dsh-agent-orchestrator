@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 /**
  * Which Worker sessions can the panel actually OPEN?
  *
@@ -240,10 +240,20 @@ export const matchTaskFromSessionHeader = (
  * @param sessionId - the stored Session.
  * @returns the title, or undefined when the cache is unreadable.
  */
+const SAFE_SESSION_ID_RE = /^[A-Za-z0-9_-]+$/
+
 export const readStoredSessionTitle: (sessionId: string) => string | undefined = (sessionId) => {
   try {
+    if (typeof sessionId !== 'string' || !SAFE_SESSION_ID_RE.test(sessionId)) {
+      return undefined
+    }
     const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-    const file = join(home, 'storages', 'session_projcache', 'sessions', `${sessionId}.json`)
+    const baseDir = resolve(home, 'storages', 'session_projcache', 'sessions')
+    const file = resolve(baseDir, `${sessionId}.json`)
+    const rel = relative(baseDir, file)
+    if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) || rel.length === 0) {
+      return undefined
+    }
     const parsed = JSON.parse(readFileSync(file, 'utf8')) as {
       record?: { rows?: { title?: { val?: unknown } } }
     }

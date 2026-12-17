@@ -74,7 +74,7 @@ export interface PanelContainerProps {
    * `client.ts` forget to pass it — `props.markSessionBroken?.()` then silently
    * did nothing and the button looked dead.
    */
-  markSessionBroken: (taskId: string) => void | Promise<void>
+  markSessionBroken: (taskId: string, broken?: boolean) => void | Promise<void>
   /** Decide a pending approval for a task. */
   answerApproval?: (taskId: string, decision: 'allow' | 'deny', approvalId?: string) => void | Promise<void>
   /** Trigger an independent read-only final review for a ready task. */
@@ -255,10 +255,10 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
     pruneUnopenable: () => {
       if (props.pruneUnopenable !== undefined) refreshAfter(props.pruneUnopenable())
     },
-    markSessionBroken: (taskId: string) => {
+    markSessionBroken: (taskId: string, broken?: boolean) => {
       // The person reports it; the Host records it and the next snapshot
       // stops offering the button.
-      refreshAfter(props.markSessionBroken(taskId))
+      refreshAfter(props.markSessionBroken(taskId, broken))
     },
     answerApproval: (taskId: string, decision: 'allow' | 'deny', approvalId?: string) => {
       if (props.answerApproval !== undefined) refreshAfter(props.answerApproval(taskId, decision, approvalId))

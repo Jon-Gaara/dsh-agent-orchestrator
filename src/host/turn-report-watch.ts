@@ -116,15 +116,23 @@ export class TurnReportWatch {
       return 'failed'
     }
 
+    const prevStrikes = this.strikes.get(taskId)
     this.strikes.set(taskId, strikes)
+    const rollbackStrike = (): void => {
+      if (this.strikes.get(taskId) !== strikes) return
+      if (prevStrikes === undefined) this.strikes.delete(taskId)
+      else this.strikes.set(taskId, prevStrikes)
+    }
     debugLog('turn-report: asking for a status report', { taskId, strikes })
     try {
       void this.deps.bridge.inject(sessionId, ASK_TEXT).catch((error: unknown) => {
+        rollbackStrike()
         this.deps.onError?.(error)
       })
     } catch (error) {
       // A synchronous throw (torn-down bridge) must not escape into the host's
-      // serial dispatch.
+      // serial dispatch, and must not advance the failure strike count.
+      rollbackStrike()
       this.deps.onError?.(error)
     }
     return 'asked'

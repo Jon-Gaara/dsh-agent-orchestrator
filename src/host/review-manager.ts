@@ -518,7 +518,7 @@ export class ReviewManager {
     if (strikes >= 2) {
       this.turnStrikes.delete(binding.runId)
       this.clearTimer(binding.runId)
-      this.releaseSlot(binding.taskId, binding.runId)
+      this.cancelQuietly(sessionId)
       try {
         this.deps.store.setReview(binding.taskId, {
           ...task.review,
@@ -527,6 +527,8 @@ export class ReviewManager {
         })
       } catch (error) {
         this.deps.onError?.(error)
+      } finally {
+        this.releaseSlot(binding.taskId, binding.runId)
       }
       debugLog('review: gave up after silent turn stops', { taskId: binding.taskId, runId: binding.runId, strikes })
       return 'failed'
@@ -626,12 +628,15 @@ export class ReviewManager {
 
     this.turnStrikes.delete(binding.runId)
     this.clearTimer(binding.runId)
-    this.deps.store.setReview(binding.taskId, {
-      ...task.review,
-      state: report.verdict,
-      report,
-    })
-    this.releaseSlot(binding.taskId, binding.runId)
+    try {
+      this.deps.store.setReview(binding.taskId, {
+        ...task.review,
+        state: report.verdict,
+        report,
+      })
+    } finally {
+      this.releaseSlot(binding.taskId, binding.runId)
+    }
     debugLog('review: report submitted', {
       taskId: binding.taskId,
       runId: binding.runId,

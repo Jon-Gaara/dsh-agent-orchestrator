@@ -353,7 +353,9 @@ export function Panel(props: PanelProps): ReactElement {
     const selectable = state !== 'stopped'
     // Stop is only meaningful while the Task can still run.
     const stoppable = state !== 'stopped'
-    const openable = task.workerSessionId !== undefined && task.workerSessionOpenable !== false
+    const openable = task.workerSessionId !== undefined
+      && task.workerSessionOpenable !== false
+      && task.workerSessionBroken !== true
     const approvals: PendingApprovalSummary[] =
       task.pendingApprovals !== undefined && task.pendingApprovals.length > 0
         ? task.pendingApprovals
@@ -786,6 +788,21 @@ export function Panel(props: PanelProps): ReactElement {
             : null,
           // Always available: reading is never refused.
           button('task.viewSource', () => { void actions.viewSource(task.id) }, false, undefined, IconDoc(h)),
+          task.workerSessionId !== undefined && task.workerSessionBroken === true
+            ? button(
+                'task.markSessionOk',
+                () => { void actions.markSessionBroken?.(task.id, false) },
+                false,
+                t('task.markSessionOkHint'),
+              )
+            : (openable
+                ? button(
+                    'task.markSessionBroken',
+                    () => { void actions.markSessionBroken?.(task.id, true) },
+                    false,
+                    t('task.markSessionBrokenHint'),
+                  )
+                : null),
           state === 'ready' && actions.startReview !== undefined
             && task.review?.state !== 'pending' && task.review?.state !== 'running'
             ? button('task.startReview', () => { void actions.startReview?.(task.id) }, false, undefined, IconReview(h))

@@ -433,51 +433,63 @@ export async function apply(
    * another Router's message to the wrong model.
    */
   const slowPathQueue: Array<{ content: string; sourceRef: string; targetRouterSessionId?: string }> = []
+  const flushingSlowPath = new Set<object>()
   /**
    * Deliver the backlog addressed to ONE Router (and unbound entries).
+   * Only removes an entry once `inject` resolves so failed injections stay queued.
    *
    * @param routerSessionId - the Router that just became available.
    */
   const flushSlowPathFor = (routerSessionId: string): void => {
     if (!routerSessionId) return
-    const keep: typeof slowPathQueue = []
-    for (const entry of slowPathQueue) {
+    for (const entry of [...slowPathQueue]) {
+      if (flushingSlowPath.has(entry)) continue
       const target = entry.targetRouterSessionId
-      if (target !== undefined && target !== routerSessionId) {
-        keep.push(entry)
-        continue
-      }
+      if (target !== undefined && target !== routerSessionId) continue
+      flushingSlowPath.add(entry)
       void bridge
         .inject(routerSessionId, JSON.stringify({ type: 'slow-path', sourceRef: entry.sourceRef, content: entry.content }))
-        .catch(recordError)
+        .then(() => {
+          const idx = slowPathQueue.indexOf(entry)
+          if (idx !== -1) slowPathQueue.splice(idx, 1)
+        })
+        .catch((error: unknown) => {
+          recordError(error)
+        })
+        .finally(() => {
+          flushingSlowPath.delete(entry)
+        })
     }
-    slowPathQueue.length = 0
-    slowPathQueue.push(...keep)
   }
   /** Drain anything addressed to the most recent Router (compatibility helper). */
   const flushSlowPath = (): void => { flushSlowPathFor(runtime.routerSessionId) }
   const workerDeps: ToolDeps = {
     ...routerDeps,
     onSlowPath: (content, sourceRef) => {
-      // The requeued message goes to the Router session, which is where the
-      // model authors `router_route` items. It is never attached back to the
-      // origin task (router_route refuses that with handbackOrigin). Before
-      // the Router session is identified the message is QUEUED (mirroring
-      // ReportRelay's "do not consume the dedup key" behaviour) instead of
-      // dropped, and every inject is observed so a bridge throw (empty id /
-      // whitespace / host refusal) is surfaced.
-      const sessionId = runtime.routerSessionId
-      if (!sessionId) {
+      // Resolve the owning Task's Router from the store (since `sourceRef` is the
+      // handed-back `inputId`), falling back to `runtime.routerSessionId`.
+      const owningTask = store.listTasks().find((t) => t.inputs.some((i) => i.id === sourceRef))
+      const targetRouterSessionId = owningTask !== undefined
+        ? runtime.routerRegistry.resolveTargetRouter(owningTask)
+        : runtime.routerSessionId
+      if (!targetRouterSessionId) {
         // Bounded: a Router that is never identified must not let a queue of
-      // handed-back messages grow without limit. The oldest are dropped — a
-      // stale message is worth less than unbounded memory.
-      slowPathQueue.push({ content, sourceRef, ...(runtime.routerSessionId ? { targetRouterSessionId: runtime.routerSessionId } : {}) })
-      if (slowPathQueue.length > SLOW_PATH_LIMIT) slowPathQueue.shift()
+        // handed-back messages grow without limit.
+        slowPathQueue.push({
+          content,
+          sourceRef,
+          ...(owningTask?.routerSessionId ? { targetRouterSessionId: owningTask.routerSessionId } : {}),
+        })
+        if (slowPathQueue.length > SLOW_PATH_LIMIT) slowPathQueue.shift()
         return
       }
       void bridge
-        .inject(sessionId, JSON.stringify({ type: 'slow-path', sourceRef, content }))
-        .catch(recordError)
+        .inject(targetRouterSessionId, JSON.stringify({ type: 'slow-path', sourceRef, content }))
+        .catch((error: unknown) => {
+          slowPathQueue.push({ content, sourceRef, targetRouterSessionId })
+          if (slowPathQueue.length > SLOW_PATH_LIMIT) slowPathQueue.shift()
+          recordError(error)
+        })
     },
   }
 
@@ -669,6 +681,10 @@ export async function apply(
         // every later message fall through to the Router — which created a new
         // task each time while the panel still showed a target.
         if (result === 'fan-out' || result === 'stopped') runtime.routerRegistry.setSelectedTarget(undefined, sessionId)
+        // If Fast Path did NOT deliver (e.g. Task became terminal between preview
+        // and delivery), release `messageId` so the Router still sees the user's
+        // message instead of silently dropping it.
+        if (result !== 'fan-out' && messageId) consumedInbox.delete(messageId)
       })
       .catch((error: unknown) => {
         // The delivery failed, so the message reached NEITHER the Worker NOR

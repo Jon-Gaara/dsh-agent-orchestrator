@@ -13,7 +13,7 @@
  *
  * `DSH_ORCHESTRATOR_DEBUG=0` disables it; a non-empty value is the file path.
  */
-import { appendFile, mkdirSync, writeFile } from 'node:fs'
+import { appendFile, mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -21,8 +21,21 @@ const CAP_BYTES = 1 << 20
 
 /** Bytes written since the last rotation (an estimate; no statSync per line). */
 let written = 0
+let writeQueue: Promise<void> = Promise.resolve()
 
 const NL = '\n'
+
+const safeStringify = (data: Record<string, unknown>): string => {
+  const seen = new WeakSet<object>()
+  return JSON.stringify(data, (_k, value) => {
+    if (typeof value === 'bigint') return value.toString()
+    if (value !== null && typeof value === 'object') {
+      if (seen.has(value)) return '[Circular]'
+      seen.add(value)
+    }
+    return value
+  })
+}
 
 /**
  * Append one diagnostic line.
@@ -33,26 +46,27 @@ const NL = '\n'
 export function debugLog(message: string, data?: Record<string, unknown>): void {
   const setting = process.env.DSH_ORCHESTRATOR_DEBUG ?? ''
   if (setting === '0' || setting === 'false') return
-  const target = setting.length > 0
-    ? setting
-    : join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'orchestrator-debug.log')
-  const detail = data === undefined ? '' : ` ${JSON.stringify(data)}`
-  const line = `${new Date().toISOString()} ${message}${detail}${NL}`
   try {
-    mkdirSync(dirname(target), { recursive: true })
-    // ASYNC append: this runs on event paths (every `session/event`, every
-    // classification). A synchronous append there blocks the loop for a disk
-    // write per event — the one real performance cost in this plugin.
-    appendFile(target, line, () => {})
-    // Rotation without a statSync per line: track the bytes we write and only
-    // consult the filesystem when the estimate crosses the cap.
-    written += line.length
-    if (written > CAP_BYTES) {
-      written = 0
-      // Truncate asynchronously too; the newest lines are what matters.
-      writeFile(target, '', () => {})
-    }
+    const target = setting.length > 0
+      ? setting
+      : join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'orchestrator-debug.log')
+    const detail = data === undefined ? '' : ` ${safeStringify(data)}`
+    const line = `${new Date().toISOString()} ${message}${detail}${NL}`
+    const bytes = Buffer.byteLength(line, 'utf8')
+    writeQueue = writeQueue.then(async () => {
+      try {
+        await mkdir(dirname(target), { recursive: true })
+        await appendFile(target, line)
+        written += bytes
+        if (written > CAP_BYTES) {
+          written = 0
+          await writeFile(target, '')
+        }
+      } catch {
+        // Diagnostics are best-effort; a failed write must stay invisible.
+      }
+    })
   } catch {
-    // Diagnostics are best-effort; a failed write must stay invisible.
+    // Diagnostics are best-effort; serialization/path failures must never throw.
   }
 }

@@ -185,6 +185,7 @@ export class Watchdog {
           producedAt: now,
         }, 'watchdog')
         this.deps.store.endAssignment(task.id)
+        this.deps.workerManager.complete(task.id)
       } catch (error) {
         this.deps.onError?.(error)
       }
