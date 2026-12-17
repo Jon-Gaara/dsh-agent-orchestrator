@@ -77,6 +77,8 @@ export interface PanelContainerProps {
   markSessionBroken: (taskId: string) => void | Promise<void>
   /** Decide a pending approval for a task. */
   answerApproval?: (taskId: string, decision: 'allow' | 'deny', approvalId?: string) => void | Promise<void>
+  /** Trigger an independent read-only final review for a ready task. */
+  startReview?: (taskId: string) => boolean | void | Promise<boolean | void>
 }
 
 /**
@@ -261,6 +263,13 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
     answerApproval: (taskId: string, decision: 'allow' | 'deny', approvalId?: string) => {
       if (props.answerApproval !== undefined) refreshAfter(props.answerApproval(taskId, decision, approvalId))
     },
+    ...(props.startReview !== undefined
+      ? {
+          startReview: (taskId: string) => {
+            refreshAfter(props.startReview?.(taskId))
+          },
+        }
+      : {}),
     viewApprovalPreview: (taskId: string, approvalId: string) => {
       if (props.loadApprovalPreview === undefined || approvalId.length === 0) return
       const key = `${taskId}:${approvalId}`

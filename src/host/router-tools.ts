@@ -35,6 +35,7 @@ import type { Report } from '../types.ts'
 import { anyObject, jsonOutput, parse, renderJson } from './tool-kit.ts'
 
 export interface ToolDeps {
+  ctx?: unknown
   store: TaskStore
   slots: WorkerSlots
   bridge: SessionBridge

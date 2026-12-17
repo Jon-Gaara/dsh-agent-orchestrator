@@ -29,7 +29,7 @@ const mount = async (snapshot: Record<string, unknown>, props: Record<string, un
     openWorker: vi.fn(), selectTarget: vi.fn(), stopTask: vi.fn(),
     viewSource: vi.fn(), viewReport: vi.fn(), deleteTask: vi.fn(),
     pruneUnopenable: vi.fn(), markSessionBroken: vi.fn(), answerApproval: vi.fn(),
-    viewApprovalPreview: vi.fn(),
+    viewApprovalPreview: vi.fn(), startReview: vi.fn(),
   }
   await act(async () => {
     root.render(React.createElement(Panel, {
@@ -391,5 +391,50 @@ describe('v1.3 concurrent approvals, preview, and align display', () => {
     expect(alignText).toContain('验证: 全量测试与构建通过')
     expect(container.querySelector('.dsrw-action-needed-banner')?.textContent).toContain('请拍板是否发布 v1.3')
     expect(container.querySelector('.dsrw-trimmed-note')?.textContent).toContain('部分字段已截断，完整内容请查看 Worker 会话')
+  })
+
+  it('offers startReview on ready tasks and renders review findings and heterogeneous badge (v1.4)', async () => {
+    const { container, actions } = await mount({
+      tasks: [task({
+        id: 't-rev',
+        state: 'ready',
+        review: {
+          runId: 'rev-1',
+          state: 'issues',
+          report: {
+            runId: 'rev-1',
+            verdict: 'issues',
+            summary: '发现一处边界遗漏',
+            findings: [{ severity: 'major', file: 'src/index.ts', line: 12, summary: '缺少空值保护', evidence: 'line 12 deref' }],
+            model: { provider: 'anthropic', model: 'claude-sonnet' },
+            heterogeneous: true,
+            producedAt: 1,
+          },
+        },
+      })],
+    })
+    const rev = container.querySelector('.dsrw-review')
+    expect(rev).toBeTruthy()
+    expect(rev?.textContent).toContain('独立终审')
+    expect(rev?.textContent).toContain('发现问题')
+    expect(rev?.textContent).toContain('anthropic/claude-sonnet')
+    expect(rev?.textContent).toContain('异构模型')
+    expect(rev?.textContent).toContain('发现一处边界遗漏')
+    expect(rev?.textContent).toContain('src/index.ts:12')
+    expect(rev?.textContent).toContain('缺少空值保护')
+
+    const startBtn = Array.from(container.querySelectorAll('.dsrw-actions-left button'))
+      .find((b) => b.textContent?.includes('独立终审')) as HTMLButtonElement | undefined
+    expect(startBtn).toBeTruthy()
+    await act(async () => { startBtn!.click() })
+    expect(actions.startReview).toHaveBeenCalledWith('t-rev')
+
+    // Running review hides the startReview button.
+    const running = await mount({
+      tasks: [task({ id: 't-rev-2', state: 'ready', review: { runId: 'rev-2', state: 'running' } })],
+    })
+    const startBtnWhileRunning = Array.from(running.container.querySelectorAll('.dsrw-actions-left button'))
+      .find((b) => b.textContent?.includes('独立终审'))
+    expect(startBtnWhileRunning).toBeUndefined()
   })
 })

@@ -58,6 +58,7 @@ export const REMOTE_NAMESPACE = 'routerWorkerPanel'
 export type RemoteMethod =
   | 'snapshot' | 'selectTarget' | 'stopTask' | 'openWorker' | 'viewSource' | 'viewReport'
   | 'viewApprovalPreview' | 'deleteTask' | 'pruneUnopenable' | 'answerApproval' | 'markSessionBroken'
+  | 'startReview'
 
 /** Read-only methods stay GET; every mutation is POST. */
 const READ_METHODS = new Set<RemoteMethod>(['snapshot', 'viewSource', 'viewReport', 'viewApprovalPreview'])
@@ -389,4 +390,13 @@ export async function markSessionBroken(
 ): Promise<boolean> {
   const value = await callRemote(ctx, 'markSessionBroken', { taskId, broken: broken ? '1' : '0' })
   return value !== null
+}
+
+/**
+ * Trigger an independent read-only final review for a `ready` Task.
+ */
+export async function startReview(ctx: RemoteContext, taskId: string): Promise<boolean> {
+  const value = await callRemote(ctx, 'startReview', { taskId })
+  if (value === null || typeof value !== 'object') return false
+  return (value as { started?: unknown }).started === true
 }

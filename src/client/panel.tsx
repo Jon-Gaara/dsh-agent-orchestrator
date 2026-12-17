@@ -14,9 +14,9 @@
 import type { ReactElement } from 'react'
 import { react } from './react.ts'
 import { en, zh, type PanelKey } from './locale.ts'
-import type { ApprovalPreviewDetail, PanelSnapshot, PanelTask, PendingApprovalSummary } from '../types.ts'
+import type { ApprovalPreviewDetail, PanelSnapshot, PanelTask, PendingApprovalSummary, TaskReviewState } from '../types.ts'
 import { notificationStatus, type NotificationStatus } from './notify.ts'
-import { IconBell, IconCheck, IconCopy, IconDoc, IconExternal, IconLayers, IconStop, IconTarget, IconTrash, IconWarn, IconX } from './icons.ts'
+import { IconBell, IconCheck, IconCopy, IconDoc, IconExternal, IconLayers, IconReview, IconStop, IconTarget, IconTrash, IconWarn, IconX } from './icons.ts'
 import { renderSlotBar } from './slot-bar.ts'
 
 /**
@@ -72,6 +72,8 @@ export interface PanelActions {
    * the original request.
    */
   viewReport: (taskId: string) => void | Promise<void>
+  /** Start an independent read-only final review for a `ready` task. */
+  startReview?: (taskId: string) => void | Promise<void>
 }
 
 /**
@@ -188,6 +190,16 @@ export function orderTasks(tasks: readonly PanelTaskLike[]): PanelTaskLike[] {
 
 /** The dictionary used when the caller supplies no translate function. */
 const fallback: Record<PanelKey, string> = { ...en, ...zh } as unknown as Record<PanelKey, string>
+
+const REVIEW_STATE_KEY: Record<TaskReviewState, PanelKey> = {
+  pending: 'task.reviewStatePending',
+  running: 'task.reviewStateRunning',
+  passed: 'task.reviewStatePassed',
+  issues: 'task.reviewStateIssues',
+  failed: 'task.reviewStateFailed',
+  cancelled: 'task.reviewStateCancelled',
+  stale: 'task.reviewStateStale',
+}
 
 /** The panel's props. */
 export interface PanelProps {
@@ -605,6 +617,69 @@ export function Panel(props: PanelProps): ReactElement {
       task.trimmedFields !== undefined && task.trimmedFields.length > 0
         ? h('div', { key: 'trimmed', className: 'dsrw-trimmed-note' }, t('task.trimmedNotice'))
         : null,
+      task.review !== undefined
+        ? (() => {
+            const rev = task.review
+            const rpt = rev.report
+            const modelText = rpt?.model ? `${rpt.model.provider}/${rpt.model.model}` : undefined
+            return h(
+              'div',
+              { key: 'review', className: `dsrw-review dsrw-review-${rev.state}` },
+              h(
+                'div',
+                { key: 'head', className: 'dsrw-review-head' },
+                h('span', { key: 'label', className: 'dsrw-review-label' }, t('task.reviewLabel')),
+                h('span', { key: 'state', className: `dsrw-badge dsrw-badge-review-${rev.state}` }, t(REVIEW_STATE_KEY[rev.state])),
+                modelText !== undefined
+                  ? h('span', { key: 'model', className: 'dsrw-review-model' }, modelText)
+                  : null,
+                rpt !== undefined
+                  ? h(
+                      'span',
+                      {
+                        key: 'hetero',
+                        className: rpt.heterogeneous ? 'dsrw-badge dsrw-review-hetero' : 'dsrw-badge dsrw-review-warn',
+                      },
+                      rpt.heterogeneous ? t('task.reviewHeterogeneous') : t('task.reviewHomogeneousWarn'),
+                    )
+                  : null,
+              ),
+              rev.error !== undefined && rev.error.length > 0
+                ? h('div', { key: 'err', className: 'dsrw-review-error' }, rev.error)
+                : null,
+              rpt !== undefined
+                ? h(
+                    'div',
+                    { key: 'body', className: 'dsrw-review-body' },
+                    h('div', { key: 'summary', className: 'dsrw-review-summary' }, rpt.summary),
+                    rpt.findings.length > 0
+                      ? h(
+                          'ul',
+                          { key: 'findings', className: 'dsrw-review-findings' },
+                          ...rpt.findings.map((f, idx) =>
+                            h(
+                              'li',
+                              { key: idx, className: `dsrw-review-finding dsrw-review-sev-${f.severity}` },
+                              h('span', { key: 'sev', className: 'dsrw-review-sev' }, `[${f.severity}]`),
+                              f.file !== undefined && f.file.length > 0
+                                ? h(
+                                    'code',
+                                    { key: 'loc', className: 'dsrw-review-loc' },
+                                    f.line !== undefined ? `${f.file}:${f.line}` : f.file,
+                                  )
+                                : null,
+                              h('span', { key: 'msg', className: 'dsrw-review-msg' }, f.summary),
+                              f.evidence !== undefined && f.evidence.length > 0
+                                ? h('div', { key: 'ev', className: 'dsrw-review-ev' }, f.evidence)
+                                : null,
+                            )),
+                        )
+                      : null,
+                  )
+                : null,
+            )
+          })()
+        : null,
       // The full report summary, once fetched (IMPORTANT #11).
       reports[task.id] === undefined || props.openReports?.has(task.id) !== true
         ? null
@@ -711,6 +786,10 @@ export function Panel(props: PanelProps): ReactElement {
             : null,
           // Always available: reading is never refused.
           button('task.viewSource', () => { void actions.viewSource(task.id) }, false, undefined, IconDoc(h)),
+          state === 'ready' && actions.startReview !== undefined
+            && task.review?.state !== 'pending' && task.review?.state !== 'running'
+            ? button('task.startReview', () => { void actions.startReview?.(task.id) }, false, undefined, IconReview(h))
+            : null,
         ),
         h(
           'div',
@@ -778,7 +857,7 @@ const header = h(
             // that tells them apart without opening devtools. At the end of the
             // subtitle it is always on screen and never competes with the title.
             h('span', { key: 'sep', className: 'dsrw-subtitle-sep' }, '·'),
-            h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b13'),
+            h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b14'),
           ),
         ),
       ),

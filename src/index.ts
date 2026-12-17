@@ -54,6 +54,9 @@ import { installApprovalBridge } from './host/approval-bridge.ts'
 import { createAgentClassifier } from './host/agent-classifier.ts'
 import { createRouterModelApplier } from './host/router-model.ts'
 import { recoverOnStartup } from './host/recovery.ts'
+import { JournalSink } from './host/journal.ts'
+import { ReviewManager } from './host/review-manager.ts'
+import { makeReviewReportTool } from './host/review-tools.ts'
 
 export const name = 'dsh-agent-orchestrator'
 
@@ -126,6 +129,10 @@ export interface Runtime {
    * be wrong: that value is the PROFILE directory.
    */
   workDirs: Map<string, string>
+  /** Markdown journal sink for terminal, decision, and approval events (v1.4). */
+  journal: JournalSink
+  /** Independent read-only final review manager (v1.4). */
+  reviewManager: ReviewManager
   /** Optional injectable persistence medium for tests. */
   kv?: InjectableKv
 }
@@ -190,6 +197,8 @@ export async function buildRuntime(
   const slots = new WorkerSlots(cfg.maxWorkers)
   const bridge = new SessionBridge(ctx)
   const routerRegistry = new RouterRegistry()
+  const journal = new JournalSink({ config: cfg.journal, onError: recordError })
+  const workDirs = new Map<string, string>()
   const runtime: Runtime = {
     store,
     slots,
@@ -216,7 +225,9 @@ export async function buildRuntime(
     },
     get selectedTaskId(): string | undefined { return routerRegistry.getSelectedTarget(routerRegistry.primaryRouterId()) },
     set selectedTaskId(taskId: string | undefined) { routerRegistry.setSelectedTarget(taskId) },
-    workDirs: new Map<string, string>(),
+    workDirs,
+    journal,
+    reviewManager: undefined as unknown as ReviewManager,
     turnReport: undefined as unknown as TurnReportWatch,
     kv,
   }
@@ -281,6 +292,18 @@ export async function buildRuntime(
   // The relay releases a Task's slot on a terminal report; it needs the manager
   // that owns the slot ledger.
   relay.attachWorkerManager?.(workerManager)
+  const reviewManager = new ReviewManager({
+    ctx,
+    store,
+    slots,
+    bridge,
+    config: cfg,
+    workDirs: runtime.workDirs,
+    onSlotReleased: () => { workerManager.notifySlotFree() },
+    routerSessionId: () => runtime.routerSessionId,
+    onError: recordError,
+  })
+  runtime.reviewManager = reviewManager
   // THE single writer for Task lifecycle changes. Every module that used to do
   // "record + state + slot + notify" by hand (the turn watcher, the tools, the
   // watchdog) now goes through this one, so no path can forget a step.
@@ -291,6 +314,8 @@ export async function buildRuntime(
     relay,
     turnReportWatch: runtime.turnReport,
     wake: (taskId) => { slots.enqueueWake(taskId) },
+    journal,
+    reviewManager,
     onError: recordError,
   })
   // The Watchdog is constructed EXACTLY ONCE, here. `apply` starts its sweep
@@ -352,6 +377,7 @@ export async function apply(
   const isSessionOpenable = createSessionHealthChecker(ctx)
 
   const routerDeps: ToolDeps = {
+    ctx,
     store,
     slots,
     bridge,
@@ -390,7 +416,11 @@ export async function apply(
     pendingApprovalDetailsFor,
     getApprovalPreview,
     answerApproval,
-  } = installApprovalBridge(ctx, store)
+  } = installApprovalBridge(ctx, store, {
+    onSettled: (event) => {
+      runtime.journal.recordApproval(event)
+    },
+  })
   // IMPORTANT #7: handed-back messages that arrive before Router
   // identification are queued (never dropped) and flushed once the session is
   // known. Declared BEFORE `workerDeps` (whose `onSlowPath` closes over it).
@@ -536,6 +566,7 @@ export async function apply(
     pendingApprovalDetails: pendingApprovalDetailsFor,
     viewApprovalPreview: getApprovalPreview,
     answerApproval,
+    onStartReview: (taskId) => runtime.reviewManager.startReview(taskId, { trigger: 'manual' }),
       })
       debugLog('remote: routerWorkerPanel registered')
       // The HTTP route is what the browser actually uses (see panel-route.ts).
@@ -556,6 +587,7 @@ export async function apply(
         selectedTaskId: () => runtime.selectedTaskId,
         selectedTargets: () => runtime.routerRegistry.snapshotSelectedTargets(),
         answerApproval,
+        onStartReview: (taskId) => runtime.reviewManager.startReview(taskId, { trigger: 'manual' }),
       })
       return () => {
         try { dispose() } finally { disposeRoute() }
@@ -570,8 +602,8 @@ export async function apply(
   // Remote method, so a refresh here would be redundant — the notification is
   // a hint, not the data path.
   ctx.effect(() => workerManager.onSlotFree(() => {
-    // The panel pulls `snapshot()` through its Remote method itself; the
-    // discarded local snapshot (IMPORTANT #8) is gone — nothing to build here.
+    // Drain any pending reviews waiting on a free Worker slot.
+    runtime.reviewManager.drain()
   }))
 
   /**
@@ -718,6 +750,7 @@ export async function apply(
   // Host has already announced the Agent (see the retry block below).
   // Classification lives in `host/agent-classifier.ts`: every rule about what a
   // session IS, what it may do, and which retries are safe lives there.
+  const reviewToolDef = makeReviewReportTool(runtime.reviewManager)
   const classifier = createAgentClassifier({
     ctx,
     store,
@@ -726,9 +759,18 @@ export async function apply(
     relay: runtime.relay,
     workDirs: runtime.workDirs,
     flushSlowPathFor,
+    review: {
+      getSession: (id) => runtime.reviewManager.getSession(id),
+      toolDef: reviewToolDef,
+    },
     onError: recordError,
   })
   const { classifyFromAgent } = classifier
+  const agentsOf = (ctx as unknown as { agents?: { get?: (id: string) => unknown } }).agents
+  runtime.reviewManager.setOnSessionRegistered((sessionId) => {
+    const live = agentsOf?.get?.(sessionId)
+    if (live !== undefined) classifyFromAgent(live)
+  })
   const routerModel = await createRouterModelApplier({
     ctx,
     cfg,
@@ -796,7 +838,7 @@ export async function apply(
   // carries no Agent object, so resolve one through `agents.get` — the commit
   // can legitimately arrive for an already-disposed session, which then has
   // nothing to classify (the next trigger covers the live case).
-  const agentsOf = (ctx as unknown as { agents?: { get?: (id: string) => unknown } }).agents
+  // `agentsOf` is already bound above for both `reviewManager` and `agent-preset/selected`.
   ;(ctx as unknown as {
     on: (event: string, listener: (...args: unknown[]) => void) => () => void
   }).on('agent-preset/selected', (sessionId: unknown, agentPreset: unknown) => {
@@ -830,6 +872,7 @@ export async function apply(
     if (id.length === 0) return
     try {
       runtime.turnReport.onTurnStopping(id)
+      runtime.reviewManager.onTurnStopping(id)
     } catch (error) {
       debugLog('turn-report: threw', { sessionId: id, message: String(error) })
       recordError(error)
@@ -888,7 +931,13 @@ export async function apply(
    */
   // Startup recovery lives in `host/recovery.ts`: relink sessions the restart
   // orphaned, then block anything still `running` that cannot be confirmed.
-  await recoverOnStartup({ ctx, store, bridge, onError: recordError })
+  await recoverOnStartup({
+    ctx,
+    store,
+    bridge,
+    reviewManager: runtime.reviewManager,
+    onError: recordError,
+  })
 
   // Release the relay's pending deliveries when the plugin unloads. The timers
   // belong to this fiber and die with it, but the QUEUE would otherwise keep

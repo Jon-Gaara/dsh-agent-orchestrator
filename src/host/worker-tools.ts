@@ -19,6 +19,7 @@ import type { Report, ReportKind, Attention, Input, ReportAlign } from '../types
 import type { ToolDeps } from './router-tools.ts'
 import { resolveActingTaskId, losslessTool } from './router-tools.ts'
 import { anyObject, jsonOutput, parse, renderJson } from './tool-kit.ts'
+import { readModelFromAgent } from './workspace-root.ts'
 
 export type { ToolDeps } from './router-tools.ts'
 
@@ -186,6 +187,10 @@ export function makeWorkerTools(deps: ToolDeps): { defs: ToolDefinition[] } {
         ...(normalized.align !== undefined ? { align: normalized.align } : {}),
         ...(normalized.trimmedFields.length > 0 ? { trimmedFields: normalized.trimmedFields } : {}),
         ...(attention ? { attention: attention as Attention } : {}),
+      }
+      const workerModel = readModelFromAgent(deps.ctx, exec?.agent)
+      if (workerModel !== undefined) {
+        store.setWorkerModel(taskId, workerModel)
       }
       // The coordinator is the single writer: record, release the slot, notify.
       // `relay.submit` remains the fallback for a deployment (or a tool-level

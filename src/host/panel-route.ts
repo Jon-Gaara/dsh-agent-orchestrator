@@ -30,7 +30,7 @@ export const PANEL_ROUTE_PATH = '/api/dsh-agent-orchestrator/panel'
 /** Actions that change Host state; they are accepted only over POST. */
 const WRITE_ACTIONS = new Set([
   'selectTarget', 'stopTask', 'openWorker', 'markSessionBroken',
-  'deleteTask', 'answerApproval', 'pruneUnopenable',
+  'deleteTask', 'answerApproval', 'pruneUnopenable', 'startReview',
 ])
 
 /** JSON response helper (Content-Type must be explicit for `res.json()`). */
@@ -177,6 +177,26 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
             return json(409, { error: String(error) })
           }
           return json(200, { deleted: taskId })
+        }
+        case 'startReview': {
+          const taskId = arg('taskId')
+          if (taskId.length === 0) return json(400, { error: 'taskId is required' })
+          if (deps.onStartReview === undefined) {
+            return json(501, { error: 'review manager unavailable' })
+          }
+          const result = await deps.onStartReview(taskId)
+          if (!result.started) {
+            return json(result.status ?? 409, {
+              started: false,
+              reason: result.reason ?? 'cannot start review',
+            })
+          }
+          return json(200, {
+            started: true,
+            taskId,
+            ...(result.runId !== undefined ? { runId: result.runId } : {}),
+            ...(result.state !== undefined ? { state: result.state } : {}),
+          })
         }
         case 'answerApproval': {
           const taskId = arg('taskId')

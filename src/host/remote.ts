@@ -136,6 +136,7 @@ const panelTask = (
     ...(approvalsList === undefined ? {} : { pendingApprovals: approvalsList }),
     needsHuman: isTaskNeedingHuman(task, approvalsList ?? (legacyApprovalTool !== undefined)),
     stoppedByHuman: task.stoppedByHuman,
+    ...(task.review === undefined ? {} : { review: task.review }),
   }
 }
 
@@ -242,6 +243,20 @@ export interface RemoteDeps {
    * snapshot is asynchronous, so the carrier awaits this once per pull.
    */
   listStoredSessions?: () => Promise<ReadonlySet<string> | undefined>
+  /** Start an independent read-only final review for a `ready` Task (POST write action). */
+  onStartReview?: (taskId: string) => Promise<{
+    started: boolean
+    runId?: string
+    state?: string
+    reason?: string
+    status?: number
+  }> | {
+    started: boolean
+    runId?: string
+    state?: string
+    reason?: string
+    status?: number
+  }
 }
 
 /**
@@ -396,6 +411,19 @@ class RouterWorkerPanel extends TypertRemoteService {
     if (summary === undefined) return null
     return { taskId, summary }
   }
+
+  async startReview(taskId: string): Promise<{ started: boolean; runId?: string; state?: string; reason?: string }> {
+    if (this.deps.onStartReview === undefined) {
+      return { started: false, reason: 'review is not available' }
+    }
+    const result = await this.deps.onStartReview(taskId)
+    return {
+      started: result.started,
+      ...(result.runId !== undefined ? { runId: result.runId } : {}),
+      ...(result.state !== undefined ? { state: result.state } : {}),
+      ...(result.reason !== undefined ? { reason: result.reason } : {}),
+    }
+  }
 }
 
 // Marker attachment in declaration order (the order the Gateway's
@@ -410,6 +438,7 @@ markRemoteMethod(RouterWorkerPanel.prototype, 'viewApprovalPreview')
 markRemoteMethod(RouterWorkerPanel.prototype, 'answerApproval')
 markRemoteMethod(RouterWorkerPanel.prototype, 'deleteTask')
 markRemoteMethod(RouterWorkerPanel.prototype, 'pruneUnopenable')
+markRemoteMethod(RouterWorkerPanel.prototype, 'startReview')
 
 /**
  * Register the panel Remote service; returns the disposer that lifts it.

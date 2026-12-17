@@ -1172,4 +1172,105 @@ export const PANEL_CSS = `/*
   align-items: center;
   gap: 4px;
 }
+
+/* Independent read-only final review card section (v1.4). */
+.dsrw-review {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: color-mix(in srgb, currentColor 3%, transparent);
+  font-size: 12px;
+}
+
+.dsrw-review-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.dsrw-review-label {
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.dsrw-review-model {
+  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, currentColor);
+}
+
+.dsrw-badge-review-passed,
+.dsrw-review-hetero {
+  background: color-mix(in srgb, var(--dsw-alias-status-success, #22c55e) 14%, transparent);
+  color: var(--dsw-alias-status-success, #16a34a);
+}
+
+.dsrw-badge-review-issues,
+.dsrw-review-warn {
+  background: color-mix(in srgb, var(--dsw-alias-status-warning, #f59e0b) 16%, transparent);
+  color: var(--dsw-alias-status-warning, #d97706);
+}
+
+.dsrw-badge-review-failed {
+  background: color-mix(in srgb, var(--dsw-alias-status-error, #ef4444) 15%, transparent);
+  color: var(--dsw-alias-status-error, #dc2626);
+}
+
+.dsrw-badge-review-running,
+.dsrw-badge-review-pending {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, currentColor) 14%, transparent);
+  color: var(--dsw-alias-brand-primary, currentColor);
+}
+
+.dsrw-badge-review-cancelled,
+.dsrw-badge-review-stale {
+  opacity: 0.7;
+}
+
+.dsrw-review-error {
+  color: var(--dsw-alias-status-error, #dc2626);
+  font-size: 11.5px;
+}
+
+.dsrw-review-summary {
+  color: var(--dsw-alias-label-secondary, currentColor);
+  line-height: 1.45;
+}
+
+.dsrw-review-findings {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dsrw-review-finding {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: baseline;
+  font-size: 11.5px;
+}
+
+.dsrw-review-sev {
+  font-weight: 600;
+}
+
+.dsrw-review-loc {
+  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+.dsrw-review-ev {
+  flex-basis: 100%;
+  font-size: 11px;
+  opacity: 0.8;
+  padding-left: 4px;
+}
 `

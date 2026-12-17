@@ -39,6 +39,7 @@ import type { WorkerSlots } from '../core/slots.ts'
 import type { SessionBridge, SessionId } from './session-bridge.ts'
 import { buildAssignment } from './prompts.ts'
 import { describeError, toError } from '../core/errors.ts'
+import { resolveWorkspaceRoot as resolveRoot, selectTierModel } from './workspace-root.ts'
 
 /** The exact dependency bag Tasks 7/8 and `router-tools` construct. */
 export interface WorkerManagerDeps {
@@ -349,27 +350,17 @@ export class WorkerManager {
           // Apply the role's configured model tier when `modelTiers` maps it to
           // a concrete provider/model. Non-fatal: a wrong or unavailable model
           // must not stop the Worker from running on the preset default.
-          const tier = this.config.roleMap[task.type]?.modelTier
-          const model = tier === undefined ? undefined : this.config.modelTiers?.[tier]
-          const selectModel = (this.bridge as {
-            selectModel?: (sessionId: SessionId, selection: { provider: string; model: string; reasoningEffort?: string }) => Promise<void>
-          }).selectModel
-          if (model !== undefined && typeof selectModel === 'function') {
-            try {
-              await selectModel.call(this.bridge, sessionId, {
-                provider: model.provider,
-                model: model.model,
-                ...(model.reasoningEffort === undefined ? {} : { reasoningEffort: model.reasoningEffort }),
-              })
-              debugLog('worker: model selected', { taskId, tier, provider: model.provider, model: model.model })
-            } catch (error) {
-              debugLog('worker: model selection failed', {
-                taskId, tier, message: String(error),
-              })
-              this.deps.onError?.(error)
-            }
-          } else if (model !== undefined) {
-            debugLog('worker: bridge cannot select a model; keeping the preset default', { taskId, tier })
+          const appliedModel = await selectTierModel({
+            bridge: this.bridge,
+            sessionId,
+            tier: this.config.roleMap[task.type]?.modelTier,
+            modelTiers: this.config.modelTiers,
+            roleLabel: 'worker',
+            taskId,
+            onError: this.deps.onError,
+          })
+          if (appliedModel !== undefined) {
+            this.store.setWorkerModel(taskId, appliedModel)
           }
           // selectModel is async too: a human stop can land while the model is
           // being applied, before the assignment is injected.
@@ -624,6 +615,13 @@ export class WorkerManager {
    * hand another Task's capacity away — but the queue is still drained so a
    * pending Task gets its chance.
    */
+  /** Drain queued tasks and notify slot-free listeners. */
+  notifySlotFree(): void {
+    this.drainQueue()
+    // Copy: a listener may unsubscribe itself while being notified.
+    for (const fn of [...this.listeners]) fn()
+  }
+
   private releaseSlot(taskId: string): void {
     const borrowed = this.held.get(taskId)
     if (borrowed === undefined) return
@@ -631,9 +629,7 @@ export class WorkerManager {
     this.slots.release(borrowed)
     // Drain before notifying so a listener already sees the free slot taken by
     // the next queued Task rather than racing the internal drain.
-    this.drainQueue()
-    // Copy: a listener may unsubscribe itself while being notified.
-    for (const fn of [...this.listeners]) fn()
+    this.notifySlotFree()
   }
 
   /**
@@ -648,32 +644,7 @@ export class WorkerManager {
    * outside the user's workspace.
    */
   private async resolveWorkspaceRoot(task?: Task): Promise<string> {
-    // The cwd of the Router that ACCEPTED this Task.
-    //
-    // Reading only the compatibility id meant every Worker's task directory was
-    // created under whichever Router registered most recently: with two workspaces
-    // open, a Task accepted in A got its files under B. A Task records its owner,
-    // so that is what to ask.
-    const routerId = task?.routerSessionId ?? this.deps.routerSessionId?.() ?? ''
-    if (routerId.length > 0) {
-      const cwd = await this.bridge.sessionCwd(routerId)
-      if (cwd !== undefined) return cwd
-    }
-    type DirectoryService = { defaultDirectory?: unknown }
-    const ctx = this.deps.ctx as unknown as
-      | { get?: (name: string) => unknown; workingDirectory?: DirectoryService }
-      | undefined
-    const candidates: unknown[] = []
-    if (ctx && typeof ctx.get === 'function') candidates.push(ctx.get('workingDirectory'))
-    candidates.push(ctx?.workingDirectory)
-    for (const candidate of candidates) {
-      const root = (candidate as DirectoryService | undefined)?.defaultDirectory
-      if (typeof root === 'string' && root.trim().length > 0) return root
-    }
-    throw new Error(
-      'WorkerManager: cannot resolve the workspace root for per-task directories; provide the ' +
-        '`workingDirectory` service (its `defaultDirectory` is used) before launching Workers.',
-    )
+    return resolveRoot(this.deps.ctx, this.bridge, task, this.deps.routerSessionId?.())
   }
 
   /**

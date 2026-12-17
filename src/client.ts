@@ -51,6 +51,7 @@ import {
   answerApproval,
   selectTarget,
   snapshot,
+  startReview,
   stopTask,
   viewApprovalPreview,
   viewReport,
@@ -151,6 +152,7 @@ function PanelHost(): unknown {
       await answerApproval(ctx, taskId, decision, approvalId)
     },
     loadApprovalPreview: (taskId: string, approvalId: string) => viewApprovalPreview(ctx, taskId, approvalId),
+    startReview: (taskId: string) => startReview(ctx, taskId),
     // The original request is READ-ONLY — a genuine Host read, never an
     // alias of a mutating action.
     loadSource: (taskId: string) => viewSource(ctx, taskId),

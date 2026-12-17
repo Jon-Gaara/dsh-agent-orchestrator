@@ -65,6 +65,20 @@ export interface ApprovalBridge {
   answerApproval: (taskId: string, decision: 'allow' | 'deny', approvalId?: string) => boolean
 }
 
+export interface ApprovalSettledEvent {
+  approvalId: string
+  taskId: string
+  toolName: string
+  summary?: string
+  outcome: ApprovalOutcome
+  settledAt: number
+}
+
+export interface ApprovalBridgeOptions {
+  /** Invoked when an approval waterfall settles via any path (panel, native UI, timeout, cancel). */
+  onSettled?: (event: ApprovalSettledEvent) => void
+}
+
 const sessionIdOfAgent = (agent: unknown): string => {
   const a = agent as { id?: unknown; session?: { id?: unknown } } | undefined
   if (typeof a?.session?.id === 'string' && a.session.id.length > 0) return a.session.id
@@ -101,7 +115,11 @@ export const resolveApprovalReason = (
  * @param ctx - the plugin context (for global listeners and the fibre timer).
  * @param store - the Task store, used to map a Worker session back to its Task.
  */
-export const installApprovalBridge = (ctx: unknown, store: TaskStore): ApprovalBridge => {
+export const installApprovalBridge = (
+  ctx: unknown,
+  store: TaskStore,
+  opts?: ApprovalBridgeOptions,
+): ApprovalBridge => {
   const capturedCalls = new Map<string, CapturedCall>()
   const pendingById = new Map<string, PendingApproval>()
   let seq = 0
@@ -312,13 +330,27 @@ export const installApprovalBridge = (ctx: unknown, store: TaskStore): ApprovalB
       if (schedule === undefined) return
       cancelTimeout = schedule(() => resolve('unavailable'), APPROVAL_TIMEOUT_MS)
     })
+    let outcome: ApprovalOutcome = 'cancelled'
     try {
-      return await Promise.race([fromPanel, native, timedOut])
+      outcome = await Promise.race([fromPanel, native, timedOut])
+      return outcome
     } finally {
       // Whichever path settled it, the timeout must not outlive the request.
       try { cancelTimeout?.() } catch { /* already fired */ }
       pendingById.delete(approvalId)
-      debugLog('approval: settled', { taskId, approvalId })
+      debugLog('approval: settled', { taskId, approvalId, outcome })
+      try {
+        opts?.onSettled?.({
+          approvalId,
+          taskId,
+          toolName,
+          ...(captured?.summary !== undefined ? { summary: captured.summary } : {}),
+          outcome,
+          settledAt: Date.now(),
+        })
+      } catch (error) {
+        debugLog('approval: onSettled threw (ignored)', { message: String(error) })
+      }
     }
   }, { prepend: true })
 
