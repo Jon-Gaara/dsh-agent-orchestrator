@@ -16,7 +16,7 @@ import { react } from './react.ts'
 import { en, zh, type PanelKey } from './locale.ts'
 import type { ApprovalPreviewDetail, PanelSnapshot, PanelTask, PendingApprovalSummary, TaskReviewState } from '../types.ts'
 import { notificationStatus, type NotificationStatus } from './notify.ts'
-import { IconBell, IconCheck, IconCopy, IconDoc, IconExternal, IconLayers, IconReview, IconStop, IconTarget, IconTrash, IconWarn, IconX } from './icons.ts'
+import { IconBell, IconCheck, IconCopy, IconDoc, IconExternal, IconLayers, IconMoon, IconReview, IconSend, IconStop, IconTarget, IconTrash, IconWarn, IconX } from './icons.ts'
 import { renderSlotBar } from './slot-bar.ts'
 
 /**
@@ -245,6 +245,10 @@ export interface PanelProps {
   onDeciding?: (taskId: string) => void
   /** Called when the user flips the switch; the container persists the answer. */
   onToggleNotify?: (on: boolean) => void
+  /** Called when the user toggles Focus / Quiet mode on Host. */
+  onToggleQuiet?: (on: boolean) => void
+  /** Called when the user clicks "Push digest" to flush buffered P1 completions immediately. */
+  onFlushDigest?: () => void
   /** The translate function; falls back to the bundled Chinese dictionary. */
   t?: (key: PanelKey) => string
   /**
@@ -882,6 +886,46 @@ const header = h(
       h(
         'div',
         { key: 'actions', className: 'dsrw-header-actions' },
+        (() => {
+          const quietMode = snapshot.quietMode === true
+          const digestPendingTotal = Object.values(snapshot.digestPendingByRouter ?? {})
+            .reduce((sum, n) => sum + (typeof n === 'number' && n > 0 ? n : 0), 0)
+          return [
+            props.onToggleQuiet !== undefined
+              ? h(
+                  'button',
+                  {
+                    key: 'quiet',
+                    type: 'button',
+                    className: quietMode ? 'dsrw-icon-btn dsrw-icon-btn-on' : 'dsrw-icon-btn',
+                    role: 'switch',
+                    'aria-checked': quietMode ? 'true' : 'false',
+                    'aria-label': t('panel.quiet'),
+                    title: quietMode ? t('panel.quietOn') : t('panel.quietOff'),
+                    onClick: () => { props.onToggleQuiet?.(!quietMode) },
+                  },
+                  IconMoon(h),
+                  h('span', { key: 'label', className: 'dsrw-icon-btn-label' }, t('panel.quiet')),
+                  h('span', { key: 'dot', className: 'dsrw-icon-btn-dot' }),
+                )
+              : null,
+            digestPendingTotal > 0 && props.onFlushDigest !== undefined
+              ? h(
+                  'button',
+                  {
+                    key: 'flush-digest',
+                    type: 'button',
+                    className: 'dsrw-icon-btn',
+                    title: t('panel.digestFlushHint'),
+                    'aria-label': t('panel.digestFlush'),
+                    onClick: () => { props.onFlushDigest?.() },
+                  },
+                  IconSend(h),
+                  h('span', { key: 'label', className: 'dsrw-icon-btn-label' }, `${t('panel.digestFlush')} (${digestPendingTotal})`),
+                )
+              : null,
+          ]
+        })(),
         notifyStatus === 'unsupported'
           ? null
           : h(

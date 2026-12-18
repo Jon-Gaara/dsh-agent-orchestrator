@@ -81,6 +81,11 @@ export class RouterRegistry {
     return this.active.size > 0
   }
 
+  /** Snapshot of all currently active Router session ids. */
+  listActiveRouters(): string[] {
+    return [...this.active]
+  }
+
   /** The most recently registered Router (compatibility for old call sites). */
   primaryRouterId(): string {
     return this.lastActive ?? ''

@@ -58,7 +58,7 @@ export const REMOTE_NAMESPACE = 'routerWorkerPanel'
 export type RemoteMethod =
   | 'snapshot' | 'selectTarget' | 'stopTask' | 'openWorker' | 'viewSource' | 'viewReport'
   | 'viewApprovalPreview' | 'deleteTask' | 'pruneUnopenable' | 'answerApproval' | 'markSessionBroken'
-  | 'startReview'
+  | 'startReview' | 'setQuietMode' | 'flushDigest'
 
 /** Read-only methods stay GET; every mutation is POST. */
 const READ_METHODS = new Set<RemoteMethod>(['snapshot', 'viewSource', 'viewReport', 'viewApprovalPreview'])
@@ -424,4 +424,25 @@ export async function startReview(ctx: RemoteContext, taskId: string): Promise<b
   const value = await callRemote(ctx, 'startReview', { taskId })
   if (value === null || typeof value !== 'object') return false
   return (value as { started?: unknown }).started === true
+}
+
+/** Toggle Focus / Quiet mode on the Host. */
+export async function setQuietMode(ctx: RemoteContext, enabled: boolean): Promise<{ quietMode: boolean; flushedTasks: number } | null> {
+  const value = await callRemote(ctx, 'setQuietMode', { enabled })
+  if (value === null || typeof value !== 'object') return null
+  const r = value as { quietMode?: unknown; flushedTasks?: unknown }
+  return {
+    quietMode: r.quietMode === true,
+    flushedTasks: typeof r.flushedTasks === 'number' ? r.flushedTasks : 0,
+  }
+}
+
+/** Push buffered P1 digests to active Routers immediately. */
+export async function flushDigest(ctx: RemoteContext, routerSessionId?: string): Promise<boolean> {
+  const value = await callRemote(
+    ctx,
+    'flushDigest',
+    routerSessionId ? { routerSessionId } : {},
+  )
+  return value !== null
 }

@@ -79,6 +79,10 @@ export interface PanelContainerProps {
   answerApproval?: (taskId: string, decision: 'allow' | 'deny', approvalId?: string) => void | Promise<void>
   /** Trigger an independent read-only final review for a ready task. */
   startReview?: (taskId: string) => boolean | void | Promise<boolean | void>
+  /** Toggle Focus / Quiet mode on Host. */
+  onToggleQuiet?: (enabled: boolean) => unknown
+  /** Push buffered P1 digests to active Routers immediately. */
+  onFlushDigest?: () => unknown
 }
 
 /**
@@ -340,6 +344,12 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
     selectedTaskId,
     notify,
     onToggleNotify: toggleNotify,
+    ...(props.onToggleQuiet !== undefined
+      ? { onToggleQuiet: (on: boolean) => { refreshAfter(props.onToggleQuiet?.(on)) } }
+      : {}),
+    ...(props.onFlushDigest !== undefined
+      ? { onFlushDigest: () => { refreshAfter(props.onFlushDigest?.()) } }
+      : {}),
     copiedTaskId: copiedId,
     filter,
     onFilterChange: (next: TaskFilter) => { setFilter(next) },

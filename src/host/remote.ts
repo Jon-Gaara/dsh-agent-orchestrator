@@ -179,6 +179,11 @@ export function makeSnapshot(
   selectedTargets?: Record<string, string>,
   /** Task id → lightweight approval summaries for all open approvals. */
   pendingApprovalDetails?: () => ReadonlyMap<string, readonly PendingApprovalSummary[]>,
+  /** Focus / Quiet mode status and buffered P1 digest counts per Router (v1.5). */
+  quietState?: {
+    quietMode: boolean
+    digestPendingByRouter?: Record<string, number>
+  },
 ): PanelSnapshot {
   const now = Date.now()
   const approvals = pendingApprovals?.()
@@ -187,11 +192,16 @@ export function makeSnapshot(
     panelTask(t, now, storedSessions, approvals, sessionOpenable, approvalDetails),
   )
   const counts = liveCounts?.() ?? { running: 0, queued: 0 }
+  const pendingByRouter = quietState?.digestPendingByRouter
   return {
     // The HOST owns this: sending a message consumes the selection, so a
     // panel-side copy went on highlighting a target that no longer existed.
     ...(selectedTaskId === undefined ? {} : { selectedTaskId }),
     ...(selectedTargets === undefined ? {} : { selectedTargets }),
+    ...(quietState !== undefined ? { quietMode: quietState.quietMode } : {}),
+    ...(pendingByRouter !== undefined && Object.keys(pendingByRouter).length > 0
+      ? { digestPendingByRouter: pendingByRouter }
+      : {}),
     // IMPORTANT #8: the live slot counters come from the entry's
     // WorkerSlots/WorkerManager (`runningCount` counts NORMAL slots only —
     // the documented meaning the panel shows as `running / maxWorkers`).
@@ -270,6 +280,12 @@ export interface RemoteDeps {
     reason?: string
     status?: number
   }
+  /** Read current Focus/Quiet mode state and pending digest counts. */
+  quietState?: () => { quietMode: boolean; digestPendingByRouter?: Record<string, number> }
+  /** Toggle Focus/Quiet mode on Host. */
+  onSetQuietMode?: (enabled: boolean) => Promise<{ quietMode: boolean; flushedTasks: number }> | { quietMode: boolean; flushedTasks: number }
+  /** Immediately push buffered digests to active Routers. */
+  onFlushDigest?: (routerSessionId?: string) => Promise<{ flushedRouters: number; flushedTasks: number; failedRouters: number }> | { flushedRouters: number; flushedTasks: number; failedRouters: number }
 }
 
 /**
@@ -303,6 +319,7 @@ export class RouterWorkerPanel extends TypertRemoteService {
       this.deps.selectedTaskId?.(),
       this.deps.selectedTargets?.(),
       this.deps.pendingApprovalDetails,
+      this.deps.quietState?.(),
     )
     // Served-snapshot diagnostics: this line distinguishes "the Client never
     // called" (a Client-half loading problem) from "the Client called and got
@@ -445,6 +462,24 @@ export class RouterWorkerPanel extends TypertRemoteService {
       ...(result.reason !== undefined ? { reason: result.reason } : {}),
     }
   }
+
+  async setQuietMode(enabled: boolean | string): Promise<{ quietMode: boolean; flushedTasks: number }> {
+    const flag = enabled === true || enabled === '1' || enabled === 'true'
+    if (this.deps.onSetQuietMode === undefined) {
+      return { quietMode: false, flushedTasks: 0 }
+    }
+    return await this.deps.onSetQuietMode(flag)
+  }
+
+  async flushDigest(routerSessionId?: string): Promise<{ flushedRouters: number; flushedTasks: number; failedRouters: number }> {
+    if (this.deps.onFlushDigest === undefined) {
+      return { flushedRouters: 0, flushedTasks: 0, failedRouters: 0 }
+    }
+    const clean = typeof routerSessionId === 'string' && routerSessionId.trim().length > 0
+      ? routerSessionId.trim()
+      : undefined
+    return await this.deps.onFlushDigest(clean)
+  }
 }
 
 // Marker attachment in declaration order (the order the Gateway's
@@ -461,6 +496,8 @@ markRemoteMethod(RouterWorkerPanel.prototype, 'markSessionBroken')
 markRemoteMethod(RouterWorkerPanel.prototype, 'deleteTask')
 markRemoteMethod(RouterWorkerPanel.prototype, 'pruneUnopenable')
 markRemoteMethod(RouterWorkerPanel.prototype, 'startReview')
+markRemoteMethod(RouterWorkerPanel.prototype, 'setQuietMode')
+markRemoteMethod(RouterWorkerPanel.prototype, 'flushDigest')
 
 /**
  * Register the panel Remote service; returns the disposer that lifts it.

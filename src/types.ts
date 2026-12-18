@@ -229,4 +229,8 @@ export interface PanelSnapshot {
    * conversation has its own, and the panel highlights all of them.
    */
   selectedTargets?: Record<string, string>
+  /** Focus / Quiet mode active on Host (v1.5). */
+  quietMode?: boolean
+  /** Buffered P1 task counts keyed by routerSessionId (v1.5). */
+  digestPendingByRouter?: Record<string, number>
 }

@@ -309,6 +309,13 @@ export class ReportRelay {
     this.forgetTask(taskId)
   }
 
+  /** Record a terminal milestone as notified (used after aggregated digest delivery succeeds). */
+  markTerminalNotified(taskId: string, kind: ReportKind): void {
+    if (TERMINAL_KINDS.includes(kind)) {
+      this.rememberNotified(`${taskId}:${kind}`)
+    }
+  }
+
   /**
    * Drop every queued or retrying notification for one Task.
    *

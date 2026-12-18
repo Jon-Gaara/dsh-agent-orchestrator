@@ -22,6 +22,7 @@ import type { TaskStore } from '../core/store.ts'
 import { routeDecision, handback as handbackDecision, handbackOrigin } from '../core/routing.ts'
 import type { RouterRegistry } from './router-registry.ts'
 import type { JournalSinkLike } from './journal.ts'
+import { classifyReportTier } from '../core/digest.ts'
 import { debugLog } from '../core/debug.ts'
 
 /** Which path brought a follow-up in; decides how a slot is borrowed. */
@@ -69,6 +70,12 @@ export interface TaskCoordinatorDeps {
   reviewManager?: {
     invalidateForTask: (taskId: string, targetState: 'stale' | 'cancelled', reason?: string) => void
     maybeAutoStart: (taskId: string) => void
+  }
+  /** Optional Focus/Quiet mode P1 digest buffer (v1.5). */
+  digestBuffer?: {
+    isQuietMode: () => boolean
+    recordP1: (task: Task, report: Report, targetRouterSessionId?: string) => Promise<void> | void
+    removeTask: (taskId: string) => Promise<void> | void
   }
   onError?: (error: unknown) => void
 }
@@ -137,6 +144,7 @@ export class TaskCoordinator {
     // counter, and any prior review are all stale now.
     this.deps.reviewManager?.invalidateForTask(params.taskId, 'stale')
     this.deps.relay.clearTerminalDedup(params.taskId)
+    void this.deps.digestBuffer?.removeTask(params.taskId)
     this.deps.turnReportWatch?.reset(params.taskId)
 
     if (task.state !== 'running') {
@@ -234,8 +242,18 @@ export class TaskCoordinator {
     }
     // `progress` is an internal note (spec §9.2): recorded, never announced.
     if (report.kind !== 'progress') {
-      const target = routerRegistry.resolveTargetRouter(store.getTask(taskId))
-      await relay.notify(taskId, report, target.length > 0 ? target : undefined, false)
+      const targetTask = store.getTask(taskId)
+      const target = routerRegistry.resolveTargetRouter(targetTask)
+      const targetRouter = target.length > 0 ? target : undefined
+      if (
+        this.deps.digestBuffer?.isQuietMode() === true
+        && classifyReportTier(report) === 'P1'
+        && targetTask !== undefined
+      ) {
+        await this.deps.digestBuffer.recordP1(targetTask, report, targetRouter)
+      } else {
+        await relay.notify(taskId, report, targetRouter, false)
+      }
     }
     if (report.kind === 'ready') {
       this.deps.reviewManager?.maybeAutoStart(taskId)
@@ -256,6 +274,7 @@ export class TaskCoordinator {
     this.deps.turnReportWatch?.reset(taskId)
     // A stopped Task will never report, so retries for it must go.
     relay.cancelPending(taskId)
+    void this.deps.digestBuffer?.removeTask(taskId)
     // A selection pointing at a stopped Task would be a dead highlight.
     routerRegistry.clearSelectedTaskIfMatches(taskId)
     if (!wasTerminal) {

@@ -31,6 +31,7 @@ export const PANEL_ROUTE_PATH = '/api/dsh-agent-orchestrator/panel'
 const WRITE_ACTIONS = new Set([
   'selectTarget', 'stopTask', 'openWorker', 'markSessionBroken',
   'deleteTask', 'answerApproval', 'pruneUnopenable', 'startReview',
+  'setQuietMode', 'flushDigest',
 ])
 
 /** JSON response helper (Content-Type must be explicit for `res.json()`). */
@@ -108,7 +109,7 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
           const snapshot = makeSnapshot(
             deps.store, deps.cfg, deps.liveCounts, storedSessions, deps.pendingApprovals,
             deps.sessionOpenable, deps.selectedTaskId?.(), deps.selectedTargets?.(),
-            deps.pendingApprovalDetails,
+            deps.pendingApprovalDetails, deps.quietState?.(),
           )
           debugLog('route: snapshot served', {
             tasks: snapshot.tasks.length,
@@ -250,6 +251,26 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
           }
           debugLog('route: pruned unopenable tasks', { removed, skipped: skipped.length })
           return json(200, { removed, skipped })
+        }
+        case 'setQuietMode': {
+          if (deps.onSetQuietMode === undefined) {
+            return json(501, { error: 'quiet mode unavailable' })
+          }
+          const raw = params.enabled
+          if (typeof raw !== 'boolean' && raw !== '1' && raw !== '0' && raw !== 'true' && raw !== 'false') {
+            return json(400, { error: 'enabled (boolean) is required' })
+          }
+          const enabled = raw === true || raw === '1' || raw === 'true'
+          const res = await deps.onSetQuietMode(enabled)
+          return json(200, res)
+        }
+        case 'flushDigest': {
+          if (deps.onFlushDigest === undefined) {
+            return json(501, { error: 'digest flush unavailable' })
+          }
+          const rawRouter = arg('routerSessionId')
+          const res = await deps.onFlushDigest(rawRouter.length > 0 ? rawRouter : undefined)
+          return json(200, res)
         }
         default:
           return json(400, { error: `unknown action ${action}` })
