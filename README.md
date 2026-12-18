@@ -21,7 +21,7 @@ dsh plugin install dsh-agent-orchestrator
 指定版本：
 
 ```bash
-dsh plugin install dsh-agent-orchestrator@1.3.0
+dsh plugin install dsh-agent-orchestrator@1.4.0
 ```
 
 **从本地目录安装**（开发时）：
@@ -47,7 +47,7 @@ dsh plugin install file:/path/to/dsh-agent-orchestrator
 
 面板（每个任务一张卡片）：
 
-**顶栏** —— 右上角是**桌面通知开关**（任务结束或需要人介入时弹窗，默认关闭）和**清理无效任务**按钮（只在存在"已结束且会话打不开"的任务时出现）。副标题末尾有客户端版本标记（如 `· b12`）：重装后刷新浏览器，一眼就能确认加载的是新包，不用开 DevTools。
+**顶栏** —— 右上角是**桌面通知开关**（任务结束或需要人介入时弹窗，默认关闭）和**清理无效任务**按钮（只在存在"已结束且会话打不开"的任务时出现）。副标题末尾有客户端版本标记（如 `· b14`）：重装后刷新浏览器，一眼就能确认加载的是新包，不用开 DevTools。
 
 **指标与槽位** —— `运行中` 下方是并发槽位的图形化展示：`maxWorkers ≤ 8` 时是分段格，一眼数得清占了几个；`> 8` 时退化成连续条看占比。`待人工决定 > 0` 时用琥珀色标出。
 
@@ -56,7 +56,7 @@ dsh plugin install file:/path/to/dsh-agent-orchestrator
 | Tab | 包含 |
 |---|---|
 | 全部 | 所有任务 |
-| 待处理 | `waiting` / `blocked` / `failed`、带 `attention` 提问、或卡在工具审批（**不包含 `stopped`**：停下是你的动作，不是"在等你"） |
+| 待处理 | `waiting` / `blocked` / `failed`、带 `attention` 提问、`ready` 且 `align.actionNeeded.required === true`、或卡在工具审批（**不包含 `stopped`**：停下是你的动作，不是"在等你"） |
 | 进行中 | 不需要人、时间会推进的 `running` / `pending` |
 | 已结束 | 不需要人、也不会再动的 `ready` / `stopped` |
 
@@ -69,9 +69,13 @@ dsh plugin install file:/path/to/dsh-agent-orchestrator
 | 设为追问目标 / 取消追问目标 | 未停止的任务；再次点击可取消 |
 | 打开 Worker 会话 | 会话存在且可打开时 |
 | 查看原始请求 / 完整报告 | 始终；抽屉可再次点击或点右上角「收起」关闭 |
-| 批准 / 拒绝 | 当 Worker 卡在工具审批时，以卡片顶部横幅呈现（点击后本地立即锁定，防连点） |
+| 批准 / 拒绝 | 当 Worker 卡在工具审批时，每个待审批请求在卡片顶部各自呈现，按 `approvalId` 精确提交（点击后本地立即锁定，防连点） |
+| 查看参数 | 待审批请求带有脱敏摘要时；点击后按需加载完整参数预览。预览不进入轮询快照，只保存在当前页面内存 |
+| 独立终审 | `ready` 且没有排队中/运行中的终审时（可在 `review` 配置中启用自动终审） |
 | 停止 | 未停止的任务 |
 | 移除 | 已结束且不占活工作的任务 |
+
+审批等待横幅会显示脱敏参数摘要、原因和可折叠的参数预览。Worker 可以通过 `worker_report` 的 `headline` 和 `align`（目标 / 现状 / 做法 / 验证 / 需要人做什么）汇报简短结论，面板会展示这五项；较长的 `summary` 留在卡片正文和完整报告抽屉里。
 
 侧栏的会话行还会显示**任务数徽章**（有任务才出现；琥珀色 = 有人等你处理），点击进入面板。
 
@@ -109,7 +113,7 @@ dsh plugin install file:/path/to/dsh-agent-orchestrator
 
 多个 Router 在线时，上图的第一层可以有多份：每个 Router 有自己的一套 Worker 归属和追问目标，但它们**共享同一个 `maxWorkers` 并发池**，报告只回传给拥有该任务的 Router。
 
-**六个工具**
+**六个常驻工具 + 一个审阅工具**
 
 | 工具 | 谁用 | 作用 |
 |---|---|---|
@@ -119,8 +123,9 @@ dsh plugin install file:/path/to/dsh-agent-orchestrator
 | `worker_ack` | Worker | 认领任务 |
 | `worker_report` | Worker | 结构化报告（progress/waiting/ready/blocked/failed） |
 | `worker_handback` | Worker | 交回给 Router（超出范围） |
+| `review_report` | Reviewer | 仅独立只读终审会话可见；提交 `verdict` / `summary` / `findings`，`runId`、模型与异构标记由 Host 填入 |
 
-Router 看不到 `worker_*`，Worker 看不到 `router_*` —— 由 agent scope 的 `tools.restrict` 保证。
+Router 看不到 `worker_*`，Worker 看不到 `router_*`；Reviewer 只能看到只读 allowlist 和 `review_report`，由 agent scope 的 `tools.restrict` 保证。
 
 ---
 
@@ -138,9 +143,10 @@ Router 看不到 `worker_*`，Worker 看不到 `router_*` —— 由 agent scope
 
 | 键 | 默认 | 说明 |
 |---|---|---|
-| `maxWorkers` | `3` | 同时运行的 Worker 上限（1–16），超出排队 |
+| `maxWorkers` | `3` | Worker 与 Reviewer 共享的并发槽位上限（1–16），超出排队 |
 | `routerPreset` | `dsh-agent-orchestrator-router` | 路由器使用的预设名 |
 | `workerPreset` | `dsh-agent-orchestrator-worker` | Worker 使用的预设名 |
+| `routerModelTier` | 未设置 | 可选；首次识别到尚无模型选择记录的 Router 会话时，从 `modelTiers` 中取对应档位应用一次，不覆盖已有选择 |
 
 ### `roleMap` —— 按任务类型定制
 
@@ -156,7 +162,7 @@ roleMap:
 |---|---|
 | `promptFragment` | 追加到该类型任务的角色说明 |
 | `toolAllowList` | 该类型 Worker 能看到的**全局**工具白名单（与预设屏蔽取**交集**，空 = 不额外限制） |
-| `modelTier` | 该类型 Worker 选用的模型档位（`light` / `strong`）；只有 `modelTiers` 里配置了对应映射才生效，否则用 Worker 预设默认模型 |
+| `modelTier` | 该类型 Worker 选用的模型档位名，可以是任意字符串（默认 `strong`，`light` / `strong` 只是示例）；只有 `modelTiers` 里配置了对应映射才生效，否则用 Worker 预设默认模型 |
 
 `router_route` 的 `type` 字段决定用哪一项，默认 `general`。
 
@@ -173,8 +179,7 @@ modelTiers:
     model: deepseek-chat
 ```
 
-DSH 本身没有抽象的“模型档位”：Worker 会话创建后，插件用
-`sessionController.selectModel({ provider, model, reasoningEffort? })` 应用这里的映射。
+DSH 本身没有抽象的“模型档位”：会话创建后，插件用 `agent.model.select(...)` 只对该会话应用这里的映射（不修改全局默认模型）。
 没有对应映射的档位保持静默（继续用 Worker 预设的默认模型）；映射的模型不可用时
 插件记一条日志并继续用默认模型启动，任务不会因此失败。
 
@@ -207,6 +212,53 @@ DSH 本身没有抽象的“模型档位”：Worker 会话创建后，插件用
 | `maxAttempts` | `10` | |
 
 报告本身**先落库**，成功与否都不影响数据；这里重试的只是"通知 Router"。Router 尚未识别时通知会**等待**，识别后立即补投。
+
+### `journal` —— 可选 Markdown 流水
+
+`enabled: true` 且提供 `dir` 后，插件把终态、用户决策和（可选）审批结果追加到独占的每日 Markdown 文件，不碰用户手写的日记。`progress` 永不记录；写入失败只记日志，不影响任务状态。
+
+```yaml
+journal:
+  enabled: true
+  dir: /absolute/path/to/journal
+  filePattern: dsh-orchestrator-YYYY-MM-DD.md
+  recordEvents: [terminal, decision, approval]
+```
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `enabled` | `false` | 默认关闭 |
+| `dir` | 空 | 开启时必填，建议填绝对路径 |
+| `filePattern` | `dsh-orchestrator-YYYY-MM-DD.md` | 支持 `YYYY` / `MM` / `DD` |
+| `recordEvents` | `[terminal, decision]` | 可选 `approval`；审批结果按最终结算记录 |
+
+写入内容会折叠换行并转义 HTML、反引号和 Markdown 方括号，按事件键在内存中去重。
+
+### `review` —— 独立只读终审（可选）
+
+为 `ready` 的任务启动独立 Reviewer 会话：强制只读工具 allowlist，审阅结果挂在 `task.review`，不修改主任务状态或主报告。`autoForTypes` 匹配的任务在主 Worker 到达 `ready` 后自动启动终审；面板的「独立终审」按钮可以手动启动。
+
+```yaml
+review:
+  autoForTypes: [code]
+  modelTier: review-tier
+  requireHeterogeneous: true
+  toolAllowList: [read, glob, grep, read_image]
+  slotPolicy: queue
+  timeoutMs: 1800000
+```
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `autoForTypes` | `[]` | 哪些 task type 在主 Worker `ready` 后自动终审 |
+| `modelTier` | 未设置 | 指向 `modelTiers` 中的档位；缺失或应用失败时用 Worker 预设默认模型 |
+| `requireHeterogeneous` | `true` | 同构或无法确认异构时打告警并把 `heterogeneous` 标为 `false`，不阻止审阅 |
+| `toolAllowList` | `[read, glob, grep, read_image]` | 审阅只读 allowlist；写/执行工具和 `worker_*` 会被过滤，无法施加只读限制时审阅失败 |
+| `slotPolicy` | `queue` | `queue` 等空闲槽位；`skip-if-busy` 池满时跳过 |
+| `timeoutMs` | `1800000` | 运行超时（毫秒）；超时取消 Reviewer、释放槽位并标记 `failed` |
+| `promptFragment` | 空 | 附加到终审系统提示和初始任务说明的审阅重点 |
+
+每次终审都有独立 `runId`；主任务被新的追问恢复执行时，旧审阅会标成 `stale` 并取消。插件重启时未完成的审阅会标为 `cancelled`，并保留其只读会话身份。
 
 ---
 
