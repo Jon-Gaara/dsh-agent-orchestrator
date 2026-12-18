@@ -167,6 +167,7 @@ const HTTP_TIMEOUT_MS = 15_000
 type HttpCallResult =
   | { kind: 'ok'; value: unknown }
   | { kind: 'client-error'; status: number }
+  | { kind: 'bad-payload' }
   | { kind: 'aborted' }
   | { kind: 'transport-error' }
 
@@ -206,7 +207,12 @@ async function callHttp(method: RemoteMethod, args: Record<string, unknown>): Pr
       }
       return { kind: 'transport-error' }
     }
-    return { kind: 'ok', value: await response.json() }
+    try {
+      return { kind: 'ok', value: await response.json() }
+    } catch (error) {
+      logFailureOnce('http', method, error)
+      return { kind: 'bad-payload' }
+    }
   } catch (error) {
     logFailureOnce('http', method, error)
     const name = (error as { name?: string } | undefined)?.name
@@ -224,11 +230,12 @@ export async function callRemote(
 ): Promise<unknown> {
   // The bundle's own HTTP route first: it is the only carrier a third-party
   // bundle can rely on (see PANEL_ROUTE). Do NOT fall back to RPC transports
-  // when HTTP refused with a business error, or when a mutating request aborted/timed out.
+  // when HTTP refused with a business error, or when a mutating request aborted/
+  // returned a malformed 2xx payload (the server already executed the mutation).
   const http = await callHttp(method, args)
   if (http.kind === 'ok') return http.value
   if (http.kind === 'client-error') return null
-  if (http.kind === 'aborted' && !READ_METHODS.has(method)) return null
+  if ((http.kind === 'aborted' || http.kind === 'bad-payload') && !READ_METHODS.has(method)) return null
   const direct = await callNamespace(ctx, method, args)
   if (direct !== null) return direct
   return callChannel(ctx, method, args)
@@ -247,6 +254,16 @@ export async function snapshot(ctx: RemoteContext): Promise<PanelSnapshot | null
   return {
     ...(candidate.selectedTaskId !== undefined ? { selectedTaskId: candidate.selectedTaskId } : {}),
     ...(candidate.selectedTargets !== undefined ? { selectedTargets: candidate.selectedTargets } : {}),
+    ...(typeof candidate.quietMode === 'boolean' ? { quietMode: candidate.quietMode } : {}),
+    ...(candidate.digestPendingByRouter !== undefined && typeof candidate.digestPendingByRouter === 'object'
+      ? { digestPendingByRouter: candidate.digestPendingByRouter }
+      : {}),
+    ...(candidate.triggers !== undefined && typeof candidate.triggers === 'object'
+      ? { triggers: candidate.triggers }
+      : {}),
+    ...(candidate.journal !== undefined && typeof candidate.journal === 'object'
+      ? { journal: candidate.journal }
+      : {}),
     running: candidate.running ?? 0,
     maxWorkers: candidate.maxWorkers ?? 0,
     queued: candidate.queued ?? 0,

@@ -46,7 +46,6 @@ function parseField(
     if (rangeExpr === '*') {
       start = min
       end = max
-      if (step === 1) wildcard = true
     } else if (rangeExpr.includes('-')) {
       const dashParts = rangeExpr.split('-')
       if (dashParts.length !== 2 || !/^\d+$/.test(dashParts[0]!) || !/^\d+$/.test(dashParts[1]!)) {

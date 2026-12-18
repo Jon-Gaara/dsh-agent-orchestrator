@@ -16,7 +16,7 @@ import { WorkerSlots } from '../src/core/slots.ts'
 import { RouterRegistry } from '../src/host/router-registry.ts'
 import { ReportRelay } from '../src/host/report-relay.ts'
 import { TaskCoordinator } from '../src/host/task-coordinator.ts'
-import { registerPanelRoute, PANEL_ROUTE_PATH } from '../src/host/panel-route.ts'
+import { createPanelFetchHandler, PANEL_ROUTE_PATH } from '../src/host/panel-route.ts'
 import { RouterWorkerPanel } from '../src/host/remote.ts'
 import {
   notificationStatus,
@@ -235,15 +235,6 @@ describe('client notify.ts missing links + Quiet mode filtering', () => {
 
 describe('Panel / Route / Remote controls for Focus mode & Digest flush', () => {
   it('supports POST setQuietMode and flushDigest on HTTP route & Remote, and renders controls in Panel', async () => {
-    let resource!: (req: Request) => Promise<Response>
-    const ctx = {
-      webServer: {
-        register: (r: { resource: (req: Request) => Promise<Response> }) => {
-          resource = r.resource
-          return () => {}
-        },
-      },
-    } as never
     const store = new TaskStore()
     let quiet = false
     const pending: Record<string, number> = { 'r-1': 2 }
@@ -256,7 +247,7 @@ describe('Panel / Route / Remote controls for Focus mode & Digest flush', () => 
       return { flushedRouters: 1, flushedTasks: 2, failedRouters: 0 }
     })
 
-    registerPanelRoute(ctx, {
+    const resource = createPanelFetchHandler({
       store,
       cfg: { maxWorkers: 2 },
       quietState: () => ({ quietMode: quiet, digestPendingByRouter: { ...pending } }),

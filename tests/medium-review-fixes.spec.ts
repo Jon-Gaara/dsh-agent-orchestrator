@@ -11,7 +11,7 @@ import zh from '../locale/zh.json'
 import { fiberOn } from '../src/host/dsh-adapter.ts'
 import { restoreStoreWithKv } from '../src/core/store-domain.ts'
 import { TaskStore } from '../src/core/store.ts'
-import { registerPanelRoute, PANEL_ROUTE_PATH } from '../src/host/panel-route.ts'
+import { registerPanelRoute, createPanelFetchHandler, PANEL_ROUTE_PATH } from '../src/host/panel-route.ts'
 import { RouterWorkerPanel } from '../src/host/remote.ts'
 import { makeReviewReportTool } from '../src/host/review-tools.ts'
 import { computeHeterogeneity } from '../src/core/review.ts'
@@ -78,20 +78,11 @@ describe('Medium review fixes — host & core', () => {
   })
 
   it('panel-route and remote validate stopTask, openWorker, answerApproval, and sanitize 500s', async () => {
-    let resource!: (request: Request) => Promise<Response>
-    const ctx = {
-      webServer: {
-        register: (route: { resource: (request: Request) => Promise<Response> }) => {
-          resource = route.resource
-          return () => {}
-        },
-      },
-    } as never
     const store = new TaskStore()
     const t = store.createTask({ text: 'check', ref: 'r1' }, 'general')
     const url = `http://dsh.invalid${PANEL_ROUTE_PATH}`
 
-    registerPanelRoute(ctx, {
+    const resource = createPanelFetchHandler({
       store,
       cfg: { maxWorkers: 2 },
       onSelectTarget: () => {

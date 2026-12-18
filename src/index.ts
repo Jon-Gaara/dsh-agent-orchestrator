@@ -332,15 +332,22 @@ export async function buildRuntime(
     onError: recordError,
   })
   runtime.digestBuffer = digestBuffer
+  store.onTaskRemoved((taskId) => {
+    void digestBuffer.removeTask(taskId)
+  })
   const triggerRouter = new TriggerRouter({
     registry: routerRegistry,
     bridge,
     resolveSessionWorkspace: async (sessionId) => {
-      const agents = (ctx as unknown as {
-        agents?: { get?: (id: string) => { session?: { cwd?: unknown } } | undefined }
-      }).agents
-      const liveCwd = agents?.get?.(sessionId)?.session?.cwd
-      if (typeof liveCwd === 'string' && liveCwd.length > 0) return liveCwd
+      try {
+        const agents = (ctx as unknown as {
+          agents?: { get?: (id: string) => { session?: { cwd?: unknown } } | undefined }
+        }).agents
+        const liveCwd = agents?.get?.(sessionId)?.session?.cwd
+        if (typeof liveCwd === 'string' && liveCwd.length > 0) return liveCwd
+      } catch (error) {
+        debugLog('triggers: agents.get threw', { sessionId, message: String(error) })
+      }
       return bridge.sessionCwd(sessionId)
     },
     kv,
@@ -481,14 +488,20 @@ export async function apply(
   const slowPathQueue: Array<{ content: string; sourceRef: string; targetRouterSessionId?: string }> = []
   const flushingSlowPath = new Set<object>()
   const slowPathTimer = fiberTimer(ctx)
-  let cancelSlowPathRetry: (() => void) | undefined
+  const slowPathRetries = new Map<string, { cancel: () => void; attempts: number }>()
+  const SLOW_PATH_MAX_RETRIES = 12
   const scheduleSlowPathRetry = (routerId: string): void => {
-    if (!routerId || slowPathTimer === undefined || cancelSlowPathRetry !== undefined) return
-    cancelSlowPathRetry = slowPathTimer(() => {
-      cancelSlowPathRetry = undefined
-      if (slowPathQueue.length === 0) return
-      flushSlowPathFor(routerId)
-    }, 5_000)
+    if (!routerId || slowPathTimer === undefined || slowPathRetries.has(routerId)) return
+    const arm = (attempt: number): void => {
+      if (attempt >= SLOW_PATH_MAX_RETRIES) return
+      const cancel = slowPathTimer(() => {
+        slowPathRetries.delete(routerId)
+        if (slowPathQueue.length === 0) return
+        flushSlowPathFor(routerId, { fromRetry: true, nextAttempt: attempt + 1 })
+      }, 5_000)
+      slowPathRetries.set(routerId, { cancel, attempts: attempt })
+    }
+    arm(0)
   }
   /**
    * Deliver the backlog addressed to ONE Router (and unbound entries).
@@ -496,10 +509,17 @@ export async function apply(
    *
    * @param routerSessionId - the Router that just became available.
    */
-  const flushSlowPathFor = (routerSessionId: string): void => {
+  const flushSlowPathFor = (
+    routerSessionId: string,
+    opts?: { fromRetry?: boolean; nextAttempt?: number },
+  ): void => {
     if (!routerSessionId) return
-    void runtime.triggerRouter.drainForRouter(routerSessionId).catch(recordError)
-    void runtime.digestBuffer.flushForRouter(routerSessionId).catch(recordError)
+    if (!opts?.fromRetry) {
+      void runtime.triggerRouter.drainForRouter(routerSessionId).catch(recordError)
+      if (!runtime.digestBuffer.isQuietMode()) {
+        void runtime.digestBuffer.flushForRouter(routerSessionId).catch(recordError)
+      }
+    }
     for (const entry of [...slowPathQueue]) {
       if (flushingSlowPath.has(entry)) continue
       const target = entry.targetRouterSessionId
@@ -510,10 +530,23 @@ export async function apply(
         .then(() => {
           const idx = slowPathQueue.indexOf(entry)
           if (idx !== -1) slowPathQueue.splice(idx, 1)
+          const pendingRetry = slowPathRetries.get(routerSessionId)
+          if (pendingRetry !== undefined) {
+            pendingRetry.cancel()
+            slowPathRetries.delete(routerSessionId)
+          }
         })
         .catch((error: unknown) => {
           recordError(error)
-          scheduleSlowPathRetry(routerSessionId)
+          const attempt = opts?.nextAttempt ?? 0
+          if (attempt < SLOW_PATH_MAX_RETRIES && slowPathTimer !== undefined && !slowPathRetries.has(routerSessionId)) {
+            const cancel = slowPathTimer(() => {
+              slowPathRetries.delete(routerSessionId)
+              if (slowPathQueue.length === 0) return
+              flushSlowPathFor(routerSessionId, { fromRetry: true, nextAttempt: attempt + 1 })
+            }, 5_000)
+            slowPathRetries.set(routerSessionId, { cancel, attempts: attempt })
+          }
         })
         .finally(() => {
           flushingSlowPath.delete(entry)
@@ -1093,8 +1126,10 @@ export async function apply(
   // belong to this fiber and die with it, but the QUEUE would otherwise keep
   // entries (and their closures) alive across a reload.
   ctx.effect(() => () => {
-    cancelSlowPathRetry?.()
-    cancelSlowPathRetry = undefined
+    for (const r of slowPathRetries.values()) {
+      try { r.cancel() } catch { /* ignore */ }
+    }
+    slowPathRetries.clear()
     scriptTriggers.dispose()
     disposeWebhook()
     runtime.digestBuffer.dispose()

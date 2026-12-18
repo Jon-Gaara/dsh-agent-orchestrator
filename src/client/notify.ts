@@ -14,12 +14,13 @@
  * {@link notificationStatus} / {@link setNotificationsEnabled}.
  */
 import type { PanelSnapshot, PanelTask } from '../types.ts'
-import { isPanelTaskP0 } from '../core/digest.ts'
+import { isPanelTaskP0 } from '../core/task-tier.ts'
 
 /** Settings key in `localStorage`; absent means "off". */
 export const STORAGE_KEY = 'dsrw-notify-finished'
 
 /** Task states worth telling someone about while the window is in the background. */
+const FINISHED = new Set(['ready', 'blocked', 'failed'])
 const ANNOUNCED = new Set(['ready', 'blocked', 'failed', 'waiting'])
 
 /** What the panel needs to render the switch. */
@@ -139,15 +140,20 @@ export const observeSnapshot = (snapshot: PanelSnapshot): void => {
     const before = previous.get(task.id)
     const currentApprovals = next.get(task.id)!.approvalKeys
     // New pending approvals are always P0 — notify immediately even in Quiet mode.
-    const hasNewApproval = before === undefined
-      ? currentApprovals.size > 0
-      : [...currentApprovals].some((k) => !before.approvalKeys.has(k))
-    if (hasNewApproval) {
-      announceApproval(task)
+    const newApprovalKey = before === undefined
+      ? [...currentApprovals][0]
+      : [...currentApprovals].find((k) => !before.approvalKeys.has(k))
+    if (newApprovalKey !== undefined) {
+      const matchedApr = task.pendingApprovals?.find(
+        (a) => (a.id.length > 0 ? a.id : a.toolName) === newApprovalKey,
+      )
+      announceApproval(task, matchedApr)
     }
 
     if (before === undefined || before.state === task.state) continue
-    if (!ANNOUNCED.has(task.state) || ANNOUNCED.has(before.state)) continue
+    // Allow transitions INTO ready/blocked/failed even from `waiting`, while still
+    // skipping repeated transitions out of an already-finished state.
+    if (!ANNOUNCED.has(task.state) || FINISHED.has(before.state)) continue
     // Quiet mode suppresses P1 (`ready` without `actionNeeded.required` / `attentionQuestion`).
     if (quiet && !isPanelTaskP0(task)) continue
     announce(task)
@@ -161,13 +167,13 @@ export const resetObserver = (): void => {
   primed = false
 }
 
-const announceApproval = (task: PanelTask): void => {
+const announceApproval = (task: PanelTask, approval?: { id: string; toolName: string; summary?: string }): void => {
   try {
-    const tool = task.pendingApprovals?.[0]?.toolName ?? task.pendingApprovalTool ?? 'tool'
-    const summary = task.pendingApprovals?.[0]?.summary?.trim() ?? ''
+    const tool = approval?.toolName ?? task.pendingApprovals?.[0]?.toolName ?? task.pendingApprovalTool ?? 'tool'
+    const summary = approval?.summary?.trim() ?? task.pendingApprovals?.[0]?.summary?.trim() ?? ''
     const title = `需要审批 · ${task.id}`
     const body = summary.length > 0 ? `${tool}: ${summary}` : `Worker 请求执行 ${tool}`
-    new window.Notification(title, { body, tag: `${task.id}:approval` })
+    new window.Notification(title, { body, tag: `${task.id}:approval:${approval?.id ?? tool}` })
   } catch {
     // Notifications are a courtesy; never let one break the data path.
   }

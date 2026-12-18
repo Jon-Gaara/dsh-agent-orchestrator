@@ -84,6 +84,8 @@ export class TriggerRouter {
   private readonly cooldowns = new Map<string, number>()
   private readonly fingerprints = new Map<string, string>()
   private readonly idempotency = new Map<string, Map<string, number>>()
+  private readonly inFlightTriggers = new Set<string>()
+  private readonly drainingRouters = new Set<string>()
   private persistChain: Promise<void> = Promise.resolve()
   private lastError: string | undefined
 
@@ -114,12 +116,18 @@ export class TriggerRouter {
               item !== null
               && typeof item === 'object'
               && typeof item.triggerId === 'string'
+              && (item.source === 'script' || item.source === 'webhook')
               && typeof item.message === 'string'
+              && item.message.length > 0
               && typeof item.expiresAt === 'number'
+              && Number.isFinite(item.expiresAt)
               && item.expiresAt > now
             ) {
               this.queue.push(item as QueuedTriggerItem)
             }
+          }
+          while (this.queue.length > MAX_QUEUE_ITEMS) {
+            this.queue.shift()
           }
         }
       }
@@ -300,7 +308,12 @@ export class TriggerRouter {
     const want = normalizeWorkspacePath(workspace)
     const matched: string[] = []
     for (const sessionId of this.deps.registry.listActiveRouters()) {
-      const cwd = await this.deps.resolveSessionWorkspace(sessionId)
+      let cwd: string | undefined
+      try {
+        cwd = await this.deps.resolveSessionWorkspace(sessionId)
+      } catch (error) {
+        debugLog('triggers: resolveSessionWorkspace threw', { sessionId, message: String(error) })
+      }
       if (typeof cwd === 'string' && cwd.length > 0 && normalizeWorkspacePath(cwd) === want) {
         matched.push(sessionId)
       }
@@ -324,100 +337,117 @@ export class TriggerRouter {
   /** Dispatch one trigger event to an active Router or persist it when `queueWhenOffline` is enabled. */
   async dispatch(input: TriggerDispatchInput): Promise<TriggerDispatchResult> {
     const now = input.now ?? Date.now()
-    if (this.isInCooldown(input.triggerId, input.cooldownMs ?? 0, now)) {
+    if (this.inFlightTriggers.has(input.triggerId) || this.isInCooldown(input.triggerId, input.cooldownMs ?? 0, now)) {
       return { status: 'cooldown' }
     }
 
-    const resolved = await this.resolveTarget(input.target)
-    if (resolved.kind === 'misconfigured') {
-      this.lastError = `${input.triggerId}: ${resolved.error}`
-      return { status: 'misconfigured', error: resolved.error }
-    }
-    if (resolved.kind === 'ambiguous') {
-      this.lastError = `${input.triggerId}: ambiguous-router (${resolved.matches})`
-      debugLog('triggers: ambiguous workspace router match', {
-        triggerId: input.triggerId,
-        workspace: input.target.workspace,
-        matches: resolved.matches,
-      })
-      return { status: 'ambiguous-router', matches: resolved.matches }
-    }
-    if (resolved.kind === 'offline') {
-      if (input.target.queueWhenOffline === false) {
-        this.lastError = `${input.triggerId}: no-router`
-        return { status: 'no-router' }
-      }
-      const ttl = this.deps.queueTtlMs ?? DEFAULT_QUEUE_TTL_MS
-      await this.enqueueOffline({
-        triggerId: input.triggerId,
-        source: input.source,
-        ...(input.target.workspace ? { workspace: input.target.workspace } : {}),
-        ...(input.target.routerSessionId ? { routerSessionId: input.target.routerSessionId } : {}),
-        message: input.message,
-        createdAt: now,
-        expiresAt: now + ttl,
-      })
-      await this.recordCooldown(input.triggerId, now)
-      return { status: 'queued' }
-    }
-
+    this.inFlightTriggers.add(input.triggerId)
     try {
-      await this.deps.bridge.inject(resolved.routerSessionId, input.message)
-      await this.recordCooldown(input.triggerId, now)
-      this.lastError = undefined
-      return { status: 'delivered', routerSessionId: resolved.routerSessionId }
-    } catch (error) {
-      this.lastError = `${input.triggerId}: ${error instanceof Error ? error.message : String(error)}`
-      this.deps.onError?.(error)
-      return { status: 'failed', error: String(error) }
+      const resolved = await this.resolveTarget(input.target)
+      if (resolved.kind === 'misconfigured') {
+        this.lastError = `${input.triggerId}: ${resolved.error}`
+        return { status: 'misconfigured', error: resolved.error }
+      }
+      if (resolved.kind === 'ambiguous') {
+        this.lastError = `${input.triggerId}: ambiguous-router (${resolved.matches})`
+        debugLog('triggers: ambiguous workspace router match', {
+          triggerId: input.triggerId,
+          workspace: input.target.workspace,
+          matches: resolved.matches,
+        })
+        return { status: 'ambiguous-router', matches: resolved.matches }
+      }
+      if (resolved.kind === 'offline') {
+        if (input.target.queueWhenOffline === false) {
+          this.lastError = `${input.triggerId}: no-router`
+          return { status: 'no-router' }
+        }
+        const ttl = this.deps.queueTtlMs ?? DEFAULT_QUEUE_TTL_MS
+        await this.enqueueOffline({
+          triggerId: input.triggerId,
+          source: input.source,
+          ...(input.target.workspace ? { workspace: input.target.workspace } : {}),
+          ...(input.target.routerSessionId ? { routerSessionId: input.target.routerSessionId } : {}),
+          message: input.message,
+          createdAt: now,
+          expiresAt: now + ttl,
+        })
+        // Do NOT consume cooldown on offline queue replacement so newer events
+        // keep updating the single latest queued slot cleanly.
+        return { status: 'queued' }
+      }
+
+      try {
+        await this.deps.bridge.inject(resolved.routerSessionId, input.message)
+        await this.recordCooldown(input.triggerId, now)
+        this.lastError = undefined
+        return { status: 'delivered', routerSessionId: resolved.routerSessionId }
+      } catch (error) {
+        this.lastError = `${input.triggerId}: ${error instanceof Error ? error.message : String(error)}`
+        this.deps.onError?.(error)
+        return { status: 'failed', error: String(error) }
+      }
+    } finally {
+      this.inFlightTriggers.delete(input.triggerId)
     }
   }
 
   /** Drain queued offline events addressed to `routerSessionId` when it becomes active. */
   async drainForRouter(routerSessionId: string): Promise<number> {
-    if (!routerSessionId || this.queue.length === 0) return 0
-    const now = Date.now()
-    let delivered = 0
-    let mutated = false
+    if (!routerSessionId || this.queue.length === 0 || this.drainingRouters.has(routerSessionId)) return 0
+    this.drainingRouters.add(routerSessionId)
+    try {
+      const now = Date.now()
+      let delivered = 0
+      let mutated = false
 
-    // Prune expired items first.
-    for (let i = this.queue.length - 1; i >= 0; i--) {
-      if (this.queue[i]!.expiresAt <= now) {
-        this.queue.splice(i, 1)
-        mutated = true
-      }
-    }
-
-    const routerWorkspace = await this.deps.resolveSessionWorkspace(routerSessionId)
-    const normalizedRouterWs = routerWorkspace ? normalizeWorkspacePath(routerWorkspace) : undefined
-
-    for (const item of [...this.queue]) {
-      let matches = false
-      if (typeof item.routerSessionId === 'string' && item.routerSessionId.trim().length > 0) {
-        matches = item.routerSessionId.trim() === routerSessionId
-      } else if (typeof item.workspace === 'string' && normalizedRouterWs !== undefined) {
-        if (normalizeWorkspacePath(item.workspace) === normalizedRouterWs) {
-          const check = await this.resolveTarget({ workspace: item.workspace })
-          matches = check.kind === 'ready' && check.routerSessionId === routerSessionId
+      // Prune expired items first.
+      for (let i = this.queue.length - 1; i >= 0; i--) {
+        if (this.queue[i]!.expiresAt <= now) {
+          this.queue.splice(i, 1)
+          mutated = true
         }
       }
-      if (!matches) continue
-      try {
-        await this.deps.bridge.inject(routerSessionId, item.message)
-        const idx = this.queue.indexOf(item)
-        if (idx !== -1) this.queue.splice(idx, 1)
-        delivered++
-        mutated = true
-      } catch (error) {
-        debugLog('triggers: drain inject failed', {
-          triggerId: item.triggerId,
-          routerSessionId,
-          message: String(error),
-        })
-      }
-    }
 
-    if (mutated) await this.persistQueue()
-    return delivered
+      let routerWorkspace: string | undefined
+      try {
+        routerWorkspace = await this.deps.resolveSessionWorkspace(routerSessionId)
+      } catch (error) {
+        debugLog('triggers: resolveSessionWorkspace threw during drain', { routerSessionId, message: String(error) })
+      }
+      const normalizedRouterWs = routerWorkspace ? normalizeWorkspacePath(routerWorkspace) : undefined
+
+      for (const item of [...this.queue]) {
+        let matches = false
+        if (typeof item.routerSessionId === 'string' && item.routerSessionId.trim().length > 0) {
+          matches = item.routerSessionId.trim() === routerSessionId
+        } else if (typeof item.workspace === 'string' && normalizedRouterWs !== undefined) {
+          if (normalizeWorkspacePath(item.workspace) === normalizedRouterWs) {
+            const check = await this.resolveTarget({ workspace: item.workspace })
+            matches = check.kind === 'ready' && check.routerSessionId === routerSessionId
+          }
+        }
+        if (!matches) continue
+        try {
+          await this.deps.bridge.inject(routerSessionId, item.message)
+          const idx = this.queue.indexOf(item)
+          if (idx !== -1) this.queue.splice(idx, 1)
+          delivered++
+          mutated = true
+        } catch (error) {
+          debugLog('triggers: drain inject failed', {
+            triggerId: item.triggerId,
+            routerSessionId,
+            message: String(error),
+          })
+        }
+      }
+
+      if (mutated) await this.persistQueue()
+      if (delivered > 0) this.lastError = undefined
+      return delivered
+    } finally {
+      this.drainingRouters.delete(routerSessionId)
+    }
   }
 }

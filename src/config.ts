@@ -186,6 +186,18 @@ const roleMapSchema = Schema.dict(Schema.object({
   modelTier: Schema.string().default('strong'),
 })).default({ general: { promptFragment: '', toolAllowList: [], modelTier: 'strong' } })
 
+const MAX_NODE_TIMER_MS = 2_147_483_647
+
+const DEFAULT_WEBHOOK_CONFIG: Required<WebhookConfig> = {
+  enabled: false,
+  secret: '',
+  allowBearer: false,
+  maxBodyBytes: 65_536,
+  timestampToleranceMs: 300_000,
+  rateLimitPerMin: 60,
+  triggers: [],
+}
+
 const configSchema = Schema.object({
   maxWorkers: Schema.number().min(1).max(16).default(3),
   routerPreset: Schema.string().default('dsh-agent-orchestrator-router'),
@@ -207,7 +219,7 @@ const configSchema = Schema.object({
   // to ignore.
   watchdog: Schema.object({
     enabled: Schema.boolean().default(true),
-    sweepMs: Schema.number().min(1000).default(60000),
+    sweepMs: Schema.number().min(1000).max(MAX_NODE_TIMER_MS).default(60000),
     silenceMs: Schema.number().min(60000).default(900000),
     queueRemindMs: Schema.number().min(60000).default(1800000),
     noResponseMs: Schema.number().min(30000).default(300000),
@@ -244,7 +256,7 @@ const configSchema = Schema.object({
     toolAllowList: Schema.array(Schema.string()).default(['read', 'glob', 'grep', 'read_image']),
     promptFragment: Schema.string().default(''),
     slotPolicy: Schema.union(['queue', 'skip-if-busy']).default('queue'),
-    timeoutMs: Schema.number().min(1000).default(1_800_000),
+    timeoutMs: Schema.number().min(1000).max(MAX_NODE_TIMER_MS).default(1_800_000),
   }).default({
     autoForTypes: [],
     requireHeterogeneous: true,
@@ -256,12 +268,12 @@ const configSchema = Schema.object({
   triggers: Schema.object({
     scripts: Schema.array(Schema.object({
       id: Schema.string().required(),
-      intervalMs: Schema.number().min(1000),
+      intervalMs: Schema.number().min(1000).max(MAX_NODE_TIMER_MS),
       cron: Schema.string(),
       command: Schema.string().required(),
       args: Schema.array(Schema.string()).default([]),
       cwd: Schema.string(),
-      timeoutMs: Schema.number().min(500).default(30_000),
+      timeoutMs: Schema.number().min(500).max(MAX_NODE_TIMER_MS).default(30_000),
       cooldownMs: Schema.number().min(0).default(0),
       workspace: Schema.string(),
       routerSessionId: Schema.string(),
@@ -284,31 +296,15 @@ const configSchema = Schema.object({
         cooldownMs: Schema.number().min(0).default(0),
         prompt: Schema.string(),
       })).default([]),
-    }).default({
-      enabled: false,
-      secret: '',
-      allowBearer: false,
-      maxBodyBytes: 65_536,
-      timestampToleranceMs: 300_000,
-      rateLimitPerMin: 60,
-      triggers: [],
-    }),
+    }).default(DEFAULT_WEBHOOK_CONFIG),
   }).default({
     scripts: [],
-    webhook: {
-      enabled: false,
-      secret: '',
-      allowBearer: false,
-      maxBodyBytes: 65_536,
-      timestampToleranceMs: 300_000,
-      rateLimitPerMin: 60,
-      triggers: [],
-    },
+    webhook: DEFAULT_WEBHOOK_CONFIG,
   }),
   quiet: Schema.object({
     defaultEnabled: Schema.boolean().default(false),
     persistState: Schema.boolean().default(true),
-    digestIntervalMs: Schema.number().min(0).default(1_800_000),
+    digestIntervalMs: Schema.number().min(0).max(MAX_NODE_TIMER_MS).default(1_800_000),
   }).default({
     defaultEnabled: false,
     persistState: true,

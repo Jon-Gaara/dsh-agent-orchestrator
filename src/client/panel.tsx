@@ -249,6 +249,8 @@ export interface PanelProps {
   onToggleQuiet?: (on: boolean) => void
   /** Called when the user clicks "Push digest" to flush buffered P1 completions immediately. */
   onFlushDigest?: () => void
+  /** True while a manual digest push is in flight (prevents duplicate clicks). */
+  flushingDigest?: boolean
   /** The translate function; falls back to the bundled Chinese dictionary. */
   t?: (key: PanelKey) => string
   /**
@@ -916,9 +918,13 @@ const header = h(
                     key: 'flush-digest',
                     type: 'button',
                     className: 'dsrw-icon-btn',
+                    disabled: props.flushingDigest === true,
                     title: t('panel.digestFlushHint'),
                     'aria-label': t('panel.digestFlush'),
-                    onClick: () => { props.onFlushDigest?.() },
+                    onClick: () => {
+                      if (props.flushingDigest === true) return
+                      props.onFlushDigest?.()
+                    },
                   },
                   IconSend(h),
                   h('span', { key: 'label', className: 'dsrw-icon-btn-label' }, `${t('panel.digestFlush')} (${digestPendingTotal})`),

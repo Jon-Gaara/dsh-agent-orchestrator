@@ -5,25 +5,27 @@
  * external callers (CI, monitoring, scripts) reach it without browser Peer cookies,
  * while strict plugin-managed machine auth enforces:
  * - Fail-closed when `secret` is unconfigured (`503`)
- * - Bounded body read (`<= 64 KiB` default, `413` before buffering overflow)
- * - Sliding rate limit (`rateLimitPerMin`, `429`)
+ * - Bounded body read with timeout & disconnect handling (`<= 64 KiB` default, `413` with `Connection: close`)
  * - `X-Timestamp` replay window (`±5 min` default, `401`)
  * - `X-Signature-256` HMAC-SHA256 over `${timestamp}\n${idempotencyKey}\n${rawBody}`
  *   (or explicit `allowBearer` opt-in) with `crypto.timingSafeEqual`
- * - `triggerId` whitelist + persisted `X-Idempotency-Key` dedup (`trigger-idempotency-v1`)
+ * - Sliding rate limit AFTER authentication (`rateLimitPerMin`, `429`) so
+ *   unauthenticated probes cannot exhaust authorized caller quota
+ * - Atomic in-flight + persisted `X-Idempotency-Key` dedup (`trigger-idempotency-v1`)
  */
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import type { WebhookConfig, WebhookTriggerConfig } from '../config.ts'
 import { debugLog } from '../core/debug.ts'
-import { formatTriggerMessage, type TriggerRouter } from './trigger-routing.ts'
+import { formatTriggerMessage, type TriggerDispatchResult, type TriggerRouter } from './trigger-routing.ts'
 
 export const WEBHOOK_ROUTE_PATH = '/api/dsh-agent-orchestrator/trigger'
 
 const DEFAULT_MAX_BODY_BYTES = 65_536
 const DEFAULT_TIMESTAMP_TOLERANCE_MS = 300_000
 const DEFAULT_RATE_LIMIT_PER_MIN = 60
+const BODY_READ_TIMEOUT_MS = 10_000
 
 const sha256Buf = (value: string): Buffer =>
   createHash('sha256').update(value, 'utf8').digest()
@@ -80,33 +82,69 @@ const verifyBearer = (secret: string, authHeader: string): boolean => {
   return timingSafeEqual(sha256Buf(supplied), sha256Buf(secret))
 }
 
-const readBoundedBody = (req: IncomingMessage, maxBytes: number): Promise<string | 'too-large'> =>
+const readBoundedBody = (
+  req: IncomingMessage,
+  maxBytes: number,
+  timeoutMs = BODY_READ_TIMEOUT_MS,
+): Promise<string | 'too-large' | 'aborted'> =>
   new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
     let total = 0
     let done = false
-    req.on('data', (chunk: Buffer | string) => {
+    const timer = setTimeout(() => {
+      if (done) return
+      done = true
+      cleanup()
+      if (typeof req.pause === 'function') req.pause()
+      resolve('aborted')
+    }, timeoutMs)
+
+    const onData = (chunk: Buffer | string) => {
       if (done) return
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf8')
       total += buf.length
       if (total > maxBytes) {
         done = true
-        req.destroy()
+        cleanup()
+        // Pause instead of req.destroy() so the 413 response can still be flushed before closing.
+        if (typeof req.pause === 'function') req.pause()
         resolve('too-large')
         return
       }
       chunks.push(buf)
-    })
-    req.on('end', () => {
+    }
+    const onEnd = () => {
       if (done) return
       done = true
+      cleanup()
       resolve(Buffer.concat(chunks, total).toString('utf8'))
-    })
-    req.on('error', (error) => {
+    }
+    const onError = (error: unknown) => {
       if (done) return
       done = true
+      cleanup()
       reject(error)
-    })
+    }
+    const onAbort = () => {
+      if (done) return
+      done = true
+      cleanup()
+      resolve('aborted')
+    }
+    const cleanup = () => {
+      clearTimeout(timer)
+      req.off('data', onData)
+      req.off('end', onEnd)
+      req.off('error', onError)
+      req.off('aborted', onAbort)
+      req.off('close', onAbort)
+    }
+
+    req.on('data', onData)
+    req.on('end', onEnd)
+    req.on('error', onError)
+    req.on('aborted', onAbort)
+    req.on('close', onAbort)
   })
 
 export interface WebhookDeps {
@@ -127,6 +165,7 @@ export function createWebhookHandler(deps: WebhookDeps): (req: IncomingMessage, 
   const toleranceMs = config.timestampToleranceMs ?? DEFAULT_TIMESTAMP_TOLERANCE_MS
   const rateLimit = config.rateLimitPerMin ?? DEFAULT_RATE_LIMIT_PER_MIN
   const requestTimestamps: number[] = []
+  const inFlightKeys = new Set<string>()
 
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     if (req.method !== 'POST') {
@@ -141,15 +180,6 @@ export function createWebhookHandler(deps: WebhookDeps): (req: IncomingMessage, 
     }
 
     const now = getNow()
-    while (requestTimestamps.length > 0 && now - requestTimestamps[0]! >= 60_000) {
-      requestTimestamps.shift()
-    }
-    if (requestTimestamps.length >= rateLimit) {
-      sendJson(res, 429, { ok: false, error: 'rate limit exceeded' })
-      return
-    }
-    requestTimestamps.push(now)
-
     const rawTimestamp = singleHeader(req, 'x-timestamp')
     const tsMs = parseTimestampMs(rawTimestamp)
     if (tsMs === undefined || Math.abs(now - tsMs) > toleranceMs) {
@@ -167,7 +197,11 @@ export function createWebhookHandler(deps: WebhookDeps): (req: IncomingMessage, 
     try {
       const read = await readBoundedBody(req, maxBodyBytes)
       if (read === 'too-large') {
-        sendJson(res, 413, { ok: false, error: `payload exceeds ${maxBodyBytes} bytes` })
+        sendJson(res, 413, { ok: false, error: `payload exceeds ${maxBodyBytes} bytes` }, { connection: 'close' })
+        return
+      }
+      if (read === 'aborted') {
+        sendJson(res, 408, { ok: false, error: 'request aborted or timed out' }, { connection: 'close' })
         return
       }
       rawBody = read
@@ -185,6 +219,17 @@ export function createWebhookHandler(deps: WebhookDeps): (req: IncomingMessage, 
       sendJson(res, 401, { ok: false, error: 'invalid webhook credentials' })
       return
     }
+
+    // Rate limit only AFTER authentication succeeds so unauthenticated probes
+    // cannot exhaust authorized callers' rate limit budget.
+    while (requestTimestamps.length > 0 && now - requestTimestamps[0]! >= 60_000) {
+      requestTimestamps.shift()
+    }
+    if (requestTimestamps.length >= rateLimit) {
+      sendJson(res, 429, { ok: false, error: 'rate limit exceeded' })
+      return
+    }
+    requestTimestamps.push(now)
 
     let body: Record<string, unknown>
     try {
@@ -210,51 +255,71 @@ export function createWebhookHandler(deps: WebhookDeps): (req: IncomingMessage, 
       return
     }
 
-    if (router.hasIdempotencyKey(triggerId, idempotencyKey, now)) {
+    const scopedTriggerId = `webhook:${triggerId}`
+    const inflightKey = `${scopedTriggerId}\0${idempotencyKey}`
+    if (router.hasIdempotencyKey(scopedTriggerId, idempotencyKey, now) || inFlightKeys.has(inflightKey)) {
       sendJson(res, 200, { ok: true, deduplicated: true, triggerId })
       return
     }
 
-    // Never pass webhook body into shell/argv — keep it strictly as text payload data.
-    const eventText = typeof body.text === 'string' && body.text.trim().length > 0
-      ? body.text
-      : JSON.stringify(body)
-    const message = formatTriggerMessage({
-      triggerId,
-      source: 'webhook',
-      occurredAt: now,
-      body: eventText,
-      prompt: trigger.prompt,
-    })
+    // Reserve synchronously BEFORE await so concurrent identical requests cannot double-fire.
+    inFlightKeys.add(inflightKey)
+    try {
+      // Never pass webhook body into shell/argv — keep it strictly as text payload data.
+      const eventText = typeof body.text === 'string' && body.text.trim().length > 0
+        ? body.text
+        : JSON.stringify(body)
+      const message = formatTriggerMessage({
+        triggerId,
+        source: 'webhook',
+        occurredAt: now,
+        body: eventText,
+        prompt: trigger.prompt,
+      })
 
-    const result = await router.dispatch({
-      triggerId,
-      source: 'webhook',
-      target: trigger,
-      message,
-      cooldownMs: trigger.cooldownMs,
-      now,
-    })
+      let result: TriggerDispatchResult
+      try {
+        result = await router.dispatch({
+          triggerId: scopedTriggerId,
+          source: 'webhook',
+          target: trigger,
+          message,
+          cooldownMs: trigger.cooldownMs,
+          now,
+        })
+      } catch (error) {
+        debugLog('webhook: dispatch threw', { triggerId, message: String(error) })
+        sendJson(res, 500, { ok: false, error: 'internal server error', triggerId })
+        return
+      }
 
-    if (result.status === 'cooldown') {
-      sendJson(res, 429, { ok: false, error: 'cooldown active', triggerId })
-      return
-    }
-    if (result.status === 'ambiguous-router') {
-      sendJson(res, 409, { ok: false, error: 'ambiguous-router', triggerId, matches: result.matches })
-      return
-    }
-    if (result.status === 'no-router') {
-      sendJson(res, 503, { ok: false, error: 'no-router', triggerId })
-      return
-    }
-    if (result.status === 'misconfigured' || result.status === 'failed') {
-      sendJson(res, 500, { ok: false, error: result.error, triggerId })
-      return
-    }
+      if (result.status === 'cooldown') {
+        sendJson(res, 429, { ok: false, error: 'cooldown active', triggerId })
+        return
+      }
+      if (result.status === 'ambiguous-router') {
+        sendJson(res, 409, { ok: false, error: 'ambiguous-router', triggerId, matches: result.matches })
+        return
+      }
+      if (result.status === 'no-router') {
+        sendJson(res, 503, { ok: false, error: 'no-router', triggerId })
+        return
+      }
+      if (result.status === 'misconfigured' || result.status === 'failed') {
+        debugLog('webhook: dispatch error', { triggerId, status: result.status, error: result.error })
+        sendJson(res, 500, { ok: false, error: 'internal server error', triggerId })
+        return
+      }
 
-    await router.recordIdempotencyKey(triggerId, idempotencyKey, now)
-    sendJson(res, 202, { ok: true, status: result.status, triggerId })
+      try {
+        await router.recordIdempotencyKey(scopedTriggerId, idempotencyKey, now)
+      } catch (error) {
+        debugLog('webhook: idempotency persist threw', { triggerId, message: String(error) })
+      }
+      sendJson(res, 202, { ok: true, status: result.status, triggerId })
+    } finally {
+      inFlightKeys.delete(inflightKey)
+    }
   }
 }
 
@@ -265,6 +330,20 @@ interface WebServerLike {
     handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>
     auth: 'anonymous'
   }) => () => void
+}
+
+/** Resolve optional `webServer` safely across both Cordis 4.2 contexts and test fakes. */
+export function resolveWebServer(ctx: unknown): WebServerLike | undefined {
+  const carrier = ctx as { get?: (name: string) => unknown; webServer?: WebServerLike } | undefined
+  if (typeof carrier?.get === 'function') {
+    const viaGet = carrier.get('webServer') as WebServerLike | undefined
+    if (viaGet !== undefined) return viaGet
+  }
+  try {
+    return carrier?.webServer
+  } catch {
+    return undefined
+  }
 }
 
 /** Register `/api/dsh-agent-orchestrator/trigger` (`auth: 'anonymous'`) when webhook is enabled. */
@@ -278,10 +357,7 @@ export function registerWebhookRoute(ctx: Context, deps: WebhookDeps): () => voi
     debugLog('webhook: enabled without secret (fail-closed)')
   }
 
-  const server = (ctx as unknown as {
-    get?: (name: string) => unknown
-    webServer?: WebServerLike
-  }).get?.('webServer') as WebServerLike | undefined ?? (ctx as unknown as { webServer?: WebServerLike }).webServer
+  const server = resolveWebServer(ctx)
   if (typeof server?.register !== 'function') {
     debugLog('webhook: webServer unavailable; route not registered')
     return () => {}

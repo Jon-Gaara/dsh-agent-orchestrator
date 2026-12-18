@@ -245,12 +245,20 @@ export class TaskCoordinator {
       const targetTask = store.getTask(taskId)
       const target = routerRegistry.resolveTargetRouter(targetTask)
       const targetRouter = target.length > 0 ? target : undefined
+      const tier = classifyReportTier(report)
+      if (tier === 'P0') {
+        void this.deps.digestBuffer?.removeTask(taskId)
+      }
       if (
         this.deps.digestBuffer?.isQuietMode() === true
-        && classifyReportTier(report) === 'P1'
+        && tier === 'P1'
         && targetTask !== undefined
       ) {
-        await this.deps.digestBuffer.recordP1(targetTask, report, targetRouter)
+        try {
+          await this.deps.digestBuffer.recordP1(targetTask, report, targetRouter)
+        } catch (error) {
+          this.deps.onError?.(error)
+        }
       } else {
         await relay.notify(taskId, report, targetRouter, false)
       }

@@ -481,11 +481,20 @@ export class RouterWorkerPanel extends TypertRemoteService {
   }
 
   async setQuietMode(enabled: boolean | string): Promise<{ quietMode: boolean; flushedTasks: number }> {
-    const flag = enabled === true || enabled === '1' || enabled === 'true'
+    const validTrue = enabled === true || enabled === '1' || enabled === 'true'
+    const validFalse = enabled === false || enabled === '0' || enabled === 'false'
+    if (!validTrue && !validFalse) {
+      return { quietMode: this.deps.quietState?.()?.quietMode ?? false, flushedTasks: 0 }
+    }
     if (this.deps.onSetQuietMode === undefined) {
       return { quietMode: false, flushedTasks: 0 }
     }
-    return await this.deps.onSetQuietMode(flag)
+    try {
+      return await this.deps.onSetQuietMode(validTrue)
+    } catch (error) {
+      debugLog('remote: setQuietMode failed', { message: String(error) })
+      return { quietMode: this.deps.quietState?.()?.quietMode ?? false, flushedTasks: 0 }
+    }
   }
 
   async flushDigest(routerSessionId?: string): Promise<{ flushedRouters: number; flushedTasks: number; failedRouters: number }> {
@@ -495,7 +504,12 @@ export class RouterWorkerPanel extends TypertRemoteService {
     const clean = typeof routerSessionId === 'string' && routerSessionId.trim().length > 0
       ? routerSessionId.trim()
       : undefined
-    return await this.deps.onFlushDigest(clean)
+    try {
+      return await this.deps.onFlushDigest(clean)
+    } catch (error) {
+      debugLog('remote: flushDigest failed', { message: String(error) })
+      return { flushedRouters: 0, flushedTasks: 0, failedRouters: 1 }
+    }
   }
 }
 

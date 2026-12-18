@@ -117,6 +117,7 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
   // so it must never enter the snapshot (two panels would overwrite each other)
   // and it resets on reload.
   const [filter, setFilter] = R.useState<TaskFilter>('all')
+  const [flushingDigest, setFlushingDigest] = R.useState(false)
   // The id just copied, held long enough for the button to say so. A timer rather
   // than a poll: nothing on the Host side changes when the clipboard does.
   const [copiedId, setCopiedId] = R.useState<string | undefined>(undefined)
@@ -348,7 +349,20 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
       ? { onToggleQuiet: (on: boolean) => { refreshAfter(props.onToggleQuiet?.(on)) } }
       : {}),
     ...(props.onFlushDigest !== undefined
-      ? { onFlushDigest: () => { refreshAfter(props.onFlushDigest?.()) } }
+      ? {
+          flushingDigest,
+          onFlushDigest: () => {
+            if (flushingDigest) return
+            setFlushingDigest(true)
+            void Promise.resolve()
+              .then(() => props.onFlushDigest?.())
+              .catch(() => {})
+              .finally(() => {
+                setFlushingDigest(false)
+                refreshTaskFeed()
+              })
+          },
+        }
       : {}),
     copiedTaskId: copiedId,
     filter,

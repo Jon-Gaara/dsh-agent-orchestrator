@@ -300,7 +300,7 @@ export const createAgentClassifier = (deps: ClassifierDeps): AgentClassifier => 
     }
 
     const targetRole = preset === cfg.routerPreset ? 'router' : 'worker'
-    if (done.scopedForPreset !== undefined && done.scopedForPreset !== preset) {
+    if ((done.scopedForPreset !== undefined && done.scopedForPreset !== preset) || done.role === 'reviewer') {
       resetSessionClassification(done)
     }
     done.role = targetRole

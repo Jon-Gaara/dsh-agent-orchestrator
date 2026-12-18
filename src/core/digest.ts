@@ -12,16 +12,16 @@
  *   preserve the persisted bucket and schedule backoff retries.
  */
 import type { QuietConfig } from '../config.ts'
-import type { PanelTask, Report, Task } from '../types.ts'
+import type { Report, Task } from '../types.ts'
 import { debugLog } from './debug.ts'
 import { shortTitle, SHORT_TITLE_MAX } from './short-title.ts'
 import type { InjectableKv } from './store-domain.ts'
+export { classifyReportTier, isPanelTaskP0, type InterruptionTier } from './task-tier.ts'
 
 export const DIGEST_BUFFER_KEY = 'digest-buffer-v1'
 const DEFAULT_DIGEST_INTERVAL_MS = 1_800_000
 const DIGEST_BACKOFF_MS = [5_000, 30_000, 120_000, 300_000] as const
-
-export type InterruptionTier = 'P0' | 'P1' | 'none'
+const MAX_DIGEST_RETRIES = 10
 
 export interface DigestEntry {
   taskId: string
@@ -31,32 +31,6 @@ export interface DigestEntry {
   rounds: number
   lastProducedAt: number
   firstQueuedAt: number
-}
-
-/** Strict P0/P1 classification for a Worker Report. */
-export function classifyReportTier(report: Pick<Report, 'kind' | 'align' | 'attention'>): InterruptionTier {
-  if (report.kind === 'progress') return 'none'
-  if (report.kind === 'waiting' || report.kind === 'blocked' || report.kind === 'failed') return 'P0'
-  if (report.kind === 'ready') {
-    if (report.align?.actionNeeded?.required === true) return 'P0'
-    if (typeof report.attention?.question === 'string' && report.attention.question.trim().length > 0) return 'P0'
-    return 'P1'
-  }
-  return 'none'
-}
-
-/** Matching client-side P0 check for PanelTask snapshots (keeps Host & Client unified). */
-export function isPanelTaskP0(
-  task: Pick<PanelTask, 'state' | 'pendingApprovalTool' | 'pendingApprovals' | 'actionNeeded' | 'align' | 'attentionQuestion'>,
-): boolean {
-  if (task.state === 'stopped') return false
-  if (task.pendingApprovalTool !== undefined || (task.pendingApprovals?.length ?? 0) > 0) return true
-  if (task.state === 'waiting' || task.state === 'blocked' || task.state === 'failed') return true
-  if (task.state === 'ready') {
-    if (task.actionNeeded?.required === true || task.align?.actionNeeded?.required === true) return true
-    if (typeof task.attentionQuestion === 'string' && task.attentionQuestion.trim().length > 0) return true
-  }
-  return false
 }
 
 function formatDigestNotice(entries: readonly DigestEntry[]): string {
@@ -78,6 +52,7 @@ export class DigestBuffer {
   private quietMode: boolean
   private readonly buckets = new Map<string, DigestEntry[]>()
   private readonly retryTimers = new Map<string, { cancel: () => void; attempts: number }>()
+  private readonly flushingKeys = new Set<string>()
   private intervalStop: (() => void) | undefined
   private persistChain: Promise<void> = Promise.resolve()
   private disposed = false
@@ -244,25 +219,21 @@ export class DigestBuffer {
     if (changed) await this.persist()
   }
 
-  private scheduleRetry(routerKey: string): void {
-    if (this.disposed) return
-    const existing = this.retryTimers.get(routerKey)
-    if (existing !== undefined) return
+  private scheduleRetry(routerKey: string, nextAttempt: number): void {
+    if (this.disposed || nextAttempt >= MAX_DIGEST_RETRIES) return
+    if (this.retryTimers.has(routerKey)) return
     const schedule = this.deps.scheduleTimer
     if (typeof schedule !== 'function') return
-    const attempts = 0
-    const arm = (attempt: number): void => {
-      const delay = DIGEST_BACKOFF_MS[Math.min(attempt, DIGEST_BACKOFF_MS.length - 1)]!
-      const cancel = schedule(() => {
-        this.retryTimers.delete(routerKey)
-        void this.flushBucketKey(routerKey, attempt + 1)
-      }, delay)
-      this.retryTimers.set(routerKey, { cancel, attempts: attempt })
-    }
-    arm(attempts)
+    const delay = DIGEST_BACKOFF_MS[Math.min(Math.max(0, nextAttempt - 1), DIGEST_BACKOFF_MS.length - 1)]!
+    const cancel = schedule(() => {
+      this.retryTimers.delete(routerKey)
+      void this.flushBucketKey(routerKey, nextAttempt)
+    }, delay)
+    this.retryTimers.set(routerKey, { cancel, attempts: nextAttempt })
   }
 
   private async flushBucketKey(bucketKey: string, attempt = 0): Promise<number> {
+    if (this.flushingKeys.has(bucketKey)) return 0
     const entries = this.buckets.get(bucketKey)
     if (entries === undefined || entries.length === 0) return 0
 
@@ -271,11 +242,15 @@ export class DigestBuffer {
       return 0
     }
 
-    const snapshot = [...entries]
+    this.flushingKeys.add(bucketKey)
+    // Deep-copy entries BEFORE awaiting inject so concurrent recordP1 updates
+    // to the same task don't overwrite the delivered timestamp we filter against.
+    const snapshot = entries.map((e) => ({ ...e }))
     const notice = formatDigestNotice(snapshot)
     try {
       await this.deps.inject(targetRouter, notice)
     } catch (error) {
+      this.flushingKeys.delete(bucketKey)
       debugLog('digest: flush inject failed (preserving bucket)', {
         bucketKey,
         targetRouter,
@@ -284,18 +259,23 @@ export class DigestBuffer {
         message: String(error),
       })
       this.deps.onError?.(error)
-      this.scheduleRetry(bucketKey)
+      this.scheduleRetry(bucketKey, attempt + 1)
       return -1
     }
+    this.flushingKeys.delete(bucketKey)
 
     // Commit terminal dedup ONLY AFTER aggregated delivery succeeds, then drop
     // only the snapshot entries we actually delivered (preserving newer entries if arrived mid-flight).
-    for (const entry of snapshot) {
-      this.deps.markTerminalNotified(entry.taskId, 'ready')
-    }
     const current = this.buckets.get(bucketKey)
+    const deliveredTimes = new Map(snapshot.map((e) => [e.taskId, e.lastProducedAt]))
+    for (const entry of snapshot) {
+      const liveEntry = current?.find((e) => e.taskId === entry.taskId)
+      // Do NOT mark terminal dedup if a newer round arrived mid-flush.
+      if (liveEntry === undefined || liveEntry.lastProducedAt === entry.lastProducedAt) {
+        this.deps.markTerminalNotified(entry.taskId, 'ready')
+      }
+    }
     if (current !== undefined) {
-      const deliveredTimes = new Map(snapshot.map((e) => [e.taskId, e.lastProducedAt]))
       const remaining = current.filter((e) => deliveredTimes.get(e.taskId) !== e.lastProducedAt)
       if (remaining.length === 0) this.buckets.delete(bucketKey)
       else this.buckets.set(bucketKey, remaining)
@@ -313,10 +293,14 @@ export class DigestBuffer {
   async flushForRouter(routerSessionId: string): Promise<number> {
     if (!routerSessionId || !this.deps.isRouterActive(routerSessionId)) return 0
     let count = 0
+    let failed = false
     const specific = await this.flushBucketKey(routerSessionId)
     if (specific > 0) count += specific
+    else if (specific < 0) failed = true
     const unbound = await this.flushBucketKey('')
     if (unbound > 0) count += unbound
+    else if (unbound < 0) failed = true
+    if (failed && count === 0) return -1
     return count
   }
 

@@ -7,8 +7,10 @@
  *   are configured while `ctx.subprocess` is unavailable, logs a clear error
  *   and stays fail-closed disabled.
  * - `command` + `args` come strictly from static config (never shell-interpreted).
+ * - Clamps timer delays to Node's 32-bit safe ceiling (`<= 2_147_483_647` ms).
+ * - Tracks live `SubprocessHandle`s and terminates all children on `dispose()`.
  * - Silent short-circuit (0 LLM tokens) on `exitCode === 0` with empty stdout or
- *   unchanged SHA-256 stdout digest.
+ *   unchanged non-lossy SHA-256 stdout digest.
  * - Non-zero exit codes / timeouts record logs and never wake the LLM.
  */
 import { createHash } from 'node:crypto'
@@ -22,6 +24,7 @@ const STDOUT_MAX_BYTES = 16 * 1024
 const STDERR_MAX_BYTES = 4 * 1024
 const DEFAULT_TIMEOUT_MS = 30_000
 const CRON_TICK_MS = 30_000
+const MAX_TIMER_MS = 2_147_483_647
 
 const sha256Hex = (text: string): string =>
   createHash('sha256').update(text, 'utf8').digest('hex')
@@ -76,11 +79,13 @@ export function startScriptTriggers(deps: {
   const byId = new Map<string, ScriptTriggerConfig>()
   const inFlight = new Set<string>()
   const activeControllers = new Set<AbortController>()
+  const activeHandles = new Set<SubprocessHandle>()
   const disposers: Array<() => void> = []
   let disposed = false
 
   const makeInterval = deps.scheduleInterval ?? ((fn: () => void, ms: number) => {
-    const handle = setInterval(fn, ms)
+    const safeMs = Math.min(Math.max(1000, ms), MAX_TIMER_MS)
+    const handle = setInterval(fn, safeMs)
     return () => clearInterval(handle)
   })
 
@@ -101,13 +106,15 @@ export function startScriptTriggers(deps: {
     script: ScriptTriggerConfig,
     now = Date.now(),
   ): Promise<'skipped' | 'silent' | 'deduped' | 'delivered' | 'queued' | 'failed'> => {
+    const scopedId = `script:${script.id}`
     if (disposed || inFlight.has(script.id)) return 'skipped'
-    if (router.isInCooldown(script.id, script.cooldownMs ?? 0, now)) return 'skipped'
+    if (router.isInCooldown(scopedId, script.cooldownMs ?? 0, now)) return 'skipped'
 
     inFlight.add(script.id)
     const controller = new AbortController()
     activeControllers.add(controller)
-    const timeoutMs = script.timeoutMs ?? DEFAULT_TIMEOUT_MS
+    const rawTimeout = script.timeoutMs ?? DEFAULT_TIMEOUT_MS
+    const timeoutMs = Math.min(Math.max(500, rawTimeout), MAX_TIMER_MS)
     const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs)
     let handle: SubprocessHandle | undefined
 
@@ -115,6 +122,7 @@ export function startScriptTriggers(deps: {
       const executable = typeof subprocess.resolveExecutable === 'function'
         ? await subprocess.resolveExecutable(script.command, undefined, controller.signal)
         : script.command
+      if (disposed || controller.signal.aborted) return 'skipped'
       const cwd = (typeof script.cwd === 'string' && script.cwd.trim().length > 0)
         ? script.cwd.trim()
         : (typeof script.workspace === 'string' && script.workspace.trim().length > 0
@@ -132,11 +140,14 @@ export function startScriptTriggers(deps: {
         graceMs: 5_000,
         signal: controller.signal,
       })
+      activeHandles.add(handle)
 
       const outcome = await handle.done
-      const stdout = handle.collected.stdout?.readFrom(0).text ?? ''
+      const stdoutRead = handle.collected.stdout?.readFrom(0)
+      const stdout = stdoutRead?.text ?? ''
       const stderr = handle.collected.stderr?.readFrom(0).text ?? ''
 
+      if (disposed) return 'skipped'
       if (controller.signal.aborted || outcome.exitCode !== 0) {
         debugLog('triggers: script non-zero or aborted (silenced, LLM not woken)', {
           triggerId: script.id,
@@ -155,11 +166,14 @@ export function startScriptTriggers(deps: {
         return 'silent'
       }
 
-      const digest = sha256Hex(stdout)
-      if (router.getFingerprint(script.id) === digest) {
+      // Skip dedup comparison when stdout spilled beyond the 16 KiB tail so
+      // distinct changes past the head aren't erroneously collapsed.
+      const digest = stdoutRead?.lossy ? undefined : sha256Hex(stdout)
+      if (digest !== undefined && router.getFingerprint(scopedId) === digest) {
         return 'deduped'
       }
 
+      if (disposed) return 'skipped'
       const message = formatTriggerMessage({
         triggerId: script.id,
         source: 'script',
@@ -169,7 +183,7 @@ export function startScriptTriggers(deps: {
       })
 
       const dispatched = await router.dispatch({
-        triggerId: script.id,
+        triggerId: scopedId,
         source: 'script',
         target: script,
         message,
@@ -178,7 +192,7 @@ export function startScriptTriggers(deps: {
       })
 
       if (dispatched.status === 'delivered' || dispatched.status === 'queued') {
-        await router.recordFingerprint(script.id, digest, now)
+        if (digest !== undefined) await router.recordFingerprint(scopedId, digest, now)
         return dispatched.status
       }
 
@@ -196,16 +210,18 @@ export function startScriptTriggers(deps: {
     } finally {
       clearTimeout(timeoutHandle)
       activeControllers.delete(controller)
+      if (handle !== undefined) activeHandles.delete(handle)
       inFlight.delete(script.id)
     }
   }
 
-  // Register interval schedules cleanly.
-  for (const script of scripts) {
+  // Register interval schedules cleanly over validated `byId`.
+  for (const script of byId.values()) {
     if (typeof script.intervalMs === 'number' && Number.isFinite(script.intervalMs) && script.intervalMs >= 1000) {
+      const clampedMs = Math.min(script.intervalMs, MAX_TIMER_MS)
       disposers.push(makeInterval(() => {
         void runScript(script)
-      }, script.intervalMs))
+      }, clampedMs))
     }
   }
 
@@ -213,13 +229,16 @@ export function startScriptTriggers(deps: {
   if (cronSchedules.size > 0) {
     const checkCrons = (): void => {
       const nowDate = new Date()
+      const nowMs = nowDate.getTime()
       const minuteKey = localMinuteKey(nowDate)
       for (const [triggerId, schedule] of cronSchedules) {
         if (lastCronMinute.get(triggerId) === minuteKey) continue
         if (!matchesCron(schedule, nowDate)) continue
-        lastCronMinute.set(triggerId, minuteKey)
         const script = byId.get(triggerId)
-        if (script !== undefined) void runScript(script, nowDate.getTime())
+        if (script === undefined || inFlight.has(triggerId)) continue
+        if (router.isInCooldown(`script:${triggerId}`, script.cooldownMs ?? 0, nowMs)) continue
+        lastCronMinute.set(triggerId, minuteKey)
+        void runScript(script, nowMs)
       }
     }
     disposers.push(makeInterval(checkCrons, CRON_TICK_MS))
@@ -240,6 +259,10 @@ export function startScriptTriggers(deps: {
         try { controller.abort() } catch { /* ignore */ }
       }
       activeControllers.clear()
+      for (const handle of [...activeHandles]) {
+        try { handle.terminate() } catch { /* ignore */ }
+      }
+      activeHandles.clear()
     },
     active: true,
   }
