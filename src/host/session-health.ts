@@ -21,7 +21,7 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { debugLog } from '../core/debug.ts'
-import { getRememberedSessionHeader, readCachedProjections } from './session-index.ts'
+import { getRememberedSessionHeader, readCachedProjections, resolveSessionProjFile } from './session-index.ts'
 
 /** What the checker learned about one session. */
 export interface SessionHealth {
@@ -99,8 +99,8 @@ const readProjectionHealth = (
 
 const readFileHealth = (sessionId: string): SessionHealth => {
   try {
-    const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-    const file = join(home, 'storages', 'session_projcache', 'sessions', `${sessionId}.json`)
+    const file = resolveSessionProjFile(sessionId)
+    if (file === undefined) return { openable: false, reason: 'no-projection' }
     const parsed = JSON.parse(readFileSync(file, 'utf8')) as {
       record?: {
         rows?: {
@@ -127,9 +127,14 @@ const readHealth = (sessionId: string, ctx?: unknown): SessionHealth => {
   // A live Agent is definitionally openable: its cold projection may still say
   // blank/no-turns for a brand-new Worker, and trusting that would hide the
   // open button for a session the GUI can clearly show.
-  const liveAgent = (ctx as {
-    agents?: { get?: (sessionId: string) => { session?: unknown } | undefined }
-  } | undefined)?.agents?.get?.(sessionId)
+  let liveAgent: { session?: unknown } | undefined
+  try {
+    liveAgent = (ctx as {
+      agents?: { get?: (sessionId: string) => { session?: unknown } | undefined }
+    } | undefined)?.agents?.get?.(sessionId)
+  } catch (error) {
+    debugLog('session health: agents.get threw', { sessionId, message: String(error) })
+  }
   if (liveAgent?.session !== undefined) return { openable: true }
   if (ctx !== undefined) {
     const projection = readProjectionHealth(ctx, sessionId)

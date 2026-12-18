@@ -54,6 +54,9 @@ import { installApprovalBridge } from './host/approval-bridge.ts'
 import { createAgentClassifier } from './host/agent-classifier.ts'
 import { createRouterModelApplier } from './host/router-model.ts'
 import { recoverOnStartup } from './host/recovery.ts'
+import { JournalSink } from './host/journal.ts'
+import { ReviewManager } from './host/review-manager.ts'
+import { makeReviewReportTool } from './host/review-tools.ts'
 
 export const name = 'dsh-agent-orchestrator'
 
@@ -126,6 +129,10 @@ export interface Runtime {
    * be wrong: that value is the PROFILE directory.
    */
   workDirs: Map<string, string>
+  /** Markdown journal sink for terminal, decision, and approval events (v1.4). */
+  journal: JournalSink
+  /** Independent read-only final review manager (v1.4). */
+  reviewManager: ReviewManager
   /** Optional injectable persistence medium for tests. */
   kv?: InjectableKv
 }
@@ -190,6 +197,8 @@ export async function buildRuntime(
   const slots = new WorkerSlots(cfg.maxWorkers)
   const bridge = new SessionBridge(ctx)
   const routerRegistry = new RouterRegistry()
+  const journal = new JournalSink({ config: cfg.journal, onError: recordError })
+  const workDirs = new Map<string, string>()
   const runtime: Runtime = {
     store,
     slots,
@@ -216,7 +225,9 @@ export async function buildRuntime(
     },
     get selectedTaskId(): string | undefined { return routerRegistry.getSelectedTarget(routerRegistry.primaryRouterId()) },
     set selectedTaskId(taskId: string | undefined) { routerRegistry.setSelectedTarget(taskId) },
-    workDirs: new Map<string, string>(),
+    workDirs,
+    journal,
+    reviewManager: undefined as unknown as ReviewManager,
     turnReport: undefined as unknown as TurnReportWatch,
     kv,
   }
@@ -281,6 +292,18 @@ export async function buildRuntime(
   // The relay releases a Task's slot on a terminal report; it needs the manager
   // that owns the slot ledger.
   relay.attachWorkerManager?.(workerManager)
+  const reviewManager = new ReviewManager({
+    ctx,
+    store,
+    slots,
+    bridge,
+    config: cfg,
+    workDirs: runtime.workDirs,
+    onSlotReleased: () => { workerManager.notifySlotFree() },
+    routerSessionId: () => runtime.routerSessionId,
+    onError: recordError,
+  })
+  runtime.reviewManager = reviewManager
   // THE single writer for Task lifecycle changes. Every module that used to do
   // "record + state + slot + notify" by hand (the turn watcher, the tools, the
   // watchdog) now goes through this one, so no path can forget a step.
@@ -291,6 +314,8 @@ export async function buildRuntime(
     relay,
     turnReportWatch: runtime.turnReport,
     wake: (taskId) => { slots.enqueueWake(taskId) },
+    journal,
+    reviewManager,
     onError: recordError,
   })
   // The Watchdog is constructed EXACTLY ONCE, here. `apply` starts its sweep
@@ -352,6 +377,7 @@ export async function apply(
   const isSessionOpenable = createSessionHealthChecker(ctx)
 
   const routerDeps: ToolDeps = {
+    ctx,
     store,
     slots,
     bridge,
@@ -390,7 +416,11 @@ export async function apply(
     pendingApprovalDetailsFor,
     getApprovalPreview,
     answerApproval,
-  } = installApprovalBridge(ctx, store)
+  } = installApprovalBridge(ctx, store, {
+    onSettled: (event) => {
+      runtime.journal.recordApproval(event)
+    },
+  })
   // IMPORTANT #7: handed-back messages that arrive before Router
   // identification are queued (never dropped) and flushed once the session is
   // known. Declared BEFORE `workerDeps` (whose `onSlowPath` closes over it).
@@ -403,51 +433,78 @@ export async function apply(
    * another Router's message to the wrong model.
    */
   const slowPathQueue: Array<{ content: string; sourceRef: string; targetRouterSessionId?: string }> = []
+  const flushingSlowPath = new Set<object>()
+  const slowPathTimer = fiberTimer(ctx)
+  let cancelSlowPathRetry: (() => void) | undefined
+  const scheduleSlowPathRetry = (routerId: string): void => {
+    if (!routerId || slowPathTimer === undefined || cancelSlowPathRetry !== undefined) return
+    cancelSlowPathRetry = slowPathTimer(() => {
+      cancelSlowPathRetry = undefined
+      if (slowPathQueue.length === 0) return
+      flushSlowPathFor(routerId)
+    }, 5_000)
+  }
   /**
    * Deliver the backlog addressed to ONE Router (and unbound entries).
+   * Only removes an entry once `inject` resolves so failed injections stay queued.
    *
    * @param routerSessionId - the Router that just became available.
    */
   const flushSlowPathFor = (routerSessionId: string): void => {
     if (!routerSessionId) return
-    const keep: typeof slowPathQueue = []
-    for (const entry of slowPathQueue) {
+    for (const entry of [...slowPathQueue]) {
+      if (flushingSlowPath.has(entry)) continue
       const target = entry.targetRouterSessionId
-      if (target !== undefined && target !== routerSessionId) {
-        keep.push(entry)
-        continue
-      }
+      if (target !== undefined && target !== routerSessionId) continue
+      flushingSlowPath.add(entry)
       void bridge
         .inject(routerSessionId, JSON.stringify({ type: 'slow-path', sourceRef: entry.sourceRef, content: entry.content }))
-        .catch(recordError)
+        .then(() => {
+          const idx = slowPathQueue.indexOf(entry)
+          if (idx !== -1) slowPathQueue.splice(idx, 1)
+        })
+        .catch((error: unknown) => {
+          recordError(error)
+          scheduleSlowPathRetry(routerSessionId)
+        })
+        .finally(() => {
+          flushingSlowPath.delete(entry)
+        })
     }
-    slowPathQueue.length = 0
-    slowPathQueue.push(...keep)
   }
   /** Drain anything addressed to the most recent Router (compatibility helper). */
   const flushSlowPath = (): void => { flushSlowPathFor(runtime.routerSessionId) }
   const workerDeps: ToolDeps = {
     ...routerDeps,
     onSlowPath: (content, sourceRef) => {
-      // The requeued message goes to the Router session, which is where the
-      // model authors `router_route` items. It is never attached back to the
-      // origin task (router_route refuses that with handbackOrigin). Before
-      // the Router session is identified the message is QUEUED (mirroring
-      // ReportRelay's "do not consume the dedup key" behaviour) instead of
-      // dropped, and every inject is observed so a bridge throw (empty id /
-      // whitespace / host refusal) is surfaced.
-      const sessionId = runtime.routerSessionId
-      if (!sessionId) {
+      // Resolve the owning Task's Router from the store (since `sourceRef` is the
+      // handed-back `inputId`), falling back to `runtime.routerSessionId`.
+      const owningTask = store.listTasks().find((t) => t.inputs.some((i) => i.id === sourceRef))
+      const targetRouterSessionId = owningTask !== undefined
+        ? runtime.routerRegistry.resolveTargetRouter(owningTask)
+        : runtime.routerSessionId
+      if (!targetRouterSessionId) {
         // Bounded: a Router that is never identified must not let a queue of
-      // handed-back messages grow without limit. The oldest are dropped — a
-      // stale message is worth less than unbounded memory.
-      slowPathQueue.push({ content, sourceRef, ...(runtime.routerSessionId ? { targetRouterSessionId: runtime.routerSessionId } : {}) })
-      if (slowPathQueue.length > SLOW_PATH_LIMIT) slowPathQueue.shift()
+        // handed-back messages grow without limit.
+        const pinnedRouter = typeof owningTask?.routerSessionId === 'string' && owningTask.routerSessionId.length > 0
+          ? owningTask.routerSessionId
+          : undefined
+        slowPathQueue.push({
+          content,
+          sourceRef,
+          ...(pinnedRouter !== undefined ? { targetRouterSessionId: pinnedRouter } : {}),
+        })
+        if (slowPathQueue.length > SLOW_PATH_LIMIT) slowPathQueue.shift()
         return
       }
       void bridge
-        .inject(sessionId, JSON.stringify({ type: 'slow-path', sourceRef, content }))
-        .catch(recordError)
+        .inject(targetRouterSessionId, JSON.stringify({ type: 'slow-path', sourceRef, content }))
+        .catch((error: unknown) => {
+          slowPathQueue.push({ content, sourceRef, targetRouterSessionId })
+          if (slowPathQueue.length > SLOW_PATH_LIMIT) slowPathQueue.shift()
+          recordError(error)
+          scheduleSlowPathRetry(targetRouterSessionId)
+        })
     },
   }
 
@@ -536,6 +593,7 @@ export async function apply(
     pendingApprovalDetails: pendingApprovalDetailsFor,
     viewApprovalPreview: getApprovalPreview,
     answerApproval,
+    onStartReview: (taskId) => runtime.reviewManager.startReview(taskId, { trigger: 'manual' }),
       })
       debugLog('remote: routerWorkerPanel registered')
       // The HTTP route is what the browser actually uses (see panel-route.ts).
@@ -556,6 +614,7 @@ export async function apply(
         selectedTaskId: () => runtime.selectedTaskId,
         selectedTargets: () => runtime.routerRegistry.snapshotSelectedTargets(),
         answerApproval,
+        onStartReview: (taskId) => runtime.reviewManager.startReview(taskId, { trigger: 'manual' }),
       })
       return () => {
         try { dispose() } finally { disposeRoute() }
@@ -570,8 +629,8 @@ export async function apply(
   // Remote method, so a refresh here would be redundant — the notification is
   // a hint, not the data path.
   ctx.effect(() => workerManager.onSlotFree(() => {
-    // The panel pulls `snapshot()` through its Remote method itself; the
-    // discarded local snapshot (IMPORTANT #8) is gone — nothing to build here.
+    // Drain any pending reviews waiting on a free Worker slot.
+    runtime.reviewManager.drain()
   }))
 
   /**
@@ -637,6 +696,10 @@ export async function apply(
         // every later message fall through to the Router — which created a new
         // task each time while the panel still showed a target.
         if (result === 'fan-out' || result === 'stopped') runtime.routerRegistry.setSelectedTarget(undefined, sessionId)
+        // If Fast Path did NOT deliver (e.g. Task became terminal between preview
+        // and delivery), release `messageId` so the Router still sees the user's
+        // message instead of silently dropping it.
+        if (result !== 'fan-out' && messageId) consumedInbox.delete(messageId)
       })
       .catch((error: unknown) => {
         // The delivery failed, so the message reached NEITHER the Worker NOR
@@ -718,6 +781,7 @@ export async function apply(
   // Host has already announced the Agent (see the retry block below).
   // Classification lives in `host/agent-classifier.ts`: every rule about what a
   // session IS, what it may do, and which retries are safe lives there.
+  const reviewToolDef = makeReviewReportTool(runtime.reviewManager)
   const classifier = createAgentClassifier({
     ctx,
     store,
@@ -726,9 +790,22 @@ export async function apply(
     relay: runtime.relay,
     workDirs: runtime.workDirs,
     flushSlowPathFor,
+    review: {
+      getSession: (id) => runtime.reviewManager.getSession(id),
+      toolDef: reviewToolDef,
+      onScopeFailed: (sessionId, reason) => {
+        runtime.reviewManager.recordScopeFailure(sessionId, reason)
+      },
+    },
     onError: recordError,
   })
   const { classifyFromAgent } = classifier
+  const agentsOf = (ctx as unknown as { agents?: { get?: (id: string) => unknown } }).agents
+  runtime.reviewManager.setScopeVerifier((sessionId) => classifier.isReviewerScoped(sessionId))
+  runtime.reviewManager.setOnSessionRegistered((sessionId, liveAgent) => {
+    const live = liveAgent ?? agentsOf?.get?.(sessionId)
+    if (live !== undefined) classifyFromAgent(live)
+  })
   const routerModel = await createRouterModelApplier({
     ctx,
     cfg,
@@ -796,7 +873,7 @@ export async function apply(
   // carries no Agent object, so resolve one through `agents.get` — the commit
   // can legitimately arrive for an already-disposed session, which then has
   // nothing to classify (the next trigger covers the live case).
-  const agentsOf = (ctx as unknown as { agents?: { get?: (id: string) => unknown } }).agents
+  // `agentsOf` is already bound above for both `reviewManager` and `agent-preset/selected`.
   ;(ctx as unknown as {
     on: (event: string, listener: (...args: unknown[]) => void) => () => void
   }).on('agent-preset/selected', (sessionId: unknown, agentPreset: unknown) => {
@@ -830,6 +907,7 @@ export async function apply(
     if (id.length === 0) return
     try {
       runtime.turnReport.onTurnStopping(id)
+      runtime.reviewManager.onTurnStopping(id)
     } catch (error) {
       debugLog('turn-report: threw', { sessionId: id, message: String(error) })
       recordError(error)
@@ -847,6 +925,17 @@ export async function apply(
   ctx.on('agent/pre-step', async (payload, next) => {
     const p = payload as { agent?: { session?: { id?: unknown } } } | undefined
     classifyFromAgent(p?.agent)
+    const preStepSessionId = String(p?.agent?.session?.id ?? '')
+    if (
+      preStepSessionId.length > 0
+      && runtime.reviewManager.getSession(preStepSessionId) !== undefined
+      && !classifier.isReviewerScoped(preStepSessionId)
+    ) {
+      debugLog('review: rejecting pre-step because read-only allowlist is not enforced', {
+        sessionId: preStepSessionId,
+      })
+      return { kind: 'reject' }
+    }
     if (cfg.routerModelTier) {
       await routerModel.maybeApply(p?.agent)
     }
@@ -888,13 +977,22 @@ export async function apply(
    */
   // Startup recovery lives in `host/recovery.ts`: relink sessions the restart
   // orphaned, then block anything still `running` that cannot be confirmed.
-  await recoverOnStartup({ ctx, store, bridge, onError: recordError })
+  await recoverOnStartup({
+    ctx,
+    store,
+    bridge,
+    reviewManager: runtime.reviewManager,
+    onError: recordError,
+  })
 
   // Release the relay's pending deliveries when the plugin unloads. The timers
   // belong to this fiber and die with it, but the QUEUE would otherwise keep
   // entries (and their closures) alive across a reload.
   ctx.effect(() => () => {
+    cancelSlowPathRetry?.()
+    cancelSlowPathRetry = undefined
     runtime.relay.dispose()
+    runtime.reviewManager.dispose()
     // Module-level health/header caches survive a plugin reload otherwise.
     forgetAllSessionHealth()
     forgetRememberedSessionHeaders()

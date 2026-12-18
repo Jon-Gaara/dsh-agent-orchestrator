@@ -21,6 +21,7 @@ import type { RouteItem, RouteResult, HandbackResult } from '../core/routing.ts'
 import type { TaskStore } from '../core/store.ts'
 import { routeDecision, handback as handbackDecision, handbackOrigin } from '../core/routing.ts'
 import type { RouterRegistry } from './router-registry.ts'
+import type { JournalSinkLike } from './journal.ts'
 import { debugLog } from '../core/debug.ts'
 
 /** Which path brought a follow-up in; decides how a slot is borrowed. */
@@ -44,6 +45,8 @@ export interface TaskCoordinatorDeps {
     launch: (taskId: string) => Promise<void>
     /** Deliver into an existing session, borrowing a slot if the Worker had none. */
     deliverRevived: (taskId: string, content: string, via: AttachPath) => Promise<'delivered' | 'queued'>
+    /** Queue follow-up text when a relaunch had to wait behind a full pool. */
+    queuePendingDelivery?: (taskId: string, content: string, via?: AttachPath) => void
     stop: (taskId: string, by: string) => void
     /** Release the Task's slot; idempotent. */
     complete: (taskId: string) => void
@@ -60,6 +63,13 @@ export interface TaskCoordinatorDeps {
   turnReportWatch?: { reset: (taskId: string) => void }
   /** Wakes a Task that is queued behind a full pool. */
   wake?: (taskId: string) => void
+  /** Optional Markdown journal sink for terminal and decision records. */
+  journal?: JournalSinkLike
+  /** Optional independent review manager for stale/cancel invalidation and auto-triggering. */
+  reviewManager?: {
+    invalidateForTask: (taskId: string, targetState: 'stale' | 'cancelled', reason?: string) => void
+    maybeAutoStart: (taskId: string) => void
+  }
   onError?: (error: unknown) => void
 }
 
@@ -122,8 +132,10 @@ export class TaskCoordinator {
       return { attached: false, reason: 'handback origin: cannot re-attach to the originating task' }
     }
 
-    // A Task that finished will finish again: its terminal keys and its
-    // give-up counter are both stale now.
+    const wasWaiting = task.state === 'waiting'
+    // A Task that finished will finish again: its terminal keys, give-up
+    // counter, and any prior review are all stale now.
+    this.deps.reviewManager?.invalidateForTask(params.taskId, 'stale')
     this.deps.relay.clearTerminalDedup(params.taskId)
     this.deps.turnReportWatch?.reset(params.taskId)
 
@@ -136,10 +148,18 @@ export class TaskCoordinator {
       }
     }
     // ONE Input for this message, whatever path brought it.
-    store.addInput(params.taskId, 'fan-out', content)
+    const input = store.addInput(params.taskId, 'fan-out', content)
 
     const delivery = await this.deliver(params.taskId, content, params.via)
     if (params.routerSessionId !== undefined) routerRegistry.touch(params.routerSessionId)
+    if (wasWaiting) {
+      this.deps.journal?.recordDecision({
+        taskId: params.taskId,
+        inputId: input.id,
+        content,
+        at: input.deliveredAt,
+      })
+    }
     return { attached: true, delivery }
   }
 
@@ -152,21 +172,33 @@ export class TaskCoordinator {
    * @returns 'delivered', or 'queued' when the pool is full.
    */
   private async deliver(taskId: string, content: string, via: AttachPath): Promise<'delivered' | 'queued'> {
-    const { workerManager } = this.deps
+    const { workerManager, store } = this.deps
     try {
       return await workerManager.deliverRevived(taskId, content, via)
     } catch (error) {
-      // No live session at all: start one. The Input is already recorded, so the
-      // message survives being queued behind a full pool.
+      // No live session at all: launch a fresh Worker session, then deliver or
+      // queue the follow-up message so `content` is never silently dropped.
       this.deps.onError?.(error)
       try {
         await workerManager.launch(taskId)
       } catch (launchError) {
         this.deps.onError?.(launchError)
+        workerManager.queuePendingDelivery?.(taskId, content, via)
         this.deps.wake?.(taskId)
         return 'queued'
       }
-      return 'delivered'
+      const task = store.getTask(taskId)
+      const hasLiveSession = task?.assignments.some((a) => a.workerSessionId && a.state !== 'ended') ?? false
+      if (hasLiveSession) {
+        try {
+          return await workerManager.deliverRevived(taskId, content, via)
+        } catch (retryError) {
+          this.deps.onError?.(retryError)
+        }
+      }
+      workerManager.queuePendingDelivery?.(taskId, content, via)
+      this.deps.wake?.(taskId)
+      return 'queued'
     }
   }
 
@@ -190,11 +222,23 @@ export class TaskCoordinator {
       // Idempotent, and EVERY terminal report needs it: a Task that ends without
       // releasing its slot strands the pool (three of them deadlock maxWorkers).
       workerManager.complete(taskId)
+      const currentTask = store.getTask(taskId)
+      if (currentTask !== undefined) {
+        this.deps.journal?.recordTerminal({
+          task: currentTask,
+          kind: report.kind as 'ready' | 'blocked' | 'failed',
+          report,
+          at: report.producedAt,
+        })
+      }
     }
     // `progress` is an internal note (spec §9.2): recorded, never announced.
     if (report.kind !== 'progress') {
       const target = routerRegistry.resolveTargetRouter(store.getTask(taskId))
       await relay.notify(taskId, report, target.length > 0 ? target : undefined, false)
+    }
+    if (report.kind === 'ready') {
+      this.deps.reviewManager?.maybeAutoStart(taskId)
     }
   }
 
@@ -206,12 +250,24 @@ export class TaskCoordinator {
    */
   stop(taskId: string, by: 'human' | 'router'): void {
     const { workerManager, relay, routerRegistry } = this.deps
+    const wasTerminal = this.deps.store.isTerminal(taskId)
+    this.deps.reviewManager?.invalidateForTask(taskId, 'cancelled')
     workerManager.stop(taskId, by)
     this.deps.turnReportWatch?.reset(taskId)
     // A stopped Task will never report, so retries for it must go.
     relay.cancelPending(taskId)
     // A selection pointing at a stopped Task would be a dead highlight.
     routerRegistry.clearSelectedTaskIfMatches(taskId)
+    if (!wasTerminal) {
+      const stoppedTask = this.deps.store.getTask(taskId)
+      if (stoppedTask !== undefined && stoppedTask.state === 'stopped') {
+        this.deps.journal?.recordTerminal({
+          task: stoppedTask,
+          kind: 'stopped',
+          at: stoppedTask.ended?.at ?? Date.now(),
+        })
+      }
+    }
   }
 
   /**

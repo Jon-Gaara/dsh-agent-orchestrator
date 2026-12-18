@@ -14,25 +14,70 @@
  * ignored allow list, because the link never existed on the only pass that ran.
  */
 import type { Context } from '@deepseek-ai/cordis'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { PluginConfig } from '../config.ts'
 import type { TaskStore } from '../core/store.ts'
 import type { RouterRegistry } from './router-registry.ts'
 import type { ReportRelay } from './report-relay.ts'
 import type { ToolRegistryLike } from './tool-path-guard.ts'
 import { guardFileTools } from './tool-path-guard.ts'
-import { registerRouterPrompt, registerWorkerPrompt } from './prompts.ts'
+import { registerReviewerPrompt, registerRouterPrompt, registerWorkerPrompt } from './prompts.ts'
 import { debugLog } from '../core/debug.ts'
 
 /** Tools each role must not see. */
 export const ROUTER_TOOLS = ['router_route', 'router_read', 'router_reply'] as const
 export const WORKER_TOOLS = ['worker_ack', 'worker_report', 'worker_handback'] as const
+export const DEFAULT_REVIEW_ALLOW_LIST = ['read', 'glob', 'grep', 'read_image'] as const
+const REVIEW_FORBIDDEN_TOOLS = new Set<string>([
+  ...ROUTER_TOOLS,
+  ...WORKER_TOOLS,
+  'review_report',
+  'write',
+  'edit',
+  'apply_patch',
+  'bash',
+  'pwsh',
+  'delete',
+  'move',
+  'copy',
+  'mkdir',
+])
 
 /** What one session has already had done to it. */
 interface Classified {
+  role?: 'router' | 'worker' | 'reviewer'
   scoped?: boolean
+  scopedForPreset?: string
   prompted?: boolean
   pathGuarded?: boolean
   listed?: boolean
+  reviewToolRegistered?: boolean
+  scopedDisposer?: () => void
+  promptDisposer?: () => void
+  allowDisposer?: () => void
+  reviewToolDisposer?: () => void
+  pathGuardDisposers?: Array<() => void>
+}
+
+const resetSessionClassification = (done: Classified): void => {
+  try { done.scopedDisposer?.() } catch { /* ignore */ }
+  try { done.promptDisposer?.() } catch { /* ignore */ }
+  try { done.allowDisposer?.() } catch { /* ignore */ }
+  try { done.reviewToolDisposer?.() } catch { /* ignore */ }
+  for (const dispose of done.pathGuardDisposers ?? []) {
+    try { dispose() } catch { /* ignore */ }
+  }
+  delete done.scopedDisposer
+  delete done.promptDisposer
+  delete done.allowDisposer
+  delete done.reviewToolDisposer
+  delete done.pathGuardDisposers
+  done.scoped = false
+  done.scopedForPreset = undefined
+  done.prompted = false
+  done.listed = false
+  done.pathGuarded = false
+  done.reviewToolRegistered = false
 }
 
 /** Everything the classifier reaches outside itself. */
@@ -47,6 +92,17 @@ export interface ClassifierDeps {
   workDirs: Map<string, string>
   /** Deliver queued handed-back messages now that a Router exists. */
   flushSlowPathFor: (sessionId: string) => void
+  /** Independent read-only review session lookup and scoped `review_report` tool. */
+  review?: {
+    getSession: (sessionId: string) => {
+      taskId: string
+      runId: string
+      taskDir?: string
+      workspaceRoot?: string
+    } | undefined
+    toolDef: ToolDefinition
+    onScopeFailed?: (sessionId: string, reason: string) => void
+  }
   /** Report a failure that should reach the Host console. */
   onError: (error: unknown) => void
 }
@@ -55,6 +111,8 @@ export interface ClassifierDeps {
 export interface AgentClassifier {
   /** Classify from an Agent object (the shape every host event carries). */
   classifyFromAgent: (agent: unknown, presetHint?: string) => void
+  /** Whether a review session has successfully enforced strict allow-only read-only tool scoping. */
+  isReviewerScoped: (sessionId: string) => boolean
   /**
    * Forget what was done for a session that has gone away.
    *
@@ -74,7 +132,7 @@ export interface AgentClassifier {
  * @returns the entry point every host listener calls.
  */
 export const createAgentClassifier = (deps: ClassifierDeps): AgentClassifier => {
-  const { ctx, store, cfg, registry, relay, workDirs, flushSlowPathFor, onError } = deps
+  const { ctx, store, cfg, registry, relay, workDirs, flushSlowPathFor, review, onError } = deps
   const classified = new Map<string, Classified>()
   let routerWarned = false
 
@@ -145,11 +203,107 @@ export const createAgentClassifier = (deps: ClassifierDeps): AgentClassifier => 
       registry.unregister(sessionId)
     }
 
+    const done = classified.get(sessionId) ?? {}
     if (preset !== cfg.routerPreset && preset !== cfg.workerPreset) {
+      if (done.role !== undefined) {
+        resetSessionClassification(done)
+        classified.delete(sessionId)
+      }
       debugLog('classify: preset not ours', { sessionId, preset })
       return
     }
-    const done = classified.get(sessionId) ?? {}
+
+    // 0. Independent read-only Reviewer branch (uses `workerPreset` for session
+    //    creation, identified via `reviewSessions` rather than `task.assignments`).
+    const reviewInfo = preset === cfg.workerPreset ? review?.getSession(sessionId) : undefined
+    if (reviewInfo !== undefined && review !== undefined) {
+      if (done.role === 'worker' || done.role === 'router') {
+        // Unwind any prior Router/Worker restrictions, prompts, allowLists, and path guards.
+        resetSessionClassification(done)
+      }
+      done.role = 'reviewer'
+      done.scopedForPreset = preset
+      const agentTools = (agent.ctx as unknown as {
+        tools?: { restrict?: (f: unknown) => unknown; register?: (d: unknown) => unknown }
+      }).tools
+      if (!done.reviewToolRegistered && typeof agentTools?.register === 'function') {
+        try {
+          const disposer = agentTools.register(review.toolDef)
+          if (typeof disposer === 'function') done.reviewToolDisposer = disposer as () => void
+          done.reviewToolRegistered = true
+        } catch (error) {
+          debugLog('classify: review tool registration threw', { sessionId, message: String(error) })
+          onError(error)
+        }
+      }
+      if (!done.scoped) {
+        if (typeof agentTools?.restrict !== 'function') {
+          const reason = 'cannot enforce read-only allowlist: agent tools.restrict is unavailable'
+          debugLog('classify: reviewer scope failed closed', { sessionId, taskId: reviewInfo.taskId, reason })
+          classified.set(sessionId, done)
+          review.onScopeFailed?.(sessionId, reason)
+          return
+        }
+        const configuredAllow = cfg.review?.toolAllowList !== undefined && cfg.review.toolAllowList.length > 0
+          ? cfg.review.toolAllowList
+          : [...DEFAULT_REVIEW_ALLOW_LIST]
+        const sanitized = [...new Set(configuredAllow)].filter((tool) => !REVIEW_FORBIDDEN_TOOLS.has(tool))
+        const candidateAllow = sanitized.length > 0 ? sanitized : [...DEFAULT_REVIEW_ALLOW_LIST]
+        const globalTools = (ctx as unknown as { tools?: ToolRegistryLike }).tools
+        let effectiveAllow = candidateAllow
+        if (typeof globalTools?.get === 'function') {
+          effectiveAllow = candidateAllow.filter((tool) => globalTools.get?.(tool) !== undefined)
+          if (effectiveAllow.length === 0) {
+            effectiveAllow = DEFAULT_REVIEW_ALLOW_LIST.filter((tool) => globalTools.get?.(tool) !== undefined)
+          }
+        }
+        if (effectiveAllow.length === 0) {
+          const reason = 'cannot enforce read-only allowlist: no read-only tools are available in registry'
+          debugLog('classify: reviewer scope failed closed', { sessionId, taskId: reviewInfo.taskId, reason })
+          classified.set(sessionId, done)
+          review.onScopeFailed?.(sessionId, reason)
+          return
+        }
+        try {
+          const disposer = agentTools.restrict({ allow: effectiveAllow })
+          if (typeof disposer === 'function') done.scopedDisposer = disposer as () => void
+          done.scoped = true
+          debugLog('classify: reviewer scoped', { sessionId, taskId: reviewInfo.taskId, allow: effectiveAllow })
+        } catch (error) {
+          const reason = `cannot enforce read-only allowlist: ${String(error)}`
+          debugLog('classify: reviewer restrict threw (fail closed)', { sessionId, message: String(error) })
+          onError(error)
+          classified.set(sessionId, done)
+          review.onScopeFailed?.(sessionId, reason)
+          return
+        }
+      }
+      if (!done.prompted) {
+        const agentPrompt = (agent.ctx as unknown as { systemPrompt?: { section?: (s: unknown) => unknown } }).systemPrompt
+        if (typeof agentPrompt?.section === 'function') {
+          try {
+            done.promptDisposer = registerReviewerPrompt({ systemPrompt: agentPrompt }, cfg, {
+              taskId: reviewInfo.taskId,
+              taskDir: reviewInfo.taskDir,
+              workspaceRoot: reviewInfo.workspaceRoot,
+            })
+            done.prompted = true
+            debugLog('classify: reviewer prompt registered', { sessionId, taskId: reviewInfo.taskId })
+          } catch (error) {
+            debugLog('classify: reviewer prompt threw', { sessionId, message: String(error) })
+            onError(error)
+          }
+        }
+      }
+      classified.set(sessionId, done)
+      return
+    }
+
+    const targetRole = preset === cfg.routerPreset ? 'router' : 'worker'
+    if (done.scopedForPreset !== undefined && done.scopedForPreset !== preset) {
+      resetSessionClassification(done)
+    }
+    done.role = targetRole
 
     // 1. EVERY router-preset session is a Router.
     //
@@ -183,7 +337,7 @@ export const createAgentClassifier = (deps: ClassifierDeps): AgentClassifier => 
     // 2. Tool scoping. `restrict` resolves its scope from the CONTEXT the tools
     //    service is read through, so it must be the AGENT's own scoped context —
     //    a plugin-global read is rejected ("requires a scoped context").
-    if (!done.scoped) {
+    if (done.scopedForPreset !== preset) {
       const agentTools = (agent.ctx as unknown as {
         tools?: { restrict?: (f: unknown) => unknown; register?: (d: unknown) => unknown }
       }).tools
@@ -195,8 +349,10 @@ export const createAgentClassifier = (deps: ClassifierDeps): AgentClassifier => 
           // The preset mask ONLY. The per-task allow list is applied below: it
           // needs the Task link, which does not exist yet when `agent/created`
           // fires during Session creation.
-          agentTools.restrict({ deny })
+          const disposer = agentTools.restrict({ deny })
+          if (typeof disposer === 'function') done.scopedDisposer = disposer as () => void
           done.scoped = true
+          done.scopedForPreset = preset
           debugLog('classify: scoped', { sessionId, preset, deny })
         } catch (error) {
           // A preset whose agent context exposes no scope (or an already-torn-down
@@ -225,7 +381,8 @@ export const createAgentClassifier = (deps: ClassifierDeps): AgentClassifier => 
         if (allow !== undefined && allow.length > 0) {
           try {
             // `restrict` intersects, so this narrows the preset mask further.
-            workerTools.restrict({ allow })
+            const allowDispose = workerTools.restrict({ allow })
+            if (typeof allowDispose === 'function') done.allowDisposer = allowDispose as () => void
             done.listed = true
             debugLog('classify: allow list applied', { sessionId, allow })
           } catch (error) {
@@ -237,17 +394,20 @@ export const createAgentClassifier = (deps: ClassifierDeps): AgentClassifier => 
         const workDir = workerTaskDirectory(sessionId)
         if (workDir !== undefined) {
           let guarded = 0
+          const disposers: Array<() => void> = []
           for (const definition of guardFileTools(
             (ctx as unknown as { tools?: ToolRegistryLike }).tools,
             workDir,
           )) {
             try {
-              workerTools.register(definition)
+              const d = workerTools.register(definition)
+              if (typeof d === 'function') disposers.push(d as () => void)
               guarded++
             } catch (error) {
               debugLog('classify: path guard registration failed', { sessionId, message: String(error) })
             }
           }
+          done.pathGuardDisposers = disposers
           done.pathGuarded = true
           debugLog('classify: file paths guarded', { sessionId, workDir, guarded })
         }
@@ -262,8 +422,9 @@ export const createAgentClassifier = (deps: ClassifierDeps): AgentClassifier => 
       const agentPrompt = (agent.ctx as unknown as { systemPrompt?: { section?: (s: unknown) => unknown } }).systemPrompt
       if (typeof agentPrompt?.section === 'function') {
         try {
-          if (preset === cfg.routerPreset) registerRouterPrompt({ systemPrompt: agentPrompt })
-          else registerWorkerPrompt({ systemPrompt: agentPrompt }, cfg)
+          done.promptDisposer = preset === cfg.routerPreset
+            ? registerRouterPrompt({ systemPrompt: agentPrompt })
+            : registerWorkerPrompt({ systemPrompt: agentPrompt }, cfg)
           done.prompted = true
           debugLog('classify: prompt registered', { sessionId, preset })
         } catch (error) {
@@ -291,6 +452,10 @@ export const createAgentClassifier = (deps: ClassifierDeps): AgentClassifier => 
 
   return {
     classifyFromAgent,
+    isReviewerScoped: (sessionId: string): boolean => {
+      const done = classified.get(sessionId)
+      return done?.role === 'reviewer' && done.scoped === true
+    },
     forget: (sessionId: string) => { classified.delete(sessionId) },
   }
 }

@@ -71,7 +71,13 @@ export const setNotificationsEnabled = async (on: boolean): Promise<Notification
   }
   if (typeof window === 'undefined' || typeof window.Notification !== 'function') return 'unsupported'
   let permission = window.Notification.permission
-  if (permission === 'default') permission = await window.Notification.requestPermission()
+  if (permission === 'default') {
+    try {
+      permission = await window.Notification.requestPermission()
+    } catch {
+      return 'blocked'
+    }
+  }
   if (permission !== 'granted') return 'blocked'
   try {
     window.localStorage.setItem(STORAGE_KEY, '1')

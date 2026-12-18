@@ -36,4 +36,45 @@ describe('Config', () => {
     expect(c.roleMap.planner.modelTier).toBe('reasoning-xl')
     expect(c.routerModelTier).toBe('router-fast')
   })
+  it('provides safe defaults and validation for journal and review config (v1.4)', () => {
+    const defaults = Config({})
+    expect(defaults.journal).toEqual({
+      enabled: false,
+      dir: '',
+      filePattern: 'dsh-orchestrator-YYYY-MM-DD.md',
+      recordEvents: ['terminal', 'decision'],
+    })
+    expect(defaults.review).toEqual({
+      autoForTypes: [],
+      requireHeterogeneous: true,
+      toolAllowList: ['read', 'glob', 'grep', 'read_image'],
+      promptFragment: '',
+      slotPolicy: 'queue',
+      timeoutMs: 1_800_000,
+    })
+
+    const custom = Config({
+      journal: {
+        enabled: true,
+        dir: 'E:/notes/journal',
+        filePattern: 'ops-YYYY-MM-DD.md',
+        recordEvents: ['terminal', 'decision', 'approval'],
+      },
+      review: {
+        autoForTypes: ['code'],
+        modelTier: 'reviewer',
+        requireHeterogeneous: false,
+        toolAllowList: ['read', 'grep'],
+        promptFragment: 'Check edge cases',
+        slotPolicy: 'skip-if-busy',
+        timeoutMs: 60_000,
+      },
+    })
+    expect(custom.journal?.enabled).toBe(true)
+    expect(custom.journal?.recordEvents).toEqual(['terminal', 'decision', 'approval'])
+    expect(custom.review?.autoForTypes).toEqual(['code'])
+    expect(custom.review?.slotPolicy).toBe('skip-if-busy')
+    expect(custom.review?.timeoutMs).toBe(60_000)
+    expect(() => Config({ review: { timeoutMs: 500 } })).toThrow()
+  })
 })

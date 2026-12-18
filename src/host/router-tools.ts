@@ -35,6 +35,7 @@ import type { Report } from '../types.ts'
 import { anyObject, jsonOutput, parse, renderJson } from './tool-kit.ts'
 
 export interface ToolDeps {
+  ctx?: unknown
   store: TaskStore
   slots: WorkerSlots
   bridge: SessionBridge
@@ -316,16 +317,21 @@ export function makeRouterTools(deps: ToolDeps): { defs: ToolDefinition[] } {
             results.push({ sourceRef: routed.sourceRef ?? '', kind: routed.kind, refused: true, reason: 'sourceRef is required for routing' })
             continue
           }
-          const attached = await deps.coordinator.attach({
-            taskId: routed.targetTaskId ?? '',
-            content: routed.request ?? routed.title ?? '',
-            sourceRef: routed.sourceRef,
-            via: 'slow-path',
-            routerSessionId: ownerId,
-          })
-          results.push(attached.attached
-            ? { sourceRef: routed.sourceRef, kind: routed.kind, decision: 'attached', taskId: routed.targetTaskId, delivery: attached.delivery }
-            : { sourceRef: routed.sourceRef, kind: routed.kind, refused: true, reason: attached.reason ?? 'attach failed' })
+          try {
+            const attached = await deps.coordinator.attach({
+              taskId: routed.targetTaskId ?? '',
+              content: routed.request ?? routed.title ?? '',
+              sourceRef: routed.sourceRef,
+              via: 'slow-path',
+              routerSessionId: ownerId,
+            })
+            results.push(attached.attached
+              ? { sourceRef: routed.sourceRef, kind: routed.kind, decision: 'attached', taskId: routed.targetTaskId, delivery: attached.delivery }
+              : { sourceRef: routed.sourceRef, kind: routed.kind, refused: true, reason: attached.reason ?? 'attach failed' })
+          } catch (error) {
+            deps.onError?.(error)
+            results.push({ sourceRef: routed.sourceRef, kind: routed.kind, refused: true, reason: String(error) })
+          }
           continue
         }
         // routeDecision never throws on a bad item; a single refused item does
@@ -511,14 +517,19 @@ export async function handleFastPath(
   // Task reports again.
   if (deps.coordinator !== undefined) {
     const sourceRef = parseReference(text) ?? taskId
-    const attached = await deps.coordinator.attach({
-      taskId, content: text, sourceRef, via: 'fast-path',
-      ...(routerSessionId === undefined ? {} : { routerSessionId }),
-    })
-    // The Disposition is what makes a later `accept` for the same sourceRef
-    // idempotent; the coordinator already wrote the Input.
-    if (attached.attached) deps.store.upsertDisposition(sourceRef, 'fan-out', taskId)
-    return attached.attached ? 'fan-out' : 'stopped'
+    try {
+      const attached = await deps.coordinator.attach({
+        taskId, content: text, sourceRef, via: 'fast-path',
+        ...(routerSessionId === undefined ? {} : { routerSessionId }),
+      })
+      // The Disposition is what makes a later `accept` for the same sourceRef
+      // idempotent; the coordinator already wrote the Input.
+      if (attached.attached) deps.store.upsertDisposition(sourceRef, 'fan-out', taskId)
+      return attached.attached ? 'fan-out' : 'stopped'
+    } catch (error) {
+      deps.onError?.(error)
+      return 'slow'
+    }
   }
   const hasLiveSession = (): boolean => {
     const task = deps.store.getTask(taskId)

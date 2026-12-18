@@ -14,9 +14,11 @@ const WRITE_FIELD_MAX = 1200
 const GENERIC_STRING_SCAN_MAX = 16_000
 
 const SENSITIVE_KEY_RE =
-  /token|secret|password|passwd|apikey|api_key|authorization|cookie|credential|private_key/i
+  /token|secret|password|passwd|apikey|api[-_]?key|authorization|cookie|credential|private[-_]?key/i
 
 const BEARER_RE = /\bBearer\s+(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[^\s"']+)/gi
+const AUTH_HEADER_RE = /\b(Authorization|X-Api-Key|X-Auth-Token)\s*:\s*(?:(Basic|Token|Bearer|Digest|AWS4-HMAC-SHA256|Negotiate|NTLM)\s+)?(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|(?:[A-Za-z0-9_.-]+=(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[^\s"',;]+)(?:,\s*)?)+|[^\s"']+)/gi
+const JSON_AUTH_FIELD_RE = /"(Authorization|X-Api-Key|X-Auth-Token)"\s*:\s*"(?:\\.|[^"])*"/gi
 const CLI_FLAG_RE =
   /(--(?:token|password|passwd|secret|api[-_]?key))(?:=|\s+)(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[^\s"']+)/gi
 const URL_QUERY_RE = /([?&](?:token|key|secret|sig|access_token|api_key|apikey)=)[^&\s"'`]+/gi
@@ -31,6 +33,9 @@ const INTERESTING_KEYS = [
 /** Redact known credential patterns inside a single leaf string. */
 export function redactString(input: string): string {
   return input
+    .replace(JSON_AUTH_FIELD_RE, '"$1":"***"')
+    .replace(AUTH_HEADER_RE, (_m, header: string, scheme?: string) =>
+      scheme ? `${header}: ${scheme} ***` : `${header}: ***`)
     .replace(BEARER_RE, 'Bearer ***')
     .replace(CLI_FLAG_RE, '$1=***')
     .replace(URL_QUERY_RE, '$1***')
@@ -145,21 +150,16 @@ const shrinkWriteBodies = (toolName: string, value: unknown): unknown => {
   return out
 }
 
-/**
- * Build a bounded (<= 4,000 chars) formatted parameter preview from already-redacted arguments.
- * Does NOT re-run regexes over serialized JSON so JSON structure remains intact.
- */
-export function formatToolPreview(toolName: string, redactedArgs: unknown): string {
-  if (redactedArgs === undefined) return ''
-  const shrunk = shrinkWriteBodies(toolName, redactedArgs)
+const formatPreparedPreview = (prepared: unknown): string => {
+  if (prepared === undefined) return ''
   let formatted: string
-  if (typeof shrunk === 'string') {
-    formatted = shrunk
+  if (typeof prepared === 'string') {
+    formatted = prepared
   } else {
     try {
-      formatted = JSON.stringify(shrunk, null, 2) ?? ''
+      formatted = JSON.stringify(prepared, null, 2) ?? ''
     } catch {
-      formatted = String(shrunk)
+      formatted = String(prepared)
     }
   }
   if (formatted.length <= PREVIEW_MAX) return formatted
@@ -168,8 +168,18 @@ export function formatToolPreview(toolName: string, redactedArgs: unknown): stri
 }
 
 /**
+ * Build a bounded (<= 4,000 chars) formatted parameter preview from already-redacted arguments.
+ * Does NOT re-run regexes over serialized JSON so JSON structure remains intact.
+ */
+export function formatToolPreview(toolName: string, redactedArgs: unknown): string {
+  if (redactedArgs === undefined) return ''
+  return formatPreparedPreview(shrinkWriteBodies(toolName, redactedArgs))
+}
+
+/**
  * Produce both the redacted single-line summary and bounded full preview
- * from raw tool arguments. Shrinks large write/edit bodies BEFORE redacting.
+ * from raw tool arguments. Shrinks large write/edit bodies BEFORE redacting,
+ * only once (preserving exact total char counts).
  */
 export function buildApprovalPreview(
   toolName: string,
@@ -179,6 +189,6 @@ export function buildApprovalPreview(
   const redacted = redactValue(shrunk)
   return {
     summary: summarizeToolArgs(toolName, redacted),
-    preview: formatToolPreview(toolName, redacted),
+    preview: formatPreparedPreview(redacted),
   }
 }

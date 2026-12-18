@@ -282,6 +282,7 @@ export const PANEL_CSS = `/*
 }
 
 .dsrw-task {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -317,8 +318,8 @@ export const PANEL_CSS = `/*
   /* The colour is set per state below. A literal fallback follows every token
      because a token that is absent in the active theme would otherwise leave
      the dot transparent — which is exactly how it looked (an invisible dot). */
-  // A TOKEN first: the literal was the reason the dot ignored the theme. It
-  // remains only as the last-resort fallback inside the var().
+  /* A TOKEN first: the literal was the reason the dot ignored the theme. It
+     remains only as the last-resort fallback inside the var(). */
   background: var(--dsw-alias-label-secondary, #94a3b8);
 }
 
@@ -661,10 +662,10 @@ export const PANEL_CSS = `/*
 }
 
 .dsrw-rail-running { background: var(--dsw-alias-brand-primary, currentColor); }
-.dsrw-rail-waiting { background: var(--dsw-alias-status-warning, #d9930d); }
-.dsrw-rail-blocked { background: var(--dsw-alias-status-warning, #d9930d); }
-.dsrw-rail-failed  { background: var(--dsw-alias-status-danger, #d93a3a); }
-.dsrw-rail-ready   { background: var(--dsw-alias-status-success, #2f9e44); }
+.dsrw-rail-waiting { background: var(--dsw-alias-state-warn-primary, #d9930d); }
+.dsrw-rail-blocked { background: var(--dsw-alias-state-warn-primary, #d9930d); }
+.dsrw-rail-failed  { background: var(--dsw-alias-state-error-primary, #d93a3a); }
+.dsrw-rail-ready   { background: var(--dsw-alias-state-success-primary, #2f9e44); }
 .dsrw-rail-stopped { background: var(--dsw-alias-border-l2, color-mix(in srgb, currentColor 25%, transparent)); }
 .dsrw-rail-pending { background: transparent; }
 
@@ -753,8 +754,8 @@ export const PANEL_CSS = `/*
   margin-top: 8px;
   padding: 7px 9px;
   border-radius: 7px;
-  border: 1px solid color-mix(in srgb, var(--dsw-alias-status-warning, #d9930d) 32%, transparent);
-  background: color-mix(in srgb, var(--dsw-alias-status-warning, #d9930d) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d9930d) 32%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d9930d) 10%, transparent);
 }
 
 .dsrw-approval-row {
@@ -784,7 +785,7 @@ export const PANEL_CSS = `/*
   flex-direction: column;
   gap: 4px;
   padding-top: 4px;
-  border-top: 1px solid color-mix(in srgb, var(--dsw-alias-status-warning, #d9930d) 24%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d9930d) 24%, transparent);
 }
 
 .dsrw-approval-preview-code {
@@ -861,7 +862,7 @@ export const PANEL_CSS = `/*
 
 .dsrw-approval-icon {
   display: inline-flex;
-  color: var(--dsw-alias-status-warning, #d9930d);
+  color: var(--dsw-alias-state-warn-primary, #d9930d);
   flex: none;
 }
 
@@ -909,13 +910,13 @@ export const PANEL_CSS = `/*
 }
 
 .dsrw-btn-reject {
-  border-color: color-mix(in srgb, var(--dsw-alias-status-danger, #d93a3a) 55%, transparent);
-  color: var(--dsw-alias-status-danger, #d93a3a);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #d93a3a) 55%, transparent);
+  color: var(--dsw-alias-state-error-primary, #d93a3a);
   background: transparent;
 }
 
 .dsrw-btn-reject:hover:not([disabled]) {
-  background: color-mix(in srgb, var(--dsw-alias-status-danger, #d93a3a) 10%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #d93a3a) 10%, transparent);
 }
 
 /* ---- attention (waiting) banner ---- */
@@ -1029,8 +1030,8 @@ export const PANEL_CSS = `/*
 
 /* Ending a Task is the heavier choice, so it sits apart and reads red on hover. */
 .dsrw-actions-right .dsrw-action:hover {
-  color: var(--dsw-alias-status-danger, #d93a3a);
-  border-color: color-mix(in srgb, var(--dsw-alias-status-danger, #d93a3a) 35%, transparent);
+  color: var(--dsw-alias-state-error-primary, #d93a3a);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #d93a3a) 35%, transparent);
 }
 /* ---- polish pass ---- */
 
@@ -1073,7 +1074,7 @@ export const PANEL_CSS = `/*
 
 /* A row that needs a person is legible as such before reading anything. */
 .dsrw-task-needs-human {
-  border-color: color-mix(in srgb, var(--dsw-alias-status-warning, #d9930d) 42%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d9930d) 42%, transparent);
 }
 
 /* The armed row is the one the next message goes to; it should read as chosen,
@@ -1171,5 +1172,106 @@ export const PANEL_CSS = `/*
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+/* Independent read-only final review card section (v1.4). */
+.dsrw-review {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: color-mix(in srgb, currentColor 3%, transparent);
+  font-size: 12px;
+}
+
+.dsrw-review-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.dsrw-review-label {
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.dsrw-review-model {
+  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, currentColor);
+}
+
+.dsrw-badge-review-passed,
+.dsrw-review-hetero {
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary, #22c55e) 14%, transparent);
+  color: var(--dsw-alias-state-success-primary, #16a34a);
+}
+
+.dsrw-badge-review-issues,
+.dsrw-review-warn {
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #f59e0b) 16%, transparent);
+  color: var(--dsw-alias-state-warn-primary, #d97706);
+}
+
+.dsrw-badge-review-failed {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #ef4444) 15%, transparent);
+  color: var(--dsw-alias-state-error-primary, #dc2626);
+}
+
+.dsrw-badge-review-running,
+.dsrw-badge-review-pending {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, currentColor) 14%, transparent);
+  color: var(--dsw-alias-brand-primary, currentColor);
+}
+
+.dsrw-badge-review-cancelled,
+.dsrw-badge-review-stale {
+  opacity: 0.7;
+}
+
+.dsrw-review-error {
+  color: var(--dsw-alias-state-error-primary, #dc2626);
+  font-size: 11.5px;
+}
+
+.dsrw-review-summary {
+  color: var(--dsw-alias-label-secondary, currentColor);
+  line-height: 1.45;
+}
+
+.dsrw-review-findings {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dsrw-review-finding {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: baseline;
+  font-size: 11.5px;
+}
+
+.dsrw-review-sev {
+  font-weight: 600;
+}
+
+.dsrw-review-loc {
+  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+.dsrw-review-ev {
+  flex-basis: 100%;
+  font-size: 11px;
+  opacity: 0.8;
+  padding-left: 4px;
 }
 `

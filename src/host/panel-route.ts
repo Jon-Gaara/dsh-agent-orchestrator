@@ -20,7 +20,7 @@
  * its own Remote would use it directly.
  */
 import type { Context } from '@deepseek-ai/cordis'
-import { makeSnapshot } from './remote.ts'
+import { isWorkerSessionOpenable, makeSnapshot } from './remote.ts'
 import type { RemoteDeps } from './remote.ts'
 import { debugLog } from '../core/debug.ts'
 
@@ -30,7 +30,7 @@ export const PANEL_ROUTE_PATH = '/api/dsh-agent-orchestrator/panel'
 /** Actions that change Host state; they are accepted only over POST. */
 const WRITE_ACTIONS = new Set([
   'selectTarget', 'stopTask', 'openWorker', 'markSessionBroken',
-  'deleteTask', 'answerApproval', 'pruneUnopenable',
+  'deleteTask', 'answerApproval', 'pruneUnopenable', 'startReview',
 ])
 
 /** JSON response helper (Content-Type must be explicit for `res.json()`). */
@@ -128,12 +128,18 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
         }
         case 'stopTask': {
           const taskId = arg('taskId')
-          deps.onStopTask?.(taskId)
+          if (taskId.length === 0) return json(400, { error: 'taskId is required' })
+          if (deps.store.getTask(taskId) === undefined) return json(404, { error: 'task not found' })
+          if (deps.onStopTask === undefined) return json(501, { error: 'stop handler unavailable' })
+          deps.onStopTask(taskId)
           return json(200, { stopped: taskId })
         }
         case 'openWorker': {
           const taskId = arg('taskId')
-          deps.onOpenWorker?.(taskId)
+          if (taskId.length === 0) return json(400, { error: 'taskId is required' })
+          if (deps.store.getTask(taskId) === undefined) return json(404, { error: 'task not found' })
+          if (deps.onOpenWorker === undefined) return json(501, { error: 'open worker handler unavailable' })
+          deps.onOpenWorker(taskId)
           return json(200, { opened: taskId })
         }
         case 'markSessionBroken': {
@@ -178,6 +184,26 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
           }
           return json(200, { deleted: taskId })
         }
+        case 'startReview': {
+          const taskId = arg('taskId')
+          if (taskId.length === 0) return json(400, { error: 'taskId is required' })
+          if (deps.onStartReview === undefined) {
+            return json(501, { error: 'review manager unavailable' })
+          }
+          const result = await deps.onStartReview(taskId)
+          if (!result.started) {
+            return json(result.status ?? 409, {
+              started: false,
+              reason: result.reason ?? 'cannot start review',
+            })
+          }
+          return json(200, {
+            started: true,
+            taskId,
+            ...(result.runId !== undefined ? { runId: result.runId } : {}),
+            ...(result.state !== undefined ? { state: result.state } : {}),
+          })
+        }
         case 'answerApproval': {
           const taskId = arg('taskId')
           const decision = arg('decision')
@@ -186,7 +212,10 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
           if (taskId.length === 0 || (decision !== 'allow' && decision !== 'deny')) {
             return json(400, { error: 'taskId and decision=allow|deny are required' })
           }
-          const answered = deps.answerApproval?.(taskId, decision, approvalId) === true
+          if (deps.answerApproval === undefined) {
+            return json(501, { error: 'approval handler unavailable' })
+          }
+          const answered = deps.answerApproval(taskId, decision, approvalId) === true
           return answered
             ? json(200, { taskId, decision, ...(approvalId ? { approvalId } : {}) })
             // 409: the request is gone (decided in the conversation UI, or the
@@ -211,11 +240,7 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
           let removed = 0
           const skipped: string[] = []
           for (const task of deps.store.listTasks()) {
-            const sessionId = task.assignments[0]?.workerSessionId
-            const openable = storedSessions === undefined || sessionId === undefined
-              ? true
-              : storedSessions.has(sessionId)
-            if (openable) continue
+            if (isWorkerSessionOpenable(task, storedSessions, deps.sessionOpenable)) continue
             try {
               deps.store.removeTask(task.id)
               removed++
@@ -231,7 +256,7 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
       }
     } catch (error) {
       debugLog('route: action threw', { action, message: String(error) })
-      return json(500, { error: String(error) })
+      return json(500, { error: 'internal server error' })
     }
   }
 

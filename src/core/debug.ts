@@ -13,16 +13,67 @@
  *
  * `DSH_ORCHESTRATOR_DEBUG=0` disables it; a non-empty value is the file path.
  */
-import { appendFile, mkdirSync, writeFile } from 'node:fs'
+import { appendFile, mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 const CAP_BYTES = 1 << 20
+const MAX_PENDING_WRITES = 256
 
 /** Bytes written since the last rotation (an estimate; no statSync per line). */
 let written = 0
+let ensuredDir: string | undefined
+let pendingWrites = 0
+let writeQueue: Promise<void> = Promise.resolve()
 
 const NL = '\n'
+
+const normalizeForLog = (value: unknown, ancestors: Set<object>): unknown => {
+  if (value === null) return null
+  switch (typeof value) {
+    case 'string':
+    case 'number':
+    case 'boolean':
+      return value
+    case 'bigint':
+      return value.toString()
+    case 'undefined':
+    case 'function':
+    case 'symbol':
+      return undefined
+    default:
+      break
+  }
+  const obj = value as object
+  if (ancestors.has(obj)) return '[Circular]'
+  ancestors.add(obj)
+  try {
+    if (Array.isArray(obj)) {
+      return obj.map((item) => normalizeForLog(item, ancestors) ?? null)
+    }
+    if (obj instanceof Error) {
+      return { name: obj.name, message: obj.message }
+    }
+    if (obj instanceof Date) {
+      return obj.toISOString()
+    }
+    const out: Record<string, unknown> = {}
+    for (const key of Object.keys(obj)) {
+      try {
+        const normalized = normalizeForLog((obj as Record<string, unknown>)[key], ancestors)
+        if (normalized !== undefined) out[key] = normalized
+      } catch {
+        out[key] = '[Unreadable]'
+      }
+    }
+    return out
+  } finally {
+    ancestors.delete(obj)
+  }
+}
+
+const safeStringify = (data: Record<string, unknown>): string =>
+  JSON.stringify(normalizeForLog(data, new Set<object>())) ?? '{}'
 
 /**
  * Append one diagnostic line.
@@ -33,26 +84,36 @@ const NL = '\n'
 export function debugLog(message: string, data?: Record<string, unknown>): void {
   const setting = process.env.DSH_ORCHESTRATOR_DEBUG ?? ''
   if (setting === '0' || setting === 'false') return
-  const target = setting.length > 0
-    ? setting
-    : join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'orchestrator-debug.log')
-  const detail = data === undefined ? '' : ` ${JSON.stringify(data)}`
-  const line = `${new Date().toISOString()} ${message}${detail}${NL}`
+  if (pendingWrites >= MAX_PENDING_WRITES) return
   try {
-    mkdirSync(dirname(target), { recursive: true })
-    // ASYNC append: this runs on event paths (every `session/event`, every
-    // classification). A synchronous append there blocks the loop for a disk
-    // write per event — the one real performance cost in this plugin.
-    appendFile(target, line, () => {})
-    // Rotation without a statSync per line: track the bytes we write and only
-    // consult the filesystem when the estimate crosses the cap.
-    written += line.length
-    if (written > CAP_BYTES) {
-      written = 0
-      // Truncate asynchronously too; the newest lines are what matters.
-      writeFile(target, '', () => {})
-    }
+    const target = setting.length > 0
+      ? setting
+      : join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'orchestrator-debug.log')
+    const dir = dirname(target)
+    const detail = data === undefined ? '' : ` ${safeStringify(data)}`
+    const line = `${new Date().toISOString()} ${message}${detail}${NL}`
+    const bytes = Buffer.byteLength(line, 'utf8')
+    pendingWrites++
+    writeQueue = writeQueue.then(async () => {
+      try {
+        if (ensuredDir !== dir) {
+          await mkdir(dir, { recursive: true })
+          ensuredDir = dir
+        }
+        await appendFile(target, line)
+        written += bytes
+        if (written > CAP_BYTES) {
+          written = 0
+          await writeFile(target, '')
+        }
+      } catch {
+        ensuredDir = undefined
+        // Diagnostics are best-effort; a failed write must stay invisible.
+      } finally {
+        pendingWrites = Math.max(0, pendingWrites - 1)
+      }
+    })
   } catch {
-    // Diagnostics are best-effort; a failed write must stay invisible.
+    // Diagnostics are best-effort; serialization/path failures must never throw.
   }
 }

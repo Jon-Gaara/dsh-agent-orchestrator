@@ -65,6 +65,29 @@ export interface ModelTierConfig {
   model: string
   reasoningEffort?: string
 }
+
+export type JournalEventKind = 'terminal' | 'decision' | 'approval'
+
+export interface JournalConfig {
+  enabled: boolean
+  dir: string
+  filePattern?: string
+  recordEvents?: JournalEventKind[]
+}
+
+export type ReviewSlotPolicy = 'queue' | 'skip-if-busy'
+
+export interface ReviewConfig {
+  autoForTypes?: string[]
+  modelTier?: string
+  requireHeterogeneous?: boolean
+  toolAllowList?: string[]
+  promptFragment?: string
+  slotPolicy?: ReviewSlotPolicy
+  /** Maximum runtime (ms) before a running review is cancelled and its slot released. Default 1_800_000 (30 min). */
+  timeoutMs?: number
+}
+
 export interface PluginConfig {
   maxWorkers: number
   routerPreset: string
@@ -85,6 +108,8 @@ export interface PluginConfig {
   retry: RetryConfig
   watchdog: WatchdogSettings
   relay: RelaySettings
+  journal?: JournalConfig
+  review?: ReviewConfig
 }
 
 const roleMapSchema = Schema.dict(Schema.object({
@@ -133,6 +158,33 @@ const configSchema = Schema.object({
     delaysMs: Schema.array(Schema.number()).default([1000, 5000, 30000, 300000]),
     maxAttempts: Schema.number().min(1).default(10),
   }).default({ enabled: true, delaysMs: [1000, 5000, 30000, 300000], maxAttempts: 10 }),
+  journal: Schema.object({
+    enabled: Schema.boolean().default(false),
+    dir: Schema.string().default(''),
+    filePattern: Schema.string().default('dsh-orchestrator-YYYY-MM-DD.md'),
+    recordEvents: Schema.array(Schema.union(['terminal', 'decision', 'approval'])).default(['terminal', 'decision']),
+  }).default({
+    enabled: false,
+    dir: '',
+    filePattern: 'dsh-orchestrator-YYYY-MM-DD.md',
+    recordEvents: ['terminal', 'decision'],
+  }),
+  review: Schema.object({
+    autoForTypes: Schema.array(Schema.string()).default([]),
+    modelTier: Schema.string(),
+    requireHeterogeneous: Schema.boolean().default(true),
+    toolAllowList: Schema.array(Schema.string()).default(['read', 'glob', 'grep', 'read_image']),
+    promptFragment: Schema.string().default(''),
+    slotPolicy: Schema.union(['queue', 'skip-if-busy']).default('queue'),
+    timeoutMs: Schema.number().min(1000).default(1_800_000),
+  }).default({
+    autoForTypes: [],
+    requireHeterogeneous: true,
+    toolAllowList: ['read', 'glob', 'grep', 'read_image'],
+    promptFragment: '',
+    slotPolicy: 'queue',
+    timeoutMs: 1_800_000,
+  }),
 })
 
 // The annotation is deliberate: `Schema.object()` returns

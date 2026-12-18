@@ -111,6 +111,7 @@ interface PendingDelivery {
   message: string
   /** Delivery attempts made so far (0 before the first try). */
   attempts: number
+  inFlight?: boolean
   cancelTimer?: () => void
   /**
    * Which Router this one belongs to.
@@ -199,6 +200,7 @@ export class ReportRelay {
     for (const key of [...this.notified]) {
       if (key.startsWith(prefix)) this.notified.delete(key)
     }
+    this.cancelPending(taskId)
   }
   private sessionId(): string {
     return typeof this.routerSessionId === 'function' ? this.routerSessionId() : this.routerSessionId
@@ -364,10 +366,9 @@ export class ReportRelay {
 
   /** One delivery attempt plus its retry scheduling. */
   private async attempt(delivery: PendingDelivery): Promise<void> {
-    // A superseded delivery (its key was re-queued, or it already settled) must
-    // not deliver: that is exactly how one milestone became two notifications.
+    // Only the active queued entry may run, and never two attempts concurrently.
     const current = this.pending.get(delivery.key)
-    if (current !== undefined && current !== delivery) return
+    if (current !== delivery || delivery.inFlight) return
     const sessionId = delivery.targetRouterSessionId ?? this.sessionId()
     if (sessionId.length === 0) {
       // The Router is not identified yet. This is NOT a failure and must not
@@ -379,6 +380,7 @@ export class ReportRelay {
       return
     }
 
+    delivery.inFlight = true
     delivery.attempts++
     try {
       await this.bridge.inject(sessionId, delivery.message)
@@ -392,6 +394,8 @@ export class ReportRelay {
         message: String(error),
       })
       this.scheduleRetry(delivery)
+    } finally {
+      delivery.inFlight = false
     }
   }
 
@@ -399,8 +403,10 @@ export class ReportRelay {
   private settle(delivery: PendingDelivery): void {
     delivery.cancelTimer?.()
     delivery.cancelTimer = undefined
-    // Only remove OUR entry: a newer delivery may hold the same key.
-    if (this.pending.get(delivery.key) === delivery) this.pending.delete(delivery.key)
+    // If forgetTask / cancelPending (or a newer delivery) already removed or
+    // replaced this entry while `inject` was in flight, do NOT re-record `notified`.
+    if (this.pending.get(delivery.key) !== delivery) return
+    this.pending.delete(delivery.key)
     if (TERMINAL_KINDS.includes(delivery.kind)) this.rememberNotified(delivery.key)
   }
 

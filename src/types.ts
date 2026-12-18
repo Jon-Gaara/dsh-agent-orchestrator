@@ -66,6 +66,59 @@ export interface Assignment {
   id: string; taskId: string; workerSessionId?: string
   state: 'pending' | 'running' | 'ended'
   startedAt?: number; endedAt?: number
+  /** Recorded actual model selection of the main Worker (used for heterogeneous review checks). */
+  workerModel?: ReviewModelInfo
+}
+
+export type ReviewFindingSeverity = 'critical' | 'major' | 'minor' | 'nit'
+
+export interface ReviewFinding {
+  severity: ReviewFindingSeverity
+  /** File path (<= 260 chars). */
+  file?: string
+  line?: number
+  /** Concise description (<= 200 chars). */
+  summary: string
+  /** Supporting evidence (<= 400 chars). */
+  evidence?: string
+}
+
+export interface ReviewModelInfo {
+  provider: string
+  model: string
+}
+
+export interface ReviewReport {
+  runId: string
+  verdict: 'passed' | 'issues'
+  /** Review summary (<= 600 chars). */
+  summary: string
+  /** Findings list (at most 20 items). */
+  findings: ReviewFinding[]
+  /** Fields truncated due to length/count limits. */
+  trimmedFields?: string[]
+  /** Filled by Host from actual reviewer session model record (never trusted from model args). */
+  model?: ReviewModelInfo
+  /** Computed by Host by comparing reviewer model vs main Worker provider/model. */
+  heterogeneous: boolean
+  producedAt: number
+}
+
+export type TaskReviewState =
+  | 'pending'
+  | 'running'
+  | 'passed'
+  | 'issues'
+  | 'failed'
+  | 'cancelled'
+  | 'stale'
+
+export interface TaskReview {
+  runId: string
+  state: TaskReviewState
+  reviewSessionId?: string
+  report?: ReviewReport
+  error?: string
 }
 export interface Task {
   id: string; threadId: string; type: string
@@ -92,6 +145,8 @@ export interface Task {
   assignments: Assignment[]; inputs: Input[]; latestReport?: Report
   createdAt: number; updatedAt: number; ended?: { at: number; by: string; reason: string; outcome: string }
   stoppedByHuman: boolean
+  /** Independent read-only final review state and report (v1.4). */
+  review?: TaskReview
 }
 export interface Disposition { sourceRef: string; kind: string; taskId?: string; reason?: string; at: number }
 export interface PanelTask {
@@ -134,6 +189,8 @@ export interface PanelTask {
   /** Every open approval request for this Task's Worker (concurrent-safe). */
   pendingApprovals?: PendingApprovalSummary[]
   needsHuman: boolean; stoppedByHuman: boolean
+  /** Independent read-only final review state and report (v1.4). */
+  review?: TaskReview
   /**
    * The original request's REF only.
    *

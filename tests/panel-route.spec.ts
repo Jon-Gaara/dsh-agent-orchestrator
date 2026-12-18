@@ -22,11 +22,12 @@ const setup = () => {
   const onStopTask = vi.fn()
   const onSelectTarget = vi.fn()
   const answerApproval = vi.fn(() => true)
+  const onStartReview = vi.fn(async (taskId: string) => ({ started: true, runId: 'rev-1', state: 'running', taskId }))
   const viewApprovalPreview = vi.fn((taskId: string, approvalId: string) =>
     approvalId === 'apr-1' ? { id: 'apr-1', toolName: 'bash', preview: '{"command":"ls"}' } : null,
   )
-  registerPanelRoute(ctx, { store, cfg: { maxWorkers: 3 }, onStopTask, onSelectTarget, answerApproval, viewApprovalPreview } as never)
-  return { resource: resource!, store, task, onStopTask, onSelectTarget, answerApproval, viewApprovalPreview }
+  registerPanelRoute(ctx, { store, cfg: { maxWorkers: 3 }, onStopTask, onSelectTarget, answerApproval, viewApprovalPreview, onStartReview } as never)
+  return { resource: resource!, store, task, onStopTask, onSelectTarget, answerApproval, viewApprovalPreview, onStartReview }
 }
 
 const url = (query = '') => `http://dsh.invalid${PANEL_ROUTE_PATH}${query}`
@@ -95,6 +96,22 @@ describe('panel route method rules', () => {
     expect(ans.status).toBe(200)
     expect(h.answerApproval).toHaveBeenCalledWith(h.task.id, 'allow', 'apr-1')
   })
+
+  it('refuses startReview over GET and accepts it over POST', async () => {
+    const h = setup()
+    const getRes = await h.resource(new Request(url(`?action=startReview&taskId=${h.task.id}`), { method: 'GET' }))
+    expect(getRes.status).toBe(405)
+    expect(h.onStartReview).not.toHaveBeenCalled()
+
+    const postRes = await h.resource(new Request(url(), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'startReview', args: { taskId: h.task.id } }),
+    }))
+    expect(postRes.status).toBe(200)
+    expect(h.onStartReview).toHaveBeenCalledWith(h.task.id)
+    expect(await postRes.json()).toMatchObject({ started: true, taskId: h.task.id, runId: 'rev-1', state: 'running' })
+  })
 })
 
 describe('client transport method rules', () => {
@@ -114,5 +131,11 @@ describe('client transport method rules', () => {
     const [url2, init2] = fetchMock.mock.calls[1] as [string, RequestInit]
     expect(url2).toContain('action=snapshot')
     expect(init2.method).toBe('GET')
+
+    await callRemote({} as never, 'startReview', { taskId: 't1' })
+    const [url3, init3] = fetchMock.mock.calls[2] as [string, RequestInit]
+    expect(url3).toBe('api/dsh-agent-orchestrator/panel')
+    expect(init3.method).toBe('POST')
+    expect(JSON.parse(String(init3.body))).toEqual({ action: 'startReview', args: { taskId: 't1' } })
   })
 })

@@ -51,6 +51,7 @@ import {
   answerApproval,
   selectTarget,
   snapshot,
+  startReview,
   stopTask,
   viewApprovalPreview,
   viewReport,
@@ -117,7 +118,7 @@ function PanelHost(): unknown {
     // do for it, so going through a round-trip (the old behaviour) did nothing.
     openWorker: (taskId: string, workerSessionId?: string) => {
       if (workerSessionId !== undefined && openSessionTranscript(ctx, workerSessionId)) return
-      void openWorker(ctx, taskId)
+      void openWorker(ctx, taskId).catch(() => {})
     },
     // Return the promises so the panel can refresh the shared feed after the
     // Host has actually applied the mutation (not before).
@@ -127,16 +128,27 @@ function PanelHost(): unknown {
   return h(PanelContainer, {
     load: () => snapshot(ctx),
     openWorkerSession: (sessionId: string) => { openSessionTranscript(ctx, sessionId) },
-    deleteTask: (taskId: string) => deleteTask(ctx, taskId),
-    // Destructive and irreversible: always confirm first. The Host also fails
-    // closed on an unusable session index, but a click must not delete history
-    // on its own.
-    pruneUnopenable: () => {
-      if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
-        const message = ctx.locale.bind?.(LOCALE_NS)?.('panel.pruneConfirm')
-          ?? 'Remove every finished task whose Worker session cannot be opened?'
-        if (!window.confirm(message)) return Promise.resolve(null)
+    deleteTask: (taskId: string) => {
+      if (typeof window === 'undefined' || typeof window.confirm !== 'function') {
+        return Promise.resolve(false)
       }
+      const localized = ctx.locale.bind?.(LOCALE_NS)?.('panel.deleteConfirm')
+      const message = localized && localized !== 'panel.deleteConfirm'
+        ? localized
+        : 'Remove this finished task from the panel?'
+      if (!window.confirm(message)) return Promise.resolve(false)
+      return deleteTask(ctx, taskId)
+    },
+    // Destructive and irreversible: always confirm first (fail closed when no
+    // confirmation dialog is available). The Host also fails closed on an
+    // unusable session index.
+    pruneUnopenable: () => {
+      if (typeof window === 'undefined' || typeof window.confirm !== 'function') {
+        return Promise.resolve(null)
+      }
+      const message = ctx.locale.bind?.(LOCALE_NS)?.('panel.pruneConfirm')
+        ?? 'Remove every finished task whose Worker session cannot be opened?'
+      if (!window.confirm(message)) return Promise.resolve(null)
       return pruneUnopenable(ctx)
     },
     // The person is the only witness for a session whose data is complete but
@@ -151,6 +163,7 @@ function PanelHost(): unknown {
       await answerApproval(ctx, taskId, decision, approvalId)
     },
     loadApprovalPreview: (taskId: string, approvalId: string) => viewApprovalPreview(ctx, taskId, approvalId),
+    startReview: (taskId: string) => startReview(ctx, taskId),
     // The original request is READ-ONLY — a genuine Host read, never an
     // alias of a mutating action.
     loadSource: (taskId: string) => viewSource(ctx, taskId),

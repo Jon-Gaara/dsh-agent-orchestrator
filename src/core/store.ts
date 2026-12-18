@@ -1,5 +1,5 @@
 import { makeTaskId, makeInputId, makeAssignmentId } from '../ids.ts'
-import type { Task, TaskState, SourceRef, Input, InputKind, Report, ReportKind, Disposition } from '../types.ts'
+import type { Task, TaskState, SourceRef, Input, InputKind, Report, ReportKind, Disposition, TaskReview, ReviewModelInfo } from '../types.ts'
 
 /** Structured error for writes attempted on a terminal (stopped) Task. */
 export class TaskTerminalError extends Error {
@@ -149,7 +149,8 @@ export class TaskStore {
       if (t) return t
     }
     const now = Date.now()
-    const id = makeTaskId()
+    let id = makeTaskId()
+    while (this.tasks.has(id)) id = makeTaskId()
     const task: Task = {
       id,
       threadId: id,
@@ -277,6 +278,9 @@ export class TaskStore {
     if (IN_FLIGHT.includes(task.state)) {
       throw new Error(`cannot remove task ${taskId}: it is in flight (${task.state}); stop it first`)
     }
+    if (task.review?.state === 'pending' || task.review?.state === 'running') {
+      throw new Error(`cannot remove task ${taskId}: review is ${task.review.state}; stop it first`)
+    }
     this.tasks.delete(taskId)
     for (const [sourceRef, disposition] of [...this.dispositions]) {
       if (disposition.taskId === taskId) this.dispositions.delete(sourceRef)
@@ -324,6 +328,35 @@ export class TaskStore {
     else delete task.workerSessionBroken
     task.updatedAt = Date.now()
     this.persist()
+  }
+  setReview(taskId: string, review: TaskReview): void {
+    const task = this.require(taskId)
+    task.review = review
+    task.updatedAt = Date.now()
+    this.persist()
+  }
+  setWorkerModel(taskId: string, model: ReviewModelInfo): void {
+    const task = this.tasks.get(taskId)
+    const assignment = task?.assignments[0]
+    if (task === undefined || assignment === undefined) return
+    if (
+      assignment.workerModel?.provider === model.provider
+      && assignment.workerModel?.model === model.model
+    ) return
+    assignment.workerModel = { provider: model.provider, model: model.model }
+    this.persist()
+  }
+  markAssignmentRunning(taskId: string): boolean {
+    if (this.isTerminal(taskId)) return false
+    const task = this.tasks.get(taskId)
+    const assignment = task?.assignments[0]
+    if (task === undefined || assignment === undefined || assignment.state === 'ended') return false
+    const now = Date.now()
+    assignment.state = 'running'
+    assignment.startedAt ??= now
+    task.updatedAt = now
+    this.persist()
+    return true
   }
   endAssignment(taskId: string): void {
     const task = this.tasks.get(taskId)

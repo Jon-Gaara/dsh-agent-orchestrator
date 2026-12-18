@@ -107,3 +107,11 @@ export const IconCheck = (h: H, size = 14): unknown =>
 /** Reject a pending tool call. */
 export const IconX = (h: H, size = 14): unknown =>
   h('svg', base(size), [h('path', { key: 'a', d: 'M4 4l8 8M12 4l-8 8' })])
+
+/** Independent read-only review. */
+export const IconReview = (h: H, size = 14): unknown =>
+  h('svg', base(size), [
+    h('circle', { key: 'a', cx: 7, cy: 7, r: 4.5 }),
+    h('path', { key: 'b', d: 'M10.4 10.4 13.6 13.6' }),
+    h('path', { key: 'c', d: 'M5.3 7.1 6.6 8.4 8.9 5.8' }),
+  ])

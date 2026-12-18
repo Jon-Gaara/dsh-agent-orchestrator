@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, copyFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import * as prompts from '../src/host/prompts.ts'
-import { registerPrompts, registerRouterPrompt, registerWorkerPrompt, buildAssignment } from '../src/host/prompts.ts'
+import { registerPrompts, registerRouterPrompt, registerWorkerPrompt, registerReviewerPrompt, buildAssignment, buildReviewAssignment } from '../src/host/prompts.ts'
 
 describe('prompts', () => {
   const makeCtx = () => {
@@ -136,5 +136,33 @@ describe('prompts', () => {
     const w = makeService()
     expect(() => registerWorkerPrompt({ systemPrompt: w.service } as any, cfg)).not.toThrow()
     expect(w.calls.map((c) => c.name)).toEqual(['dsh-worker'])
+
+    const rev = makeService()
+    expect(() => registerReviewerPrompt(
+      { systemPrompt: rev.service } as any,
+      { ...cfg, review: { promptFragment: '核对边界' } } as any,
+      { taskId: 'task-1', taskDir: '/ws/tasks/task-1', workspaceRoot: '/ws' },
+    )).not.toThrow()
+    expect(rev.calls.map((c) => c.name)).toEqual(['dsh-reviewer'])
+    expect(rev.calls[0].text).toContain('review_report')
+    expect(rev.calls[0].text).toContain('/ws/tasks/task-1')
+    expect(rev.calls[0].text).toContain('核对边界')
+
+    const assignment = buildReviewAssignment(
+      {
+        id: 'task-1',
+        type: 'code',
+        source: { text: 'Fix bug', ref: 'm1' },
+        latestReport: { kind: 'ready', summary: 'Fixed', headline: 'Bug fixed', producedAt: 1 },
+        createdAt: 1,
+      } as any,
+      '/ws/tasks/task-1',
+      '/ws',
+      { promptFragment: 'Verify tests' },
+    )
+    expect(assignment).toContain('Fix bug')
+    expect(assignment).toContain('Bug fixed')
+    expect(assignment).toContain('/ws/tasks/task-1')
+    expect(assignment).toContain('Verify tests')
   })
 })

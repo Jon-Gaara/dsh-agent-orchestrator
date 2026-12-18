@@ -88,40 +88,48 @@ export function routeDecision(item: RouteItem, store: TaskStore, routerSessionId
   // DSH's lossless-JSON rule (the model then sees only "invalid output" and
   // never the refusal). An empty ref still fails the check below, so this
   // reports the refusal instead of hiding it.
+  const sourceRef = typeof item.sourceRef === 'string' ? item.sourceRef.trim() : ''
   const base = {
-    sourceRef: typeof item.sourceRef === 'string' ? item.sourceRef : '',
+    sourceRef,
     kind: typeof item.kind === 'string' ? item.kind : 'ignore',
   }
   // The `sourceRef` is the idempotency key (IMPORTANT #10): two items that
   // omit it would collapse into ONE Task while both look accepted, so an
   // item without a non-empty ref is refused outright.
-  if (typeof item.sourceRef !== 'string' || item.sourceRef.trim().length === 0) {
+  if (sourceRef.length === 0) {
     return { ...base, reason: 'sourceRef is required for routing', refused: true }
   }
+  if (item.routingNote !== undefined && item.routingNote !== null && typeof item.routingNote !== 'string') {
+    return { ...base, reason: 'routingNote must be a string', refused: true }
+  }
+  const routingNote = typeof item.routingNote === 'string' ? item.routingNote.trim() : undefined
   // routingNote is routing background only, never implementation instructions;
   // keep it short so it cannot smuggle an expanded request.
-  if (item.routingNote && item.routingNote.trim().split(/\s+/).length > 30) {
+  if (routingNote && routingNote.split(/\s+/).length > 30) {
     return { ...base, reason: 'routingNote exceeds 30 words', refused: true }
   }
+  const reason = typeof item.reason === 'string' ? item.reason : ''
+  const requestText = typeof item.request === 'string' && item.request.trim().length > 0
+    ? item.request
+    : (typeof item.title === 'string' ? item.title : '')
   switch (item.kind) {
     case 'accept': {
       // IMPORTANT #9: the Task's 「原始请求」 is the USER's words — a Router
       // that omits them gets a refusal, never a fallback to its own `reason`.
-      const request = (typeof item.request === 'string' ? item.request : '')
-        || (typeof item.title === 'string' ? item.title : '')
-      if (!request.trim()) {
+      if (!requestText.trim()) {
         return { ...base, reason: 'accept requires the original request (request/title)', refused: true }
       }
       const task = store.createTask(
-        { text: request.trim(), ref: item.sourceRef },
-        item.type ?? 'general',
-        item.routingNote,
+        { text: requestText.trim(), ref: sourceRef },
+        typeof item.type === 'string' && item.type.trim().length > 0 ? item.type.trim() : 'general',
+        routingNote,
         routerSessionId,
       )
-      return { ...base, decision: 'accepted', taskId: task.id, reason: item.reason ?? '' }
+      return { ...base, decision: 'accepted', taskId: task.id, reason }
     }
     case 'attach': {
-      const task = item.targetTaskId ? store.getTask(item.targetTaskId) : undefined
+      const targetId = typeof item.targetTaskId === 'string' ? item.targetTaskId : ''
+      const task = targetId ? store.getTask(targetId) : undefined
       if (!task) return { ...base, reason: 'attach target not found', refused: true }
       if (task.stoppedByHuman) return { ...base, reason: 'task stopped by human', refused: true }
       // `stopped` is the only terminal state and nothing leaves it. `ready` /
@@ -132,29 +140,28 @@ export function routeDecision(item: RouteItem, store: TaskStore, routerSessionId
       if (store.isTerminal(task.id)) {
         return { ...base, reason: 'attach target is terminal', refused: true }
       }
-      if (task.state !== 'running') store.transition(task.id, 'running', 'router')
-      // The INPUT is the user's message. Recording `reason` here meant the
-      // Worker was handed the Router's justification ("clearly the same topic")
-      // instead of what the person actually asked.
-      const content = item.request ?? item.title ?? ''
-      if (content.trim().length === 0) {
+      // Validate content BEFORE mutating task state so a refused attach never
+      // leaves a finished task resurrected as `running`.
+      if (requestText.trim().length === 0) {
         return { ...base, reason: 'attach requires the original request text', refused: true }
       }
-      store.addInput(task.id, 'fan-out', content)
-      return { ...base, decision: 'attached', taskId: task.id, reason: item.reason ?? '' }
+      if (task.state !== 'running') store.transition(task.id, 'running', 'router')
+      store.addInput(task.id, 'fan-out', requestText)
+      return { ...base, decision: 'attached', taskId: task.id, reason }
     }
     case 'stop': {
-      const task = item.targetTaskId ? store.getTask(item.targetTaskId) : undefined
+      const targetId = typeof item.targetTaskId === 'string' ? item.targetTaskId : ''
+      const task = targetId ? store.getTask(targetId) : undefined
       if (!task) return { ...base, reason: 'stop target not found', refused: true }
       // `stopped` is reachable from every non-terminal state; skip the
       // transition when already terminal so re-stopping is idempotent, never
       // throws, and a `blocked` report is never itself a stop reason.
       if (!store.isTerminal(task.id)) store.transition(task.id, 'stopped', 'router')
-      return { ...base, decision: 'stopped', taskId: task.id, reason: item.reason ?? '' }
+      return { ...base, decision: 'stopped', taskId: task.id, reason }
     }
     case 'ignore':
-      store.upsertDisposition(item.sourceRef, 'ignore', undefined, item.reason)
-      return { ...base, decision: 'ignored', reason: item.reason ?? '' }
+      store.upsertDisposition(sourceRef, 'ignore', undefined, reason)
+      return { ...base, decision: 'ignored', reason }
     default:
       // An unrecognized kind must still produce a RouteResult (never `undefined`)
       // so the caller can read `.refused` / `.decision` without aborting.
@@ -228,10 +235,10 @@ export function handback(
 ): HandbackResult {
   const key = `${taskId}:${inputId}`
   if (handedBack.has(key)) return { requeue: false }
-  noteHandedBack(key)
   const input = store.getTask(taskId)?.inputs.find(i => i.id === inputId)
   if (!input) return { requeue: false }
   store.upsertDisposition(inputId, 'handback', taskId, reason)
   store.upsertDisposition(handbackOriginKey(inputId), 'handback-origin', taskId, reason)
+  noteHandedBack(key)
   return { requeue: true, originTaskId: taskId }
 }

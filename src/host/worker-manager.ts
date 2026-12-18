@@ -39,6 +39,7 @@ import type { WorkerSlots } from '../core/slots.ts'
 import type { SessionBridge, SessionId } from './session-bridge.ts'
 import { buildAssignment } from './prompts.ts'
 import { describeError, toError } from '../core/errors.ts'
+import { resolveWorkspaceRoot as resolveRoot, selectTierModel } from './workspace-root.ts'
 
 /** The exact dependency bag Tasks 7/8 and `router-tools` construct. */
 export interface WorkerManagerDeps {
@@ -188,14 +189,24 @@ export class WorkerManager {
   private readonly held = new Map<string, 'normal' | 'human'>()
   /** Tasks with a launch in flight, so a duplicate `launch` cannot mint two sessions. */
   private readonly launching = new Set<string>()
-  /** Follow-ups that found no free slot, kept as TEXT so they can be delivered later. */
-  private readonly pendingDeliveries = new Map<string, string[]>()
+  /** Follow-ups that found no free slot, kept with delivery mode so Fast Path retains +1 priority. */
+  private readonly pendingDeliveries = new Map<string, Array<{ content: string; via: 'fast-path' | 'slow-path' }>>()
 
   /** How many queued follow-ups are waiting for a slot (diagnostics/tests). */
   get pendingDeliveryCount(): number {
     let total = 0
     for (const list of this.pendingDeliveries.values()) total += list.length
     return total
+  }
+
+  /** Queue follow-up text for a Task waiting for a slot before its session exists. */
+  queuePendingDelivery(taskId: string, content: string, via: 'fast-path' | 'slow-path' = 'slow-path'): void {
+    const task = this.store.getTask(taskId)
+    if (task === undefined || this.store.isTerminal(taskId)) return
+    const queued = this.pendingDeliveries.get(taskId) ?? []
+    queued.push({ content, via })
+    this.pendingDeliveries.set(taskId, queued)
+    this.slots.enqueueWake(taskId)
   }
 
   constructor(private readonly deps: WorkerManagerDeps) {}
@@ -260,8 +271,22 @@ export class WorkerManager {
     const taskId = task.id
     const outcome = await this.runAttempts(task)
 
-    // Live Worker: the slot stays held, nothing else to do.
-    if (outcome.kind === 'launched') return
+    // Live Worker: the slot stays held. If follow-up messages queued while the
+    // task had no live session yet, deliver them now that the session is ready.
+    if (outcome.kind === 'launched') {
+      const waiting = this.pendingDeliveries.get(taskId)
+      if (waiting !== undefined && waiting.length > 0) {
+        this.pendingDeliveries.delete(taskId)
+        for (const item of waiting) {
+          try {
+            await this.deliver(taskId, item.content)
+          } catch (error) {
+            this.deps.onError?.(error)
+          }
+        }
+      }
+      return
+    }
 
     if (outcome.kind === 'stopped') {
       // The Session EXISTS on disk even though the run was cancelled — cancelling
@@ -349,27 +374,17 @@ export class WorkerManager {
           // Apply the role's configured model tier when `modelTiers` maps it to
           // a concrete provider/model. Non-fatal: a wrong or unavailable model
           // must not stop the Worker from running on the preset default.
-          const tier = this.config.roleMap[task.type]?.modelTier
-          const model = tier === undefined ? undefined : this.config.modelTiers?.[tier]
-          const selectModel = (this.bridge as {
-            selectModel?: (sessionId: SessionId, selection: { provider: string; model: string; reasoningEffort?: string }) => Promise<void>
-          }).selectModel
-          if (model !== undefined && typeof selectModel === 'function') {
-            try {
-              await selectModel.call(this.bridge, sessionId, {
-                provider: model.provider,
-                model: model.model,
-                ...(model.reasoningEffort === undefined ? {} : { reasoningEffort: model.reasoningEffort }),
-              })
-              debugLog('worker: model selected', { taskId, tier, provider: model.provider, model: model.model })
-            } catch (error) {
-              debugLog('worker: model selection failed', {
-                taskId, tier, message: String(error),
-              })
-              this.deps.onError?.(error)
-            }
-          } else if (model !== undefined) {
-            debugLog('worker: bridge cannot select a model; keeping the preset default', { taskId, tier })
+          const appliedModel = await selectTierModel({
+            bridge: this.bridge,
+            sessionId,
+            tier: this.config.roleMap[task.type]?.modelTier,
+            modelTiers: this.config.modelTiers,
+            roleLabel: 'worker',
+            taskId,
+            onError: this.deps.onError,
+          })
+          if (appliedModel !== undefined) {
+            this.store.setWorkerModel(taskId, appliedModel)
           }
           // selectModel is async too: a human stop can land while the model is
           // being applied, before the assignment is injected.
@@ -465,7 +480,7 @@ export class WorkerManager {
       // call launch, which is a no-op for a Task that already has a session — so
       // the message waited for a slot and then never reached the Worker.
       const queued = this.pendingDeliveries.get(taskId) ?? []
-      queued.push(content)
+      queued.push({ content, via })
       this.pendingDeliveries.set(taskId, queued)
       this.slots.enqueueWake(taskId)
       return 'queued'
@@ -592,17 +607,21 @@ export class WorkerManager {
         this.pendingDeliveries.delete(id)
         continue
       }
-      // A Task waiting to DELIVER already has a live session, and `launch` is a
-      // no-op for those: deliver the queued text instead of starting nothing.
+      // A Task waiting to DELIVER already has a live session, OR needs a fresh
+      // launch before its queued follow-ups can be delivered (`startWorker`
+      // drains `pendingDeliveries` once the new session is ready).
       const waiting = this.pendingDeliveries.get(id)
       if (waiting !== undefined && waiting.length > 0) {
-        this.pendingDeliveries.delete(id)
-        for (const text of waiting) {
-          void this.deliverRevived(id, text, 'slow-path').catch((error: unknown) => {
-            this.deps.onError?.(error)
-          })
+        const queuedTask = this.store.getTask(id)
+        if (queuedTask !== undefined && sessionOf(queuedTask) !== undefined) {
+          this.pendingDeliveries.delete(id)
+          for (const item of waiting) {
+            void this.deliverRevived(id, item.content, item.via).catch((error: unknown) => {
+              this.deps.onError?.(error)
+            })
+          }
+          continue
         }
-        continue
       }
       // Unknown or terminal ids can never start: drop them instead of leaving
       // them to occupy a queue slot forever (a stopped queued Task).
@@ -624,6 +643,13 @@ export class WorkerManager {
    * hand another Task's capacity away — but the queue is still drained so a
    * pending Task gets its chance.
    */
+  /** Drain queued tasks and notify slot-free listeners. */
+  notifySlotFree(): void {
+    this.drainQueue()
+    // Copy: a listener may unsubscribe itself while being notified.
+    for (const fn of [...this.listeners]) fn()
+  }
+
   private releaseSlot(taskId: string): void {
     const borrowed = this.held.get(taskId)
     if (borrowed === undefined) return
@@ -631,9 +657,7 @@ export class WorkerManager {
     this.slots.release(borrowed)
     // Drain before notifying so a listener already sees the free slot taken by
     // the next queued Task rather than racing the internal drain.
-    this.drainQueue()
-    // Copy: a listener may unsubscribe itself while being notified.
-    for (const fn of [...this.listeners]) fn()
+    this.notifySlotFree()
   }
 
   /**
@@ -648,32 +672,7 @@ export class WorkerManager {
    * outside the user's workspace.
    */
   private async resolveWorkspaceRoot(task?: Task): Promise<string> {
-    // The cwd of the Router that ACCEPTED this Task.
-    //
-    // Reading only the compatibility id meant every Worker's task directory was
-    // created under whichever Router registered most recently: with two workspaces
-    // open, a Task accepted in A got its files under B. A Task records its owner,
-    // so that is what to ask.
-    const routerId = task?.routerSessionId ?? this.deps.routerSessionId?.() ?? ''
-    if (routerId.length > 0) {
-      const cwd = await this.bridge.sessionCwd(routerId)
-      if (cwd !== undefined) return cwd
-    }
-    type DirectoryService = { defaultDirectory?: unknown }
-    const ctx = this.deps.ctx as unknown as
-      | { get?: (name: string) => unknown; workingDirectory?: DirectoryService }
-      | undefined
-    const candidates: unknown[] = []
-    if (ctx && typeof ctx.get === 'function') candidates.push(ctx.get('workingDirectory'))
-    candidates.push(ctx?.workingDirectory)
-    for (const candidate of candidates) {
-      const root = (candidate as DirectoryService | undefined)?.defaultDirectory
-      if (typeof root === 'string' && root.trim().length > 0) return root
-    }
-    throw new Error(
-      'WorkerManager: cannot resolve the workspace root for per-task directories; provide the ' +
-        '`workingDirectory` service (its `defaultDirectory` is used) before launching Workers.',
-    )
+    return resolveRoot(this.deps.ctx, this.bridge, task, this.deps.routerSessionId?.())
   }
 
   /**

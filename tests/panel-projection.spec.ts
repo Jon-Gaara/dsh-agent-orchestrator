@@ -153,4 +153,29 @@ describe('needsHuman fails closed on stopped', () => {
     store.transition(t.id, 'stopped', 'human')
     expect(snapshotOf(store).tasks[0]!.needsHuman).toBe(false)
   })
+
+  it('projects task.review onto PanelTask when present', () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'review me', ref: 'r-rev' }, 'code')
+    store.transition(t.id, 'running', 'router')
+    store.setReport(t.id, { kind: 'ready', summary: 'done', producedAt: 1 })
+    store.setReview(t.id, {
+      runId: 'rev-1',
+      state: 'issues',
+      reviewSessionId: 'rev-s1',
+      report: {
+        runId: 'rev-1',
+        verdict: 'issues',
+        summary: 'Found a missing check',
+        findings: [{ severity: 'major', file: 'a.ts', line: 10, summary: 'Check missing' }],
+        model: { provider: 'anthropic', model: 'claude-sonnet' },
+        heterogeneous: true,
+        producedAt: 2,
+      },
+    })
+    const row = snapshotOf(store).tasks[0]!
+    expect(row.review?.state).toBe('issues')
+    expect(row.review?.report?.heterogeneous).toBe(true)
+    expect(row.review?.report?.findings).toHaveLength(1)
+  })
 })

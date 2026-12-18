@@ -20,11 +20,11 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
-import type { RoleConfig, PluginConfig } from '../config.ts'
+import type { RoleConfig, PluginConfig, ReviewConfig } from '../config.ts'
 import type { Task } from '../types.ts'
 
 /** Prompt file names — the single list callers and tests must stay in sync with. */
-export const PROMPT_FILES = { router: 'router.md', worker: 'worker.md' } as const
+export const PROMPT_FILES = { router: 'router.md', worker: 'worker.md', reviewer: 'reviewer.md' } as const
 
 /**
  * Resolve prompts/<name> by walking upward from `baseDir` (default: this
@@ -57,6 +57,7 @@ export const loadPromptFile = (name: string, baseDir?: string): string => {
 
 const ROUTER_TEXT = loadPromptFile(PROMPT_FILES.router)
 const WORKER_TEXT = loadPromptFile(PROMPT_FILES.worker)
+const REVIEWER_TEXT = loadPromptFile(PROMPT_FILES.reviewer)
 
 /** Register the router/worker prompt sections; returns the disposer. */
 /** A minimal system-prompt registrar; works on the plugin ctx AND an agent ctx. */
@@ -75,17 +76,48 @@ export function registerRouterPrompt(scope: SectionCtx): () => void {
   return typeof dispose === 'function' ? dispose as () => void : () => {}
 }
 
+const formatRoleText = (roleMap: PluginConfig['roleMap']): string =>
+  Object.entries(roleMap ?? {})
+    .filter(([, role]) => typeof role?.promptFragment === 'string' && role.promptFragment.trim().length > 0)
+    .map(([type, role]) => `- **${type}**: ${role.promptFragment}`)
+    .join('\n')
+
 /** Register ONLY the Worker prompt section (with role fragments); returns the disposer. */
 export function registerWorkerPrompt(scope: SectionCtx, cfg: PluginConfig): () => void {
   // Same this-binding rule as registerRouterPrompt: call on the service object.
   const prompt = scope.systemPrompt
   if (typeof prompt?.section !== 'function') return () => {}
-  const roleText = Object.entries(cfg.roleMap)
-    .filter(([, role]) => role.promptFragment.trim().length > 0)
-    .map(([type, role]) => `- **${type}**: ${role.promptFragment}`)
-    .join('\n')
+  const roleText = formatRoleText(cfg.roleMap)
   const workerText = roleText.length > 0 ? `${WORKER_TEXT}\n\n## 各类型任务的角色片段\n\n${roleText}\n` : WORKER_TEXT
   const dispose = prompt.section({ name: 'dsh-worker', order: 11, text: workerText })
+  return typeof dispose === 'function' ? dispose as () => void : () => {}
+}
+
+/** Register ONLY the read-only Reviewer prompt section (with declared read-only roots); returns the disposer. */
+export function registerReviewerPrompt(
+  scope: SectionCtx,
+  cfg: PluginConfig,
+  roots?: { taskId?: string; taskDir?: string; workspaceRoot?: string },
+): () => void {
+  const prompt = scope.systemPrompt
+  if (typeof prompt?.section !== 'function') return () => {}
+  const extra: string[] = []
+  if (roots?.workspaceRoot || roots?.taskDir || roots?.taskId) {
+    extra.push(
+      '## 当前终审只读根目录',
+      '',
+      ...(roots.workspaceRoot ? [`- 工作区根目录（只读）：\`${roots.workspaceRoot}\``] : []),
+      ...(roots.taskDir
+        ? [`- 任务产物目录（只读）：\`${roots.taskDir}\``]
+        : roots.taskId ? [`- 任务产物目录（只读）：\`tasks/${roots.taskId}/\``] : []),
+    )
+  }
+  const fragment = cfg.review?.promptFragment?.trim() ?? ''
+  if (fragment.length > 0) {
+    extra.push('', '## 审阅补充要求', '', fragment)
+  }
+  const text = extra.length > 0 ? `${REVIEWER_TEXT}\n${extra.join('\n')}\n` : REVIEWER_TEXT
+  const dispose = prompt.section({ name: 'dsh-reviewer', order: 12, text })
   return typeof dispose === 'function' ? dispose as () => void : () => {}
 }
 
@@ -97,16 +129,15 @@ export function registerWorkerPrompt(scope: SectionCtx, cfg: PluginConfig): () =
  * per-preset functions on the agent's own ctx.
  */
 export function registerPrompts(ctx: Context, cfg: PluginConfig): () => void {
-  const roleText = Object.entries(cfg.roleMap)
-    .filter(([, role]) => role.promptFragment.trim().length > 0)
-    .map(([type, role]) => `- **${type}**: ${role.promptFragment}`)
-    .join('\n')
+  const prompt = (ctx as unknown as SectionCtx | undefined)?.systemPrompt
+  if (typeof prompt?.section !== 'function') return () => {}
+  const roleText = formatRoleText(cfg.roleMap)
   const workerText = roleText.length > 0 ? `${WORKER_TEXT}\n\n## 各类型任务的角色片段\n\n${roleText}\n` : WORKER_TEXT
-  const disposeRouter = ctx.systemPrompt.section({ name: 'dsh-router', order: 10, text: ROUTER_TEXT })
-  const disposeWorker = ctx.systemPrompt.section({ name: 'dsh-worker', order: 11, text: workerText })
+  const disposeRouter = prompt.section({ name: 'dsh-router', order: 10, text: ROUTER_TEXT })
+  const disposeWorker = prompt.section({ name: 'dsh-worker', order: 11, text: workerText })
   return () => {
-    disposeRouter()
-    disposeWorker()
+    if (typeof disposeRouter === 'function') (disposeRouter as () => void)()
+    if (typeof disposeWorker === 'function') (disposeWorker as () => void)()
   }
 }
 
@@ -179,5 +210,58 @@ export function buildAssignment(
   if (role && role.promptFragment.trim().length > 0) {
     lines.push('', '## 角色配置', '', role.promptFragment)
   }
+  return `${lines.join('\n')}\n`
+}
+
+/**
+ * Render the initial assignment message injected into an independent read-only
+ * Reviewer session.
+ */
+export function buildReviewAssignment(
+  task: Task,
+  taskDir: string,
+  workspaceRoot: string,
+  reviewCfg?: ReviewConfig,
+): string {
+  const report = task.latestReport
+  const lines: string[] = [
+    '# 独立终审任务',
+    '',
+    '你是独立只读终审 Reviewer。请根据原始请求与主 Worker 交付报告，亲自检查工作区与任务目录中的文件后，调用 `review_report` 提交结论。',
+    '',
+    '## 只读检查根目录',
+    '',
+    `- 工作区根目录（session cwd，只读）：\`${workspaceRoot}\``,
+    `- 任务目录（只读）：\`${taskDir}\``,
+    '',
+    '## 原始请求',
+    '',
+    task.source.text,
+    '',
+    '## 任务元信息',
+    '',
+    `- Task ID: ${task.id}`,
+    `- 类型: ${task.type}`,
+    `- 来源引用: ${task.source.ref}`,
+  ]
+  if (report !== undefined) {
+    lines.push('', '## 主 Worker 汇报结论（待你核验）', '')
+    if (report.headline) lines.push(`- 一句话结论: ${report.headline}`)
+    if (report.align?.goal) lines.push(`- 目标: ${report.align.goal}`)
+    if (report.align?.status) lines.push(`- 现状: ${report.align.status}`)
+    if (report.align?.approach && report.align.approach.length > 0) {
+      lines.push(`- 做法: ${report.align.approach.join('；')}`)
+    }
+    if (report.align?.verification) lines.push(`- 验证: ${report.align.verification}`)
+    lines.push(`- 完整摘要: ${report.summary}`)
+  }
+  const fragment = reviewCfg?.promptFragment?.trim() ?? ''
+  if (fragment.length > 0) {
+    lines.push('', '## 审阅重点', '', fragment)
+  }
+  lines.push(
+    '',
+    '请勿修改任何文件，也不要调用 `worker_report`；核验完成后调用 `review_report` 提交 `passed` 或 `issues`。',
+  )
   return `${lines.join('\n')}\n`
 }

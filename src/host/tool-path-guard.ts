@@ -14,11 +14,14 @@
  * request that names a path explicitly still works, and the models that already
  * write absolute paths keep behaving exactly as before.
  */
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 
 /** Argument names the shipped file tools use for a path. */
-const PATH_KEYS = ['path', 'file_path', 'filePath', 'filename', 'dir', 'directory'] as const
+const PATH_KEYS = [
+  'path', 'file_path', 'filePath', 'filename', 'dir', 'directory',
+  'source', 'destination', 'from', 'to',
+] as const
 
 /**
  * Tools whose arguments carry a path worth resolving.
@@ -57,6 +60,7 @@ type LooseTool = ToolDefinition & { execute?: (...args: never[]) => unknown }
 export const resolveRelativePaths = (args: unknown, root: string): unknown => {
   if (args === null || typeof args !== 'object') return args
   const record = args as Record<string, unknown>
+  const resolvedRoot = resolve(root)
   let changed = false
   const next: Record<string, unknown> = { ...record }
   for (const key of PATH_KEYS) {
@@ -64,7 +68,12 @@ export const resolveRelativePaths = (args: unknown, root: string): unknown => {
     if (typeof value !== 'string' || value.length === 0) continue
     // An absolute path is the caller's deliberate choice; never rewrite it.
     if (isAbsolute(value)) continue
-    next[key] = join(root, value)
+    const target = resolve(resolvedRoot, value)
+    const rel = relative(resolvedRoot, target)
+    if (rel === '..' || rel.startsWith(`..${sep}`) || rel.startsWith('../') || isAbsolute(rel)) {
+      throw new Error(`forbidden: relative path "${value}" escapes the task directory`)
+    }
+    next[key] = target
     changed = true
   }
   return changed ? next : args

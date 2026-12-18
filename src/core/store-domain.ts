@@ -148,20 +148,30 @@ function attach(store: TaskStore, kv: InjectableKv): TaskStore {
    * failure landed — the store then believed a failed write had succeeded.
    */
   let inFlight: Promise<void> | undefined
-  const flush = async (): Promise<void> => {
-    if (inFlight !== undefined) return inFlight
-    const run = (async (): Promise<void> => {
-      try {
-        while (dirty) {
-          dirty = false
+  const flush = (): Promise<void> => {
+    if (inFlight !== undefined) {
+      return inFlight.then(() => (dirty ? flush() : undefined))
+    }
+    let threw = false
+    let run!: Promise<void>
+    run = (async (): Promise<void> => {
+      while (dirty) {
+        dirty = false
+        try {
           // `latest` is the NEWEST snapshot; intermediate states are skipped
           // deliberately — they were superseded before the disk saw them.
           await kv.set(KEY, JSON.stringify(latest))
+        } catch (error) {
+          threw = true
+          // Restore dirty so a subsequent mutation can retry the newest snapshot.
+          dirty = true
+          throw error
         }
-      } finally {
-        inFlight = undefined
       }
-    })()
+    })().finally(() => {
+      if (inFlight === run) inFlight = undefined
+      if (!threw && dirty) void flush().catch(() => {})
+    })
     inFlight = run
     return run
   }
@@ -178,8 +188,13 @@ function attach(store: TaskStore, kv: InjectableKv): TaskStore {
  * directly; otherwise the production path goes through `domainKv(ctx)`.
  */
 export async function openStore(ctx: Context, kv?: InjectableKv): Promise<TaskStore> {
-  const medium = kv ?? (await domainKv(ctx)).kv
-  return attach(new TaskStore(), medium)
+  if (kv) return attach(new TaskStore(), kv)
+  const { kv: domainKvInstance, dispose, isReal } = await domainKv(ctx)
+  if (isReal) {
+    const effect = (ctx as unknown as { effect?: (fn: () => unknown) => unknown }).effect
+    if (effect) effect(() => dispose)
+  }
+  return attach(new TaskStore(), domainKvInstance)
 }
 
 export async function restoreStoreWithKv(
@@ -207,7 +222,21 @@ export async function restoreStoreWithKv(
     }
   }
   const store = new TaskStore()
-  const raw = await medium.get(KEY)
+  let raw: unknown
+  try {
+    raw = await medium.get(KEY)
+  } catch {
+    try {
+      raw = await medium.get(KEY)
+    } catch (error) {
+      debugLog('restore: medium.get threw; starting empty', { message: String(error) })
+      console.error(
+        '[dsh-agent-orchestrator] failed to read persisted task snapshot; ' +
+          'starting with no tasks:',
+        error,
+      )
+    }
+  }
   if (typeof raw === 'string') {
     try {
       store.load(JSON.parse(raw))

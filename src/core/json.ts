@@ -42,7 +42,8 @@ const isPlainObject = (value: object): boolean => {
  * @returns the equivalent value that crosses JSON without coercion.
  */
 export function toLosslessJson(value: unknown): unknown {
-  return visit(value, new Set<object>())
+  const normalized = visit(value, new Set<object>())
+  return normalized === undefined ? null : normalized
 }
 
 function visit(value: unknown, ancestors: Set<object>): unknown {
@@ -70,7 +71,15 @@ function visit(value: unknown, ancestors: Set<object>): unknown {
       const out = new Array<unknown>(object.length)
       for (let index = 0; index < object.length; index++) {
         // A hole becomes `null`: keeping the index keeps positional meaning.
-        out[index] = index in object ? visit((object as unknown[])[index], ancestors) ?? null : null
+        let present = false
+        let rawItem: unknown
+        try {
+          present = index in object
+          if (present) rawItem = (object as unknown[])[index]
+        } catch {
+          present = false
+        }
+        out[index] = present ? visit(rawItem, ancestors) ?? null : null
       }
       return out
     }
@@ -80,10 +89,22 @@ function visit(value: unknown, ancestors: Set<object>): unknown {
       return projected === undefined ? null : projected
     }
     const out: Record<string, unknown> = {}
-    for (const key of Object.keys(object)) {
-      const descriptor = Object.getOwnPropertyDescriptor(object, key)
-      if (descriptor?.enumerable !== true) continue
-      const normalized = visit((object as Record<string, unknown>)[key], ancestors)
+    let keys: string[]
+    try {
+      keys = Object.keys(object)
+    } catch {
+      return null
+    }
+    for (const key of keys) {
+      let rawVal: unknown
+      try {
+        const descriptor = Object.getOwnPropertyDescriptor(object, key)
+        if (descriptor?.enumerable !== true) continue
+        rawVal = (object as Record<string, unknown>)[key]
+      } catch {
+        continue
+      }
+      const normalized = visit(rawVal, ancestors)
       // An `undefined` member is omitted: JSON has no such value, and keeping
       // the key with `undefined` is what invalidates the whole result.
       if (normalized !== undefined) {
