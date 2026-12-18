@@ -164,6 +164,8 @@ export function createWebhookHandler(deps: WebhookDeps): (req: IncomingMessage, 
   const maxBodyBytes = config.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES
   const toleranceMs = config.timestampToleranceMs ?? DEFAULT_TIMESTAMP_TOLERANCE_MS
   const rateLimit = config.rateLimitPerMin ?? DEFAULT_RATE_LIMIT_PER_MIN
+  const preAuthRateLimit = Math.max(rateLimit * 5, 300)
+  const preAuthTimestamps: number[] = []
   const requestTimestamps: number[] = []
   const inFlightKeys = new Set<string>()
 
@@ -192,6 +194,17 @@ export function createWebhookHandler(deps: WebhookDeps): (req: IncomingMessage, 
       sendJson(res, 400, { ok: false, error: 'X-Idempotency-Key (1..128 chars) is required' })
       return
     }
+
+    // Coarse pre-auth ceiling prevents unauthenticated floods from repeatedly
+    // buffering 64 KiB bodies without consuming authorized caller quota.
+    while (preAuthTimestamps.length > 0 && now - preAuthTimestamps[0]! >= 60_000) {
+      preAuthTimestamps.shift()
+    }
+    if (preAuthTimestamps.length >= preAuthRateLimit) {
+      sendJson(res, 429, { ok: false, error: 'rate limit exceeded' })
+      return
+    }
+    preAuthTimestamps.push(now)
 
     let rawBody: string
     try {
@@ -257,8 +270,12 @@ export function createWebhookHandler(deps: WebhookDeps): (req: IncomingMessage, 
 
     const scopedTriggerId = `webhook:${triggerId}`
     const inflightKey = `${scopedTriggerId}\0${idempotencyKey}`
-    if (router.hasIdempotencyKey(scopedTriggerId, idempotencyKey, now) || inFlightKeys.has(inflightKey)) {
+    if (router.hasIdempotencyKey(scopedTriggerId, idempotencyKey, now)) {
       sendJson(res, 200, { ok: true, deduplicated: true, triggerId })
+      return
+    }
+    if (inFlightKeys.has(inflightKey)) {
+      sendJson(res, 409, { ok: false, error: 'request in flight', status: 'in-flight', triggerId })
       return
     }
 

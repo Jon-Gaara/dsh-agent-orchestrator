@@ -243,26 +243,27 @@ export class DigestBuffer {
     }
 
     this.flushingKeys.add(bucketKey)
-    // Deep-copy entries BEFORE awaiting inject so concurrent recordP1 updates
-    // to the same task don't overwrite the delivered timestamp we filter against.
-    const snapshot = entries.map((e) => ({ ...e }))
-    const notice = formatDigestNotice(snapshot)
+    let snapshot: DigestEntry[]
     try {
+      // Deep-copy entries BEFORE awaiting inject so concurrent recordP1 updates
+      // to the same task don't overwrite the delivered timestamp we filter against.
+      snapshot = entries.map((e) => ({ ...e }))
+      const notice = formatDigestNotice(snapshot)
       await this.deps.inject(targetRouter, notice)
     } catch (error) {
-      this.flushingKeys.delete(bucketKey)
       debugLog('digest: flush inject failed (preserving bucket)', {
         bucketKey,
         targetRouter,
-        count: snapshot.length,
+        count: entries.length,
         attempt,
         message: String(error),
       })
       this.deps.onError?.(error)
       this.scheduleRetry(bucketKey, attempt + 1)
       return -1
+    } finally {
+      this.flushingKeys.delete(bucketKey)
     }
-    this.flushingKeys.delete(bucketKey)
 
     // Commit terminal dedup ONLY AFTER aggregated delivery succeeds, then drop
     // only the snapshot entries we actually delivered (preserving newer entries if arrived mid-flight).

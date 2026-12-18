@@ -255,13 +255,13 @@ export async function snapshot(ctx: RemoteContext): Promise<PanelSnapshot | null
     ...(candidate.selectedTaskId !== undefined ? { selectedTaskId: candidate.selectedTaskId } : {}),
     ...(candidate.selectedTargets !== undefined ? { selectedTargets: candidate.selectedTargets } : {}),
     ...(typeof candidate.quietMode === 'boolean' ? { quietMode: candidate.quietMode } : {}),
-    ...(candidate.digestPendingByRouter !== undefined && typeof candidate.digestPendingByRouter === 'object'
+    ...(candidate.digestPendingByRouter !== null && candidate.digestPendingByRouter !== undefined && typeof candidate.digestPendingByRouter === 'object'
       ? { digestPendingByRouter: candidate.digestPendingByRouter }
       : {}),
-    ...(candidate.triggers !== undefined && typeof candidate.triggers === 'object'
+    ...(candidate.triggers !== null && candidate.triggers !== undefined && typeof candidate.triggers === 'object'
       ? { triggers: candidate.triggers }
       : {}),
-    ...(candidate.journal !== undefined && typeof candidate.journal === 'object'
+    ...(candidate.journal !== null && candidate.journal !== undefined && typeof candidate.journal === 'object'
       ? { journal: candidate.journal }
       : {}),
     running: candidate.running ?? 0,

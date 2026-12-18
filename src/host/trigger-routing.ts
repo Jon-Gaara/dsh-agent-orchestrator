@@ -223,9 +223,10 @@ export class TriggerRouter {
   }
 
   /** Snapshot of trigger queue & recent routing error for panel observability. */
-  getStatus(): { queuedOffline: number; lastError?: string } {
+  getStatus(now = Date.now()): { queuedOffline: number; lastError?: string } {
+    const activeQueued = this.queue.filter((item) => item.expiresAt > now).length
     return {
-      queuedOffline: this.queue.length,
+      queuedOffline: activeQueued,
       ...(this.lastError !== undefined ? { lastError: this.lastError } : {}),
     }
   }
@@ -240,9 +241,8 @@ export class TriggerRouter {
     return this.fingerprints.get(triggerId)
   }
 
-  async recordFingerprint(triggerId: string, fingerprint: string, firedAt = Date.now()): Promise<void> {
+  async recordFingerprint(triggerId: string, fingerprint: string): Promise<void> {
     this.fingerprints.set(triggerId, fingerprint)
-    this.cooldowns.set(triggerId, firedAt)
     await this.persistState()
   }
 

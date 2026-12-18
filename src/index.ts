@@ -530,10 +530,15 @@ export async function apply(
         .then(() => {
           const idx = slowPathQueue.indexOf(entry)
           if (idx !== -1) slowPathQueue.splice(idx, 1)
-          const pendingRetry = slowPathRetries.get(routerSessionId)
-          if (pendingRetry !== undefined) {
-            pendingRetry.cancel()
-            slowPathRetries.delete(routerSessionId)
+          const hasRemainingForRouter = slowPathQueue.some(
+            (item) => item.targetRouterSessionId === undefined || item.targetRouterSessionId === routerSessionId,
+          )
+          if (!hasRemainingForRouter) {
+            const pendingRetry = slowPathRetries.get(routerSessionId)
+            if (pendingRetry !== undefined) {
+              pendingRetry.cancel()
+              slowPathRetries.delete(routerSessionId)
+            }
           }
         })
         .catch((error: unknown) => {

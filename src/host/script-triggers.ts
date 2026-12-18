@@ -192,7 +192,7 @@ export function startScriptTriggers(deps: {
       })
 
       if (dispatched.status === 'delivered' || dispatched.status === 'queued') {
-        if (digest !== undefined) await router.recordFingerprint(scopedId, digest, now)
+        if (digest !== undefined) await router.recordFingerprint(scopedId, digest)
         return dispatched.status
       }
 

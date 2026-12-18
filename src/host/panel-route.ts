@@ -347,61 +347,78 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
     return () => {}
   }
 
+  const HOP_BY_HOP_HEADERS = new Set(['content-length', 'transfer-encoding', 'host', 'connection'])
   const fetchHandler = createPanelFetchHandler(deps)
   const handler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const method = (req.method ?? 'GET').toUpperCase()
-    let rawBody: string | undefined
-    if (method !== 'GET' && method !== 'HEAD') {
-      try {
-        const read = await readNodeBody(req)
-        if (read === 'too-large') {
-          if (!res.writableEnded) {
-            res.writeHead(413, { 'content-type': 'application/json; charset=utf-8', connection: 'close' })
-            res.end(JSON.stringify({ error: 'payload too large' }))
-          }
-          return
-        }
-        if (read === 'aborted') {
-          if (!res.writableEnded) {
-            res.writeHead(408, { 'content-type': 'application/json; charset=utf-8', connection: 'close' })
-            res.end(JSON.stringify({ error: 'request aborted or timed out' }))
-          }
-          return
-        }
-        rawBody = read
-      } catch (error) {
-        debugLog('route: body read threw', { message: String(error) })
+    try {
+      const method = (req.method ?? 'GET').toUpperCase()
+      if (method !== 'GET' && method !== 'HEAD' && method !== 'POST') {
         if (!res.writableEnded) {
-          res.writeHead(400, { 'content-type': 'application/json; charset=utf-8' })
-          res.end(JSON.stringify({ error: 'failed to read body' }))
+          res.writeHead(405, { 'content-type': 'application/json; charset=utf-8', allow: 'GET, HEAD, POST' })
+          res.end(JSON.stringify({ error: 'method not allowed' }))
         }
         return
       }
-    }
-
-    const headers = new Headers()
-    for (const [k, v] of Object.entries(req.headers ?? {})) {
-      if (typeof v === 'string') headers.append(k, v)
-      else if (Array.isArray(v)) {
-        for (const item of v) {
-          if (typeof item === 'string') headers.append(k, item)
+      let rawBody: string | undefined
+      if (method === 'POST') {
+        try {
+          const read = await readNodeBody(req)
+          if (read === 'too-large') {
+            if (!res.writableEnded) {
+              res.writeHead(413, { 'content-type': 'application/json; charset=utf-8', connection: 'close' })
+              res.end(JSON.stringify({ error: 'payload too large' }))
+            }
+            return
+          }
+          if (read === 'aborted') {
+            if (!res.writableEnded) {
+              res.writeHead(408, { 'content-type': 'application/json; charset=utf-8', connection: 'close' })
+              res.end(JSON.stringify({ error: 'request aborted or timed out' }))
+            }
+            return
+          }
+          rawBody = read
+        } catch (error) {
+          debugLog('route: body read threw', { message: String(error) })
+          if (!res.writableEnded) {
+            res.writeHead(400, { 'content-type': 'application/json; charset=utf-8' })
+            res.end(JSON.stringify({ error: 'failed to read body' }))
+          }
+          return
         }
       }
+
+      const headers = new Headers()
+      for (const [k, v] of Object.entries(req.headers ?? {})) {
+        if (HOP_BY_HOP_HEADERS.has(k.toLowerCase())) continue
+        if (typeof v === 'string') headers.append(k, v)
+        else if (Array.isArray(v)) {
+          for (const item of v) {
+            if (typeof item === 'string') headers.append(k, item)
+          }
+        }
+      }
+      const target = new URL(req.url ?? PANEL_ROUTE_PATH, 'http://dsh.invalid').toString()
+      const request = new Request(target, {
+        method,
+        headers,
+        ...(rawBody !== undefined ? { body: rawBody } : {}),
+      })
+      const response = await fetchHandler(request)
+      if (res.writableEnded) return
+      const outHeaders: Record<string, string> = {}
+      response.headers.forEach((value, key) => {
+        outHeaders[key] = value
+      })
+      res.writeHead(response.status, outHeaders)
+      res.end(method === 'HEAD' ? undefined : await response.text())
+    } catch (error) {
+      debugLog('route: node handler threw', { message: String(error) })
+      if (!res.writableEnded) {
+        res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ error: 'internal server error' }))
+      }
     }
-    const target = new URL(req.url ?? PANEL_ROUTE_PATH, 'http://dsh.invalid').toString()
-    const request = new Request(target, {
-      method,
-      headers,
-      ...(rawBody !== undefined ? { body: rawBody } : {}),
-    })
-    const response = await fetchHandler(request)
-    if (res.writableEnded) return
-    const outHeaders: Record<string, string> = {}
-    response.headers.forEach((value, key) => {
-      outHeaders[key] = value
-    })
-    res.writeHead(response.status, outHeaders)
-    res.end(method === 'HEAD' ? undefined : await response.text())
   }
 
   try {

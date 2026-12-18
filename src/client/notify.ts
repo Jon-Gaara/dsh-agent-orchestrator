@@ -169,11 +169,13 @@ export const resetObserver = (): void => {
 
 const announceApproval = (task: PanelTask, approval?: { id: string; toolName: string; summary?: string }): void => {
   try {
-    const tool = approval?.toolName ?? task.pendingApprovals?.[0]?.toolName ?? task.pendingApprovalTool ?? 'tool'
-    const summary = approval?.summary?.trim() ?? task.pendingApprovals?.[0]?.summary?.trim() ?? ''
+    const resolved = approval ?? task.pendingApprovals?.[0]
+    const tool = resolved?.toolName ?? task.pendingApprovalTool ?? 'tool'
+    const summary = resolved?.summary?.trim() ?? ''
     const title = `需要审批 · ${task.id}`
     const body = summary.length > 0 ? `${tool}: ${summary}` : `Worker 请求执行 ${tool}`
-    new window.Notification(title, { body, tag: `${task.id}:approval:${approval?.id ?? tool}` })
+    const tagId = resolved?.id && resolved.id.length > 0 ? resolved.id : tool
+    new window.Notification(title, { body, tag: `${task.id}:approval:${tagId}` })
   } catch {
     // Notifications are a courtesy; never let one break the data path.
   }
