@@ -21,7 +21,7 @@ dsh plugin install dsh-agent-orchestrator
 指定版本：
 
 ```bash
-dsh plugin install dsh-agent-orchestrator@1.4.0
+dsh plugin install dsh-agent-orchestrator@1.5.0
 ```
 
 **从本地目录安装**（开发时）：
@@ -47,9 +47,9 @@ dsh plugin install file:/path/to/dsh-agent-orchestrator
 
 面板（每个任务一张卡片）：
 
-**顶栏** —— 右上角是**桌面通知开关**（任务结束或需要人介入时弹窗，默认关闭）和**清理无效任务**按钮（只在存在"已结束且会话打不开"的任务时出现）。副标题末尾有客户端版本标记（如 `· b14`）：重装后刷新浏览器，一眼就能确认加载的是新包，不用开 DevTools。
+**顶栏** —— 右上角是**专注模式开关**（开启后 P1 常规完成先暂存汇总，关键事件仍即时通知）、当前 Router 有待汇总条目时按需出现的**立即汇总**按钮、**桌面通知开关**（任务结束或需要人介入时弹窗，默认关闭），以及**清理无效任务**按钮（只在存在"已结束且会话打不开"的任务时出现）。副标题末尾有客户端版本标记（如 `· b15`）：重装后刷新浏览器，一眼就能确认加载的是新包，不用开 DevTools。
 
-**指标与槽位** —— `运行中` 下方是并发槽位的图形化展示：`maxWorkers ≤ 8` 时是分段格，一眼数得清占了几个；`> 8` 时退化成连续条看占比。`待人工决定 > 0` 时用琥珀色标出。
+**指标与槽位** —— `运行中` 下方是并发槽位的图形化展示：`maxWorkers ≤ 8` 时是分段格，一眼数得清占了几个；`> 8` 时退化成连续条看占比。`待人工决定 > 0` 时用琥珀色标出。启用了触发器或 Journal 时，下方会附带一行轻量**状态条**（显示脚本数 / `subprocess` 可用性、Webhook 启用或未配密钥提示、离线待投数，以及 Journal 目录与已记录条数）。
 
 **筛选** —— 四个互斥的 Tab，各自带计数：
 
@@ -106,6 +106,9 @@ dsh plugin install file:/path/to/dsh-agent-orchestrator
      TaskCoordinator ── 生命周期的唯一写入口（状态 / 槽位 / 去重 / 通知原子协同）
      RouterRegistry  ── 多 Router 会话注册表，追问目标按会话隔离
      TurnReportWatch ── turn 结束未交终态报告时催报一次，仍无则判 failed 并释放槽位
+     ReportRelay     ── P0 即时通知（含退避重试）
+     DigestBuffer    ── 专注模式下按 Router 分桶暂存 P1 `ready` 报告，聚合投递后再提交终态去重
+     TriggerRouter   ── 脚本轮询/cron 与匿名 Webhook 的统一显式路由、去重冷却与离线排队
      TaskStore       ── storageDomain（持久化）
      Watchdog        ── 无响应 / 静默恢复
      WorkerSlots     ── maxWorkers 并发上限 + 排队（全局共享，所有 Router 共用）
@@ -260,6 +263,80 @@ review:
 
 每次终审都有独立 `runId`；主任务被新的追问恢复执行时，旧审阅会标成 `stale` 并取消。插件重启时未完成的审阅会标为 `cancelled`，并保留其只读会话身份。
 
+### `quiet` —— 专注模式与 P0/P1 分级汇总（可选）
+
+开启专注模式后，插件把终态报告分成两档：
+
+- **P0（即时打断）**：待工具审批、`waiting` / `blocked` / `failed`、带 `attention` 提问、或 `ready` 且 `align.actionNeeded.required === true` —— 无论是否开启专注模式，都立刻唤醒 Router 并触发桌面通知
+- **P1（安静暂存）**：其余常规 `ready` 完成 —— 专注模式开启期间按目标 Router 分桶持久化在 `digest-buffer-v1`，到达 `digestIntervalMs`、点击面板「立即汇总」或关闭专注模式时，以一条 `[Focus Digest]` 聚合推送给对应 Router；投递成功后再写入终态去重，失败自动退避重试
+
+```yaml
+quiet:
+  defaultEnabled: false
+  persistState: true
+  digestIntervalMs: 1800000
+```
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `defaultEnabled` | `false` | 首次启动时专注模式的初始开关（持久化生效后以存储状态为准） |
+| `persistState` | `true` | 是否把用户在面板切换的专注模式状态持久化到 `storageDomain` |
+| `digestIntervalMs` | `1800000` | 专注模式开启时自动汇总间隔（毫秒，默认 30 分钟；`0` 关闭定时自动汇总） |
+
+### `triggers` —— 定时脚本与匿名 Webhook 触发器（可选）
+
+支持把外部检测（本地脚本）与外部推入（CI / 监控 Webhook）按显式路由目标注入活跃的 Router 会话（同一工作区有多个 Router 时拒绝猜测，要求显式配置 `routerSessionId`）；Router 离线且 `queueWhenOffline: true` 时暂存队列（24 小时 TTL），Router 上线后自动补投。
+
+```yaml
+triggers:
+  scripts:
+    - id: git-watch
+      intervalMs: 60000
+      command: git
+      args: [status, --short]
+      workspace: /path/to/repo
+      cooldownMs: 30000
+      queueWhenOffline: true
+      prompt: "如有重要变更，请评估后决定是否派发 Worker。"
+  webhook:
+    enabled: true
+    secret: "${WEBHOOK_SECRET}"
+    rateLimitPerMin: 60
+    triggers:
+      - id: ci-alert
+        routerSessionId: "<router-session-id>"
+        cooldownMs: 10000
+```
+
+- **`triggers.scripts[]`（通过 DSH `ctx.subprocess` 执行，绝不经过 shell 解释）**：
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `id` | 必填 | 触发器唯一标识 |
+| `intervalMs` / `cron` | 无 | 二选一互斥：`intervalMs` 为毫秒间隔（`>= 1000`），`cron` 为本地时区 5 段表达式 |
+| `command` / `args` / `cwd` | `args: []` | 静态可执行文件名及参数数组、工作目录（默认回退到 `workspace`） |
+| `timeoutMs` | `30000` | 子进程超时（毫秒） |
+| `cooldownMs` | `0` | 成功投递给 Router 后的冷却时间（毫秒） |
+| `workspace` / `routerSessionId` | 无 | 显式目标路由（优先 `routerSessionId`；按 `workspace` 时须唯一匹配 1 个活跃 Router） |
+| `queueWhenOffline` | `true` | Router 不在线时是否持久化排队等待补投 |
+| `prompt` | 无 | 注入 Router 时附带在不可信载荷之前的引导指令 |
+
+> 脚本返回非 0 退出码、超时、空输出或非有损 stdout 的 SHA-256 指纹未变化时均不会唤醒 LLM（0 token）。
+
+- **`triggers.webhook`（匿名端点 `POST /api/dsh-agent-orchestrator/trigger`）**：
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `enabled` | `false` | 是否启用匿名 Webhook 端点 |
+| `secret` | `""` | 签名共享密钥；**未配置时 fail-closed 返回 `503`** |
+| `allowBearer` | `false` | 是否额外允许 `Authorization: Bearer <secret>`（默认只认 HMAC-SHA256 签名） |
+| `maxBodyBytes` | `65536` | 请求体字节上限（超限返回 `413`） |
+| `timestampToleranceMs` | `300000` | `X-Timestamp` 防重放窗口（毫秒，默认 ±5 分钟） |
+| `rateLimitPerMin` | `60` | 鉴权通过后的每分钟请求上限（另有粗粒度预鉴权限流防未授权洪泛） |
+| `triggers` | `[]` | 允许触发的白名单条目（`id`、`enabled`、`workspace`、`routerSessionId`、`queueWhenOffline`、`cooldownMs`、`prompt`） |
+
+请求必须携带 `X-Timestamp`（Unix 秒或毫秒）、`X-Idempotency-Key`（同 key 并发在途返回 `409`，已处理重放返回 `200` 去重结果）与 `X-Signature-256`（`sha256=<hex>`，使用 `secret` 对 `${timestamp}\n${idempotencyKey}\n${rawBody}` 计算 HMAC-SHA256）。
+
 ---
 
 ## ⚠️ 三条 DSH 契约限制（重要）
@@ -307,7 +384,8 @@ cannot attach session … : its cwd resolves to …/tasks/task-xxx
 | 历史任务不进分组 | 旧会话 cwd 在 `tasks/` 下，无法移动 |
 | 徽章不统计旧任务 | 旧任务无 `routerSessionId` 字段 |
 | 面板 2s 轮询 | 单一 feed，但未改用 SSE |
-| 报告通知队列在内存 | 重启后未投递的通知丢失（报告本身已落库） |
+| 普通报告通知重试队列在内存 | `ReportRelay` 重试队在内存，重启后未发出的普通 P0 通知不再重发（报告已落库）；专注模式的 `DigestBuffer` 与触发器离线队列/幂等键已持久化 |
+| 脚本触发器依赖 `ctx.subprocess` | 宿主未提供 `subprocess` 服务时脚本触发器处于未激活状态（Webhook 不受影响） |
 
 ## 故障排查
 
@@ -331,7 +409,7 @@ cannot attach session … : its cwd resolves to …/tasks/task-xxx
 
 | 位置 | 内容 |
 |---|---|
-| `~/.dsh/storages/dsh_agent_orchestrator.json` | 任务与去重记录（storageDomain，键 `tasks-v1`） |
+| `~/.dsh/storages/dsh_agent_orchestrator.json` | `storageDomain` 持久化数据：任务 `tasks-v1`、Router 选模标记 `applied-router-model-sessions-v1`、专注模式汇总桶 `digest-buffer-v1`、触发器队列/指纹/幂等键 `trigger-*-v1` |
 | `<workspace>/tasks/<taskId>/` | 任务工作目录 |
 | `~/.dsh/sessions/…` | 会话记录（DSH 管理） |
 
