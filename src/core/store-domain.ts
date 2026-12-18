@@ -148,8 +148,11 @@ function attach(store: TaskStore, kv: InjectableKv): TaskStore {
    * failure landed — the store then believed a failed write had succeeded.
    */
   let inFlight: Promise<void> | undefined
-  const flush = async (): Promise<void> => {
-    if (inFlight !== undefined) return inFlight
+  const flush = (): Promise<void> => {
+    if (inFlight !== undefined) {
+      return inFlight.then(() => (dirty ? flush() : undefined))
+    }
+    let threw = false
     let run!: Promise<void>
     run = (async (): Promise<void> => {
       while (dirty) {
@@ -159,6 +162,7 @@ function attach(store: TaskStore, kv: InjectableKv): TaskStore {
           // deliberately — they were superseded before the disk saw them.
           await kv.set(KEY, JSON.stringify(latest))
         } catch (error) {
+          threw = true
           // Restore dirty so a subsequent mutation can retry the newest snapshot.
           dirty = true
           throw error
@@ -166,6 +170,7 @@ function attach(store: TaskStore, kv: InjectableKv): TaskStore {
       }
     })().finally(() => {
       if (inFlight === run) inFlight = undefined
+      if (!threw && dirty) void flush().catch(() => {})
     })
     inFlight = run
     return run
@@ -220,13 +225,17 @@ export async function restoreStoreWithKv(
   let raw: unknown
   try {
     raw = await medium.get(KEY)
-  } catch (error) {
-    debugLog('restore: medium.get threw; starting empty', { message: String(error) })
-    console.error(
-      '[dsh-agent-orchestrator] failed to read persisted task snapshot; ' +
-        'starting with no tasks:',
-      error,
-    )
+  } catch {
+    try {
+      raw = await medium.get(KEY)
+    } catch (error) {
+      debugLog('restore: medium.get threw; starting empty', { message: String(error) })
+      console.error(
+        '[dsh-agent-orchestrator] failed to read persisted task snapshot; ' +
+          'starting with no tasks:',
+        error,
+      )
+    }
   }
   if (typeof raw === 'string') {
     try {

@@ -201,6 +201,8 @@ export class WorkerManager {
 
   /** Queue follow-up text for a Task waiting for a slot before its session exists. */
   queuePendingDelivery(taskId: string, content: string, via: 'fast-path' | 'slow-path' = 'slow-path'): void {
+    const task = this.store.getTask(taskId)
+    if (task === undefined || this.store.isTerminal(taskId)) return
     const queued = this.pendingDeliveries.get(taskId) ?? []
     queued.push({ content, via })
     this.pendingDeliveries.set(taskId, queued)

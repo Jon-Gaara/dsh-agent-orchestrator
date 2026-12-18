@@ -434,6 +434,16 @@ export async function apply(
    */
   const slowPathQueue: Array<{ content: string; sourceRef: string; targetRouterSessionId?: string }> = []
   const flushingSlowPath = new Set<object>()
+  const slowPathTimer = fiberTimer(ctx)
+  let cancelSlowPathRetry: (() => void) | undefined
+  const scheduleSlowPathRetry = (routerId: string): void => {
+    if (!routerId || slowPathTimer === undefined || cancelSlowPathRetry !== undefined) return
+    cancelSlowPathRetry = slowPathTimer(() => {
+      cancelSlowPathRetry = undefined
+      if (slowPathQueue.length === 0) return
+      flushSlowPathFor(routerId)
+    }, 5_000)
+  }
   /**
    * Deliver the backlog addressed to ONE Router (and unbound entries).
    * Only removes an entry once `inject` resolves so failed injections stay queued.
@@ -455,6 +465,7 @@ export async function apply(
         })
         .catch((error: unknown) => {
           recordError(error)
+          scheduleSlowPathRetry(routerSessionId)
         })
         .finally(() => {
           flushingSlowPath.delete(entry)
@@ -475,10 +486,13 @@ export async function apply(
       if (!targetRouterSessionId) {
         // Bounded: a Router that is never identified must not let a queue of
         // handed-back messages grow without limit.
+        const pinnedRouter = typeof owningTask?.routerSessionId === 'string' && owningTask.routerSessionId.length > 0
+          ? owningTask.routerSessionId
+          : undefined
         slowPathQueue.push({
           content,
           sourceRef,
-          ...(owningTask?.routerSessionId ? { targetRouterSessionId: owningTask.routerSessionId } : {}),
+          ...(pinnedRouter !== undefined ? { targetRouterSessionId: pinnedRouter } : {}),
         })
         if (slowPathQueue.length > SLOW_PATH_LIMIT) slowPathQueue.shift()
         return
@@ -489,6 +503,7 @@ export async function apply(
           slowPathQueue.push({ content, sourceRef, targetRouterSessionId })
           if (slowPathQueue.length > SLOW_PATH_LIMIT) slowPathQueue.shift()
           recordError(error)
+          scheduleSlowPathRetry(targetRouterSessionId)
         })
     },
   }
@@ -974,6 +989,8 @@ export async function apply(
   // belong to this fiber and die with it, but the QUEUE would otherwise keep
   // entries (and their closures) alive across a reload.
   ctx.effect(() => () => {
+    cancelSlowPathRetry?.()
+    cancelSlowPathRetry = undefined
     runtime.relay.dispose()
     runtime.reviewManager.dispose()
     // Module-level health/header caches survive a plugin reload otherwise.

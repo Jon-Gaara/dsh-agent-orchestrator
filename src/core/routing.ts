@@ -99,7 +99,7 @@ export function routeDecision(item: RouteItem, store: TaskStore, routerSessionId
   if (sourceRef.length === 0) {
     return { ...base, reason: 'sourceRef is required for routing', refused: true }
   }
-  if (item.routingNote !== undefined && typeof item.routingNote !== 'string') {
+  if (item.routingNote !== undefined && item.routingNote !== null && typeof item.routingNote !== 'string') {
     return { ...base, reason: 'routingNote must be a string', refused: true }
   }
   const routingNote = typeof item.routingNote === 'string' ? item.routingNote.trim() : undefined
@@ -160,7 +160,7 @@ export function routeDecision(item: RouteItem, store: TaskStore, routerSessionId
       return { ...base, decision: 'stopped', taskId: task.id, reason }
     }
     case 'ignore':
-      store.upsertDisposition(sourceRef, 'ignore', undefined, item.reason)
+      store.upsertDisposition(sourceRef, 'ignore', undefined, reason)
       return { ...base, decision: 'ignored', reason }
     default:
       // An unrecognized kind must still produce a RouteResult (never `undefined`)

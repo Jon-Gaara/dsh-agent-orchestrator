@@ -183,13 +183,18 @@ export class TaskCoordinator {
         await workerManager.launch(taskId)
       } catch (launchError) {
         this.deps.onError?.(launchError)
+        workerManager.queuePendingDelivery?.(taskId, content, via)
         this.deps.wake?.(taskId)
         return 'queued'
       }
       const task = store.getTask(taskId)
       const hasLiveSession = task?.assignments.some((a) => a.workerSessionId && a.state !== 'ended') ?? false
       if (hasLiveSession) {
-        return await workerManager.deliverRevived(taskId, content, via)
+        try {
+          return await workerManager.deliverRevived(taskId, content, via)
+        } catch (retryError) {
+          this.deps.onError?.(retryError)
+        }
       }
       workerManager.queuePendingDelivery?.(taskId, content, via)
       this.deps.wake?.(taskId)

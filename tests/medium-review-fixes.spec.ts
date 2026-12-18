@@ -20,7 +20,13 @@ import { toLosslessJson, isLosslessJson } from '../src/core/json.ts'
 import { renderJson } from '../src/host/tool-kit.ts'
 import { registerPrompts, registerWorkerPrompt } from '../src/host/prompts.ts'
 import { makeTaskId, makeAssignmentId, makeInputId, makeReviewRunId } from '../src/ids.ts'
-import { selectTierModel } from '../src/host/workspace-root.ts'
+import { selectTierModel, readModelFromAgent } from '../src/host/workspace-root.ts'
+import { ReportRelay } from '../src/host/report-relay.ts'
+import { routeDecision } from '../src/core/routing.ts'
+import { redactString } from '../src/core/approval-preview.ts'
+import { TaskCoordinator } from '../src/host/task-coordinator.ts'
+import { WorkerManager } from '../src/host/worker-manager.ts'
+import { WorkerSlots } from '../src/core/slots.ts'
 import { callRemote, REMOTE_NAMESPACE } from '../src/client/api.ts'
 import { setNotificationsEnabled } from '../src/client/notify.ts'
 import { watchOpenedConversation } from '../src/client/open-watch.ts'
@@ -388,5 +394,147 @@ describe('Medium review fixes — client', () => {
     expect(rightLabels).not.toContain('删除')
     await act(async () => { root.unmount() })
     container.remove()
+  })
+
+  it('markSessionBroken coerces wire string "0" to false on Remote fallback', async () => {
+    const store = new TaskStore()
+    const t = store.createTask({ text: 'ok', ref: 'r1' }, 'general')
+    store.markWorkerSessionBroken(t.id, true)
+    const remote = new RouterWorkerPanel(new Context(), { store, cfg: { maxWorkers: 2 } } as never)
+    await remote.markSessionBroken(t.id, '0')
+    expect(store.getTask(t.id)?.workerSessionBroken).toBeUndefined()
+  })
+
+  it('ReportRelay does not re-add notified key when inject resolves after forgetTask', async () => {
+    let resolveInject!: () => void
+    const injectSpy = vi.fn(() => new Promise<void>((res) => { resolveInject = res }))
+    const store = new TaskStore()
+    const relay = new ReportRelay(store, { inject: injectSpy } as never, 'router-1', undefined, { enabled: true })
+    const t = store.createTask({ text: 'job', ref: 'ref-job' }, 'general')
+    store.transition(t.id, 'running', 'worker')
+    store.setReport(t.id, { kind: 'ready', summary: 'first done', producedAt: 1 })
+    void relay.notify(t.id, t.latestReport!)
+    expect(injectSpy).toHaveBeenCalledTimes(1)
+
+    relay.forgetTask(t.id)
+    resolveInject()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    store.transition(t.id, 'running', 'router')
+    store.setReport(t.id, { kind: 'ready', summary: 'second done', producedAt: 2 })
+    void relay.notify(t.id, t.latestReport!)
+    expect(injectSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('restoreStoreWithKv retries a single transient kv.get error before degrading', async () => {
+    const s = new TaskStore()
+    s.createTask({ text: 'persisted', ref: 'p1' }, 'general')
+    const payload = JSON.stringify({ tasks: s.listTasks(), dispositions: s.listDispositions() })
+    let calls = 0
+    const { store } = await restoreStoreWithKv({} as never, {
+      get: async () => {
+        calls++
+        if (calls === 1) throw new Error('transient glitch')
+        return payload
+      },
+      set: async () => {},
+    })
+    expect(calls).toBe(2)
+    expect(store.listTasks()).toHaveLength(1)
+  })
+
+  it('callRemote falls back on non-JSON 404 (unmounted route) but never replays aborted POST writes', async () => {
+    const nsSpy = vi.fn(async () => ({ ok: true, value: { maxWorkers: 2, tasks: [] } }))
+    const rpcSpy = vi.fn(async () => ({ ok: true, value: { answered: true } }))
+    const ctx = {
+      remote: { [REMOTE_NAMESPACE]: { snapshot: nsSpy, answerApproval: nsSpy } },
+      connection: { rpc: { call: rpcSpy } },
+    }
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('Not Found', { status: 404, headers: { 'content-type': 'text/plain' } })))
+    const readRes = await callRemote(ctx as never, 'snapshot')
+    expect(readRes).toEqual({ maxWorkers: 2, tasks: [] })
+    expect(nsSpy).toHaveBeenCalledTimes(1)
+
+    nsSpy.mockClear()
+    const abortErr = Object.assign(new Error('timed out'), { name: 'TimeoutError' })
+    vi.stubGlobal('fetch', vi.fn(async () => { throw abortErr }))
+    const postRes = await callRemote(ctx as never, 'answerApproval', { taskId: 't1', decision: 'allow' })
+    expect(postRes).toBeNull()
+    expect(nsSpy).not.toHaveBeenCalled()
+    expect(rpcSpy).not.toHaveBeenCalled()
+  })
+
+  it('readModelFromAgent prefers ctx.get and guards undeclared ctx.sessionProjections throws; routing/preview/open-watch edge cases', () => {
+    const directTrap = vi.fn(() => { throw new Error('undeclared Cordis property access') })
+    const fakeCtx = Object.defineProperty(
+      { get: () => undefined },
+      'sessionProjections',
+      { get: directTrap },
+    )
+    expect(readModelFromAgent(fakeCtx, { session: { id: 's1' } })).toBeUndefined()
+    expect(directTrap).toHaveBeenCalledTimes(1)
+
+    const viaGetTrap = vi.fn(() => { throw new Error('should not touch direct property when ctx.get returns service') })
+    const ctxWithGet = Object.defineProperty(
+      {
+        get: (name: string) => name === 'sessionProjections'
+          ? { getProjections: () => ({ values: { modelSelection: { lastUsed: { provider: 'openai', model: 'gpt-5' }, next: null } } }) }
+          : undefined,
+      },
+      'sessionProjections',
+      { get: viaGetTrap },
+    )
+    expect(readModelFromAgent(ctxWithGet, { session: { id: 's1' } })).toEqual({ provider: 'openai', model: 'gpt-5' })
+    expect(viaGetTrap).not.toHaveBeenCalled()
+
+    const store = new TaskStore()
+    const res = routeDecision(
+      { kind: 'ignore', sourceRef: 'msg-1', routingNote: null as never, reason: 'dup' },
+      store,
+    )
+    expect(res.refused).not.toBe(true)
+    expect(store.listDispositions().find((d) => d.sourceRef === 'msg-1')?.kind).toBe('ignore')
+
+    expect(redactString('Authorization: Digest username="alice"')).toBe('Authorization: Digest ***')
+    expect(redactString('{"Authorization":"Bearer xyz","ok":1}')).toBe('{"Authorization":"***","ok":1}')
+
+    let scheduledFn: (() => void) | undefined
+    watchOpenedConversation({
+      count: () => { throw new Error('view unmounted') },
+      projectionHasTurns: true,
+      onUnrendered: vi.fn(),
+      schedule: (fn) => { scheduledFn = fn; return 1 },
+    })
+    expect(() => scheduledFn?.()).not.toThrow()
+  })
+
+  it('TaskCoordinator queues follow-up on launch failure and WorkerManager rejects queuing terminal tasks', async () => {
+    const store = new TaskStore()
+    const slots = new WorkerSlots(1)
+    const wm = new WorkerManager({
+      ctx: {} as never,
+      store,
+      slots,
+      bridge: { inject: vi.fn(), create: vi.fn() } as never,
+      config: { maxWorkers: 1, routerPreset: 'r', workerPreset: 'w', roleMap: {} } as never,
+    })
+
+    const stopped = store.createTask({ text: 'stopped', ref: 'ref-s' }, 'general')
+    store.transition(stopped.id, 'stopped', 'human')
+    wm.queuePendingDelivery(stopped.id, 'should ignore', 'fast-path')
+    expect(wm.pendingDeliveryCount).toBe(0)
+
+    const readyTask = store.createTask({ text: 'revive', ref: 'ref-r' }, 'general')
+    store.transition(readyTask.id, 'ready', 'worker', 'done')
+    const queueSpy = vi.spyOn(wm, 'queuePendingDelivery')
+    vi.spyOn(wm, 'deliverRevived').mockRejectedValueOnce(new Error('no worker session'))
+    vi.spyOn(wm, 'launch').mockRejectedValueOnce(new Error('launch boom'))
+
+    const coord = new TaskCoordinator({ store, workerManager: wm, routerRegistry: { resolveTargetRouter: () => undefined } as never, relay: { forgetTask: vi.fn(), clearTerminalDedup: vi.fn() } as never })
+    const outcome = await coord.attach({ taskId: readyTask.id, content: 'follow up', sourceRef: 'f1', via: 'fast-path' })
+    expect(outcome).toEqual({ attached: true, delivery: 'queued' })
+    expect(queueSpy).toHaveBeenCalledWith(readyTask.id, 'follow up', 'fast-path')
   })
 })

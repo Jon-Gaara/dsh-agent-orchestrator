@@ -129,13 +129,14 @@ function PanelHost(): unknown {
     load: () => snapshot(ctx),
     openWorkerSession: (sessionId: string) => { openSessionTranscript(ctx, sessionId) },
     deleteTask: (taskId: string) => {
-      if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
-        const localized = ctx.locale.bind?.(LOCALE_NS)?.('panel.deleteConfirm')
-        const message = localized && localized !== 'panel.deleteConfirm'
-          ? localized
-          : 'Remove this finished task from the panel?'
-        if (!window.confirm(message)) return Promise.resolve(false)
+      if (typeof window === 'undefined' || typeof window.confirm !== 'function') {
+        return Promise.resolve(false)
       }
+      const localized = ctx.locale.bind?.(LOCALE_NS)?.('panel.deleteConfirm')
+      const message = localized && localized !== 'panel.deleteConfirm'
+        ? localized
+        : 'Remove this finished task from the panel?'
+      if (!window.confirm(message)) return Promise.resolve(false)
       return deleteTask(ctx, taskId)
     },
     // Destructive and irreversible: always confirm first (fail closed when no

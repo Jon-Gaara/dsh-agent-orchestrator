@@ -18,24 +18,62 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 const CAP_BYTES = 1 << 20
+const MAX_PENDING_WRITES = 256
 
 /** Bytes written since the last rotation (an estimate; no statSync per line). */
 let written = 0
+let ensuredDir: string | undefined
+let pendingWrites = 0
 let writeQueue: Promise<void> = Promise.resolve()
 
 const NL = '\n'
 
-const safeStringify = (data: Record<string, unknown>): string => {
-  const seen = new WeakSet<object>()
-  return JSON.stringify(data, (_k, value) => {
-    if (typeof value === 'bigint') return value.toString()
-    if (value !== null && typeof value === 'object') {
-      if (seen.has(value)) return '[Circular]'
-      seen.add(value)
+const normalizeForLog = (value: unknown, ancestors: Set<object>): unknown => {
+  if (value === null) return null
+  switch (typeof value) {
+    case 'string':
+    case 'number':
+    case 'boolean':
+      return value
+    case 'bigint':
+      return value.toString()
+    case 'undefined':
+    case 'function':
+    case 'symbol':
+      return undefined
+    default:
+      break
+  }
+  const obj = value as object
+  if (ancestors.has(obj)) return '[Circular]'
+  ancestors.add(obj)
+  try {
+    if (Array.isArray(obj)) {
+      return obj.map((item) => normalizeForLog(item, ancestors) ?? null)
     }
-    return value
-  })
+    if (obj instanceof Error) {
+      return { name: obj.name, message: obj.message }
+    }
+    if (obj instanceof Date) {
+      return obj.toISOString()
+    }
+    const out: Record<string, unknown> = {}
+    for (const key of Object.keys(obj)) {
+      try {
+        const normalized = normalizeForLog((obj as Record<string, unknown>)[key], ancestors)
+        if (normalized !== undefined) out[key] = normalized
+      } catch {
+        out[key] = '[Unreadable]'
+      }
+    }
+    return out
+  } finally {
+    ancestors.delete(obj)
+  }
 }
+
+const safeStringify = (data: Record<string, unknown>): string =>
+  JSON.stringify(normalizeForLog(data, new Set<object>())) ?? '{}'
 
 /**
  * Append one diagnostic line.
@@ -46,16 +84,22 @@ const safeStringify = (data: Record<string, unknown>): string => {
 export function debugLog(message: string, data?: Record<string, unknown>): void {
   const setting = process.env.DSH_ORCHESTRATOR_DEBUG ?? ''
   if (setting === '0' || setting === 'false') return
+  if (pendingWrites >= MAX_PENDING_WRITES) return
   try {
     const target = setting.length > 0
       ? setting
       : join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'orchestrator-debug.log')
+    const dir = dirname(target)
     const detail = data === undefined ? '' : ` ${safeStringify(data)}`
     const line = `${new Date().toISOString()} ${message}${detail}${NL}`
     const bytes = Buffer.byteLength(line, 'utf8')
+    pendingWrites++
     writeQueue = writeQueue.then(async () => {
       try {
-        await mkdir(dirname(target), { recursive: true })
+        if (ensuredDir !== dir) {
+          await mkdir(dir, { recursive: true })
+          ensuredDir = dir
+        }
         await appendFile(target, line)
         written += bytes
         if (written > CAP_BYTES) {
@@ -63,7 +107,10 @@ export function debugLog(message: string, data?: Record<string, unknown>): void 
           await writeFile(target, '')
         }
       } catch {
+        ensuredDir = undefined
         // Diagnostics are best-effort; a failed write must stay invisible.
+      } finally {
+        pendingWrites = Math.max(0, pendingWrites - 1)
       }
     })
   } catch {

@@ -97,7 +97,11 @@ export async function createRouterModelApplier(opts: {
       const viaGet = carrier.get('sessionProjections') as ProjectionShape | undefined
       if (viaGet !== undefined) return viaGet
     }
-    return carrier.sessionProjections
+    try {
+      return carrier.sessionProjections
+    } catch {
+      return undefined
+    }
   }
 
   const maybeApply = async (agent: unknown): Promise<void> => {

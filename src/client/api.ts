@@ -167,6 +167,7 @@ const HTTP_TIMEOUT_MS = 15_000
 type HttpCallResult =
   | { kind: 'ok'; value: unknown }
   | { kind: 'client-error'; status: number }
+  | { kind: 'aborted' }
   | { kind: 'transport-error' }
 
 async function callHttp(method: RemoteMethod, args: Record<string, unknown>): Promise<HttpCallResult> {
@@ -196,15 +197,22 @@ async function callHttp(method: RemoteMethod, args: Record<string, unknown>): Pr
       })
     }
     if (!response.ok) {
-      logFailureOnce('http', method, new Error(`HTTP ${response.status}`))
-      if (response.status >= 400 && response.status < 500) {
+      const isJson = (response.headers.get('content-type') ?? '').includes('application/json')
+      if (response.status === 400 || response.status === 409 || (response.status === 404 && isJson)) {
         return { kind: 'client-error', status: response.status }
+      }
+      if (response.status >= 500) {
+        logFailureOnce('http', method, new Error(`HTTP ${response.status}`))
       }
       return { kind: 'transport-error' }
     }
     return { kind: 'ok', value: await response.json() }
   } catch (error) {
     logFailureOnce('http', method, error)
+    const name = (error as { name?: string } | undefined)?.name
+    if (name === 'TimeoutError' || name === 'AbortError') {
+      return { kind: 'aborted' }
+    }
     return { kind: 'transport-error' }
   }
 }
@@ -216,10 +224,11 @@ export async function callRemote(
 ): Promise<unknown> {
   // The bundle's own HTTP route first: it is the only carrier a third-party
   // bundle can rely on (see PANEL_ROUTE). Do NOT fall back to RPC transports
-  // when HTTP explicitly refused the request with a 4xx business error.
+  // when HTTP refused with a business error, or when a mutating request aborted/timed out.
   const http = await callHttp(method, args)
   if (http.kind === 'ok') return http.value
   if (http.kind === 'client-error') return null
+  if (http.kind === 'aborted' && !READ_METHODS.has(method)) return null
   const direct = await callNamespace(ctx, method, args)
   if (direct !== null) return direct
   return callChannel(ctx, method, args)

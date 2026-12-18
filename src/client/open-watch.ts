@@ -76,11 +76,11 @@ export const watchOpenedConversation = (deps: {
   let cancelled = false
   const run = (): void => {
     if (cancelled) return
-    const turns = deps.count()
-    // Negative means "could not tell" — never act on that.
-    if (turns < 0) return
-    if (!looksUnrendered(turns, deps.projectionHasTurns)) return
     try {
+      const turns = deps.count()
+      // Negative means "could not tell" — never act on that.
+      if (turns < 0) return
+      if (!looksUnrendered(turns, deps.projectionHasTurns)) return
       deps.onUnrendered()
     } catch {
       // Reporting is best effort; never let it break navigation.

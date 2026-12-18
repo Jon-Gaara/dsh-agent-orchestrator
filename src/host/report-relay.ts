@@ -403,8 +403,10 @@ export class ReportRelay {
   private settle(delivery: PendingDelivery): void {
     delivery.cancelTimer?.()
     delivery.cancelTimer = undefined
-    // Only remove OUR entry: a newer delivery may hold the same key.
-    if (this.pending.get(delivery.key) === delivery) this.pending.delete(delivery.key)
+    // If forgetTask / cancelPending (or a newer delivery) already removed or
+    // replaced this entry while `inject` was in flight, do NOT re-record `notified`.
+    if (this.pending.get(delivery.key) !== delivery) return
+    this.pending.delete(delivery.key)
     if (TERMINAL_KINDS.includes(delivery.kind)) this.rememberNotified(delivery.key)
   }
 

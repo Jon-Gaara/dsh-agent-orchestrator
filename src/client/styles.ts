@@ -662,10 +662,10 @@ export const PANEL_CSS = `/*
 }
 
 .dsrw-rail-running { background: var(--dsw-alias-brand-primary, currentColor); }
-.dsrw-rail-waiting { background: var(--dsw-alias-status-warning, #d9930d); }
-.dsrw-rail-blocked { background: var(--dsw-alias-status-warning, #d9930d); }
-.dsrw-rail-failed  { background: var(--dsw-alias-status-danger, #d93a3a); }
-.dsrw-rail-ready   { background: var(--dsw-alias-status-success, #2f9e44); }
+.dsrw-rail-waiting { background: var(--dsw-alias-state-warn-primary, #d9930d); }
+.dsrw-rail-blocked { background: var(--dsw-alias-state-warn-primary, #d9930d); }
+.dsrw-rail-failed  { background: var(--dsw-alias-state-error-primary, #d93a3a); }
+.dsrw-rail-ready   { background: var(--dsw-alias-state-success-primary, #2f9e44); }
 .dsrw-rail-stopped { background: var(--dsw-alias-border-l2, color-mix(in srgb, currentColor 25%, transparent)); }
 .dsrw-rail-pending { background: transparent; }
 
@@ -754,8 +754,8 @@ export const PANEL_CSS = `/*
   margin-top: 8px;
   padding: 7px 9px;
   border-radius: 7px;
-  border: 1px solid color-mix(in srgb, var(--dsw-alias-status-warning, #d9930d) 32%, transparent);
-  background: color-mix(in srgb, var(--dsw-alias-status-warning, #d9930d) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d9930d) 32%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d9930d) 10%, transparent);
 }
 
 .dsrw-approval-row {
@@ -785,7 +785,7 @@ export const PANEL_CSS = `/*
   flex-direction: column;
   gap: 4px;
   padding-top: 4px;
-  border-top: 1px solid color-mix(in srgb, var(--dsw-alias-status-warning, #d9930d) 24%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d9930d) 24%, transparent);
 }
 
 .dsrw-approval-preview-code {
@@ -862,7 +862,7 @@ export const PANEL_CSS = `/*
 
 .dsrw-approval-icon {
   display: inline-flex;
-  color: var(--dsw-alias-status-warning, #d9930d);
+  color: var(--dsw-alias-state-warn-primary, #d9930d);
   flex: none;
 }
 
@@ -910,13 +910,13 @@ export const PANEL_CSS = `/*
 }
 
 .dsrw-btn-reject {
-  border-color: color-mix(in srgb, var(--dsw-alias-status-danger, #d93a3a) 55%, transparent);
-  color: var(--dsw-alias-status-danger, #d93a3a);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #d93a3a) 55%, transparent);
+  color: var(--dsw-alias-state-error-primary, #d93a3a);
   background: transparent;
 }
 
 .dsrw-btn-reject:hover:not([disabled]) {
-  background: color-mix(in srgb, var(--dsw-alias-status-danger, #d93a3a) 10%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #d93a3a) 10%, transparent);
 }
 
 /* ---- attention (waiting) banner ---- */
@@ -1030,8 +1030,8 @@ export const PANEL_CSS = `/*
 
 /* Ending a Task is the heavier choice, so it sits apart and reads red on hover. */
 .dsrw-actions-right .dsrw-action:hover {
-  color: var(--dsw-alias-status-danger, #d93a3a);
-  border-color: color-mix(in srgb, var(--dsw-alias-status-danger, #d93a3a) 35%, transparent);
+  color: var(--dsw-alias-state-error-primary, #d93a3a);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #d93a3a) 35%, transparent);
 }
 /* ---- polish pass ---- */
 
@@ -1074,7 +1074,7 @@ export const PANEL_CSS = `/*
 
 /* A row that needs a person is legible as such before reading anything. */
 .dsrw-task-needs-human {
-  border-color: color-mix(in srgb, var(--dsw-alias-status-warning, #d9930d) 42%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d9930d) 42%, transparent);
 }
 
 /* The armed row is the one the next message goes to; it should read as chosen,

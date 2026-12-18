@@ -121,7 +121,11 @@ const resolveProjections = (ctx: unknown): ProjectionServiceLike | undefined => 
     const viaGet = carrier.get('sessionProjections') as ProjectionServiceLike | undefined
     if (viaGet !== undefined) return viaGet
   }
-  return carrier?.sessionProjections
+  try {
+    return carrier?.sessionProjections
+  } catch {
+    return undefined
+  }
 }
 
 /**

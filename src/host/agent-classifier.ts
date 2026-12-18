@@ -55,6 +55,7 @@ interface Classified {
   scopedDisposer?: () => void
   promptDisposer?: () => void
   allowDisposer?: () => void
+  reviewToolDisposer?: () => void
   pathGuardDisposers?: Array<() => void>
 }
 
@@ -62,18 +63,21 @@ const resetSessionClassification = (done: Classified): void => {
   try { done.scopedDisposer?.() } catch { /* ignore */ }
   try { done.promptDisposer?.() } catch { /* ignore */ }
   try { done.allowDisposer?.() } catch { /* ignore */ }
+  try { done.reviewToolDisposer?.() } catch { /* ignore */ }
   for (const dispose of done.pathGuardDisposers ?? []) {
     try { dispose() } catch { /* ignore */ }
   }
   delete done.scopedDisposer
   delete done.promptDisposer
   delete done.allowDisposer
+  delete done.reviewToolDisposer
   delete done.pathGuardDisposers
   done.scoped = false
   done.scopedForPreset = undefined
   done.prompted = false
   done.listed = false
   done.pathGuarded = false
+  done.reviewToolRegistered = false
 }
 
 /** Everything the classifier reaches outside itself. */
@@ -218,12 +222,14 @@ export const createAgentClassifier = (deps: ClassifierDeps): AgentClassifier => 
         resetSessionClassification(done)
       }
       done.role = 'reviewer'
+      done.scopedForPreset = preset
       const agentTools = (agent.ctx as unknown as {
         tools?: { restrict?: (f: unknown) => unknown; register?: (d: unknown) => unknown }
       }).tools
       if (!done.reviewToolRegistered && typeof agentTools?.register === 'function') {
         try {
-          agentTools.register(review.toolDef)
+          const disposer = agentTools.register(review.toolDef)
+          if (typeof disposer === 'function') done.reviewToolDisposer = disposer as () => void
           done.reviewToolRegistered = true
         } catch (error) {
           debugLog('classify: review tool registration threw', { sessionId, message: String(error) })
