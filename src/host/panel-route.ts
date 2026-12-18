@@ -109,7 +109,7 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
           const snapshot = makeSnapshot(
             deps.store, deps.cfg, deps.liveCounts, storedSessions, deps.pendingApprovals,
             deps.sessionOpenable, deps.selectedTaskId?.(), deps.selectedTargets?.(),
-            deps.pendingApprovalDetails, deps.quietState?.(),
+            deps.pendingApprovalDetails, deps.quietState?.(), deps.observabilityState?.(),
           )
           debugLog('route: snapshot served', {
             tasks: snapshot.tasks.length,

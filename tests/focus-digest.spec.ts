@@ -328,6 +328,44 @@ describe('Panel / Route / Remote controls for Focus mode & Digest flush', () => 
     })
     expect(uiQuietSpy).toHaveBeenCalledWith(false)
     expect(uiFlushSpy).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('.dsrw-obs-strip')).toBeNull()
+    expect(container.querySelector('.dsrw-build')?.textContent).toBe('b15')
+
+    await act(async () => {
+      root.render(React.createElement(Panel, {
+        snapshot: {
+          running: 0,
+          maxWorkers: 2,
+          queued: 0,
+          needsHuman: 0,
+          quietMode: true,
+          triggers: {
+            scripts: 2,
+            subprocessAvailable: true,
+            webhookActive: true,
+            queuedOffline: 1,
+            lastError: 'ambiguous-router',
+          },
+          journal: {
+            enabled: true,
+            dir: 'DailyNotes',
+            recordedCount: 4,
+          },
+          tasks: [],
+        },
+        actions: actions as never,
+        onToggleQuiet: uiQuietSpy,
+        onFlushDigest: uiFlushSpy,
+        t: (key: string) => (zh as unknown as Record<string, string>)[key] ?? key,
+      }))
+    })
+    const stripText = container.querySelector('.dsrw-obs-strip')?.textContent ?? ''
+    expect(stripText).toContain('触发器:')
+    expect(stripText).toContain('脚本 2')
+    expect(stripText).toContain('Webhook 已启用')
+    expect(stripText).toContain('离线待投 1')
+    expect(stripText).toContain('日记:')
+    expect(stripText).toContain('DailyNotes · 4 条')
     await act(async () => { root.unmount() })
     container.remove()
   })

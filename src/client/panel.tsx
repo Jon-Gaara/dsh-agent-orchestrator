@@ -879,7 +879,7 @@ const header = h(
             // that tells them apart without opening devtools. At the end of the
             // subtitle it is always on screen and never competes with the title.
             h('span', { key: 'sep', className: 'dsrw-subtitle-sep' }, '·'),
-            h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b14'),
+            h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b15'),
           ),
         ),
       ),
@@ -992,6 +992,66 @@ const header = h(
         snapshot.needsHuman > 0 ? 'dsrw-metric-needs-human' : 'dsrw-metric-quiet',
       ),
     ),
+    snapshot.triggers !== undefined || snapshot.journal !== undefined
+      ? h(
+          'div',
+          { key: 'obs', className: 'dsrw-obs-strip' },
+          snapshot.triggers !== undefined
+            ? (() => {
+                const tr = snapshot.triggers
+                const parts: string[] = []
+                if (tr.scripts > 0) {
+                  parts.push(`${t('panel.triggersScripts')} ${tr.scripts}`)
+                  if (!tr.subprocessAvailable) parts.push(t('panel.triggersNoSubprocess'))
+                }
+                if (tr.webhookActive) parts.push(t('panel.triggersWebhookOn'))
+                else if (tr.webhookMissingSecret) parts.push(t('panel.triggersWebhookNoSecret'))
+                if (tr.queuedOffline > 0) parts.push(`${t('panel.triggersQueued')} ${tr.queuedOffline}`)
+                const warn = !tr.subprocessAvailable || tr.webhookMissingSecret === true
+                const cls = tr.lastError !== undefined
+                  ? 'dsrw-obs-pill dsrw-obs-error'
+                  : (warn ? 'dsrw-obs-pill dsrw-obs-warn' : 'dsrw-obs-pill')
+                return h(
+                  'span',
+                  {
+                    key: 'triggers',
+                    className: cls,
+                    ...(tr.lastError !== undefined ? { title: `${t('panel.statusError')}: ${tr.lastError}` } : {}),
+                  },
+                  h('span', { key: 'k', className: 'dsrw-obs-key' }, `${t('panel.triggers')}: `),
+                  h('span', { key: 'v', className: 'dsrw-obs-val' }, parts.join(' · ') || 'ON'),
+                  tr.lastError !== undefined
+                    ? h('span', { key: 'err', className: 'dsrw-obs-err-tag' }, ` (${t('panel.statusError')})`)
+                    : null,
+                )
+              })()
+            : null,
+          snapshot.journal !== undefined
+            ? (() => {
+                const jr = snapshot.journal
+                const labelParts: string[] = []
+                if (jr.dir) labelParts.push(jr.dir)
+                labelParts.push(`${jr.recordedCount} ${t('panel.journalRecorded')}`)
+                const cls = jr.lastError !== undefined
+                  ? 'dsrw-obs-pill dsrw-obs-error'
+                  : (!jr.enabled ? 'dsrw-obs-pill dsrw-obs-warn' : 'dsrw-obs-pill')
+                return h(
+                  'span',
+                  {
+                    key: 'journal',
+                    className: cls,
+                    ...(jr.lastError !== undefined ? { title: `${t('panel.statusError')}: ${jr.lastError}` } : {}),
+                  },
+                  h('span', { key: 'k', className: 'dsrw-obs-key' }, `${t('panel.journal')}: `),
+                  h('span', { key: 'v', className: 'dsrw-obs-val' }, labelParts.join(' · ')),
+                  jr.lastError !== undefined
+                    ? h('span', { key: 'err', className: 'dsrw-obs-err-tag' }, ` (${t('panel.statusError')})`)
+                    : null,
+                )
+              })()
+            : null,
+        )
+      : null,
   )
 
   // The filter strip carries the totals: one row that both counts and selects.

@@ -33,7 +33,14 @@ import { isTaskNeedingHuman } from '../core/report-align.ts'
 import { debugLog } from '../core/debug.ts'
 import type { PluginConfig } from '../config.ts'
 import type { ApprovalPreviewDetail } from './approval-bridge.ts'
-import type { PanelSnapshot, PanelTask, PendingApprovalSummary, Task } from '../types.ts'
+import type {
+  PanelJournalStatus,
+  PanelSnapshot,
+  PanelTask,
+  PanelTriggerStatus,
+  PendingApprovalSummary,
+  Task,
+} from '../types.ts'
 
 /** Prototype descriptor key typert-protocol's `Remote` decorator writes. */
 const REMOTE_METHOD_DESCRIPTOR = '@deepseek-ai/dsh-typert-protocol/remote-methods'
@@ -184,6 +191,11 @@ export function makeSnapshot(
     quietMode: boolean
     digestPendingByRouter?: Record<string, number>
   },
+  /** Optional Triggers & Journal observability strips (v1.5). */
+  observabilityState?: {
+    triggers?: PanelTriggerStatus
+    journal?: PanelJournalStatus
+  },
 ): PanelSnapshot {
   const now = Date.now()
   const approvals = pendingApprovals?.()
@@ -202,6 +214,8 @@ export function makeSnapshot(
     ...(pendingByRouter !== undefined && Object.keys(pendingByRouter).length > 0
       ? { digestPendingByRouter: pendingByRouter }
       : {}),
+    ...(observabilityState?.triggers !== undefined ? { triggers: observabilityState.triggers } : {}),
+    ...(observabilityState?.journal !== undefined ? { journal: observabilityState.journal } : {}),
     // IMPORTANT #8: the live slot counters come from the entry's
     // WorkerSlots/WorkerManager (`runningCount` counts NORMAL slots only —
     // the documented meaning the panel shows as `running / maxWorkers`).
@@ -286,6 +300,8 @@ export interface RemoteDeps {
   onSetQuietMode?: (enabled: boolean) => Promise<{ quietMode: boolean; flushedTasks: number }> | { quietMode: boolean; flushedTasks: number }
   /** Immediately push buffered digests to active Routers. */
   onFlushDigest?: (routerSessionId?: string) => Promise<{ flushedRouters: number; flushedTasks: number; failedRouters: number }> | { flushedRouters: number; flushedTasks: number; failedRouters: number }
+  /** Optional Triggers & Journal observability state reader. */
+  observabilityState?: () => { triggers?: PanelTriggerStatus; journal?: PanelJournalStatus }
 }
 
 /**
@@ -320,6 +336,7 @@ export class RouterWorkerPanel extends TypertRemoteService {
       this.deps.selectedTargets?.(),
       this.deps.pendingApprovalDetails,
       this.deps.quietState?.(),
+      this.deps.observabilityState?.(),
     )
     // Served-snapshot diagnostics: this line distinguishes "the Client never
     // called" (a Client-half loading problem) from "the Client called and got

@@ -85,6 +85,7 @@ export class TriggerRouter {
   private readonly fingerprints = new Map<string, string>()
   private readonly idempotency = new Map<string, Map<string, number>>()
   private persistChain: Promise<void> = Promise.resolve()
+  private lastError: string | undefined
 
   constructor(
     private readonly deps: {
@@ -213,6 +214,14 @@ export class TriggerRouter {
     return this.queue.length
   }
 
+  /** Snapshot of trigger queue & recent routing error for panel observability. */
+  getStatus(): { queuedOffline: number; lastError?: string } {
+    return {
+      queuedOffline: this.queue.length,
+      ...(this.lastError !== undefined ? { lastError: this.lastError } : {}),
+    }
+  }
+
   isInCooldown(triggerId: string, cooldownMs = 0, now = Date.now()): boolean {
     if (cooldownMs <= 0) return false
     const last = this.cooldowns.get(triggerId)
@@ -321,9 +330,11 @@ export class TriggerRouter {
 
     const resolved = await this.resolveTarget(input.target)
     if (resolved.kind === 'misconfigured') {
+      this.lastError = `${input.triggerId}: ${resolved.error}`
       return { status: 'misconfigured', error: resolved.error }
     }
     if (resolved.kind === 'ambiguous') {
+      this.lastError = `${input.triggerId}: ambiguous-router (${resolved.matches})`
       debugLog('triggers: ambiguous workspace router match', {
         triggerId: input.triggerId,
         workspace: input.target.workspace,
@@ -333,6 +344,7 @@ export class TriggerRouter {
     }
     if (resolved.kind === 'offline') {
       if (input.target.queueWhenOffline === false) {
+        this.lastError = `${input.triggerId}: no-router`
         return { status: 'no-router' }
       }
       const ttl = this.deps.queueTtlMs ?? DEFAULT_QUEUE_TTL_MS
@@ -352,8 +364,10 @@ export class TriggerRouter {
     try {
       await this.deps.bridge.inject(resolved.routerSessionId, input.message)
       await this.recordCooldown(input.triggerId, now)
+      this.lastError = undefined
       return { status: 'delivered', routerSessionId: resolved.routerSessionId }
     } catch (error) {
+      this.lastError = `${input.triggerId}: ${error instanceof Error ? error.message : String(error)}`
       this.deps.onError?.(error)
       return { status: 'failed', error: String(error) }
     }

@@ -211,6 +211,31 @@ export interface PanelTask {
    */
   workerSessionOpenable?: boolean
 }
+export interface PanelTriggerStatus {
+  /** Number of configured scheduled script triggers (`triggers.scripts.length`). */
+  scripts: number
+  /** False when script triggers are configured but `ctx.subprocess` is missing (fail-closed). */
+  subprocessAvailable: boolean
+  /** True when the anonymous webhook endpoint is enabled and armed with a secret. */
+  webhookActive: boolean
+  /** True when webhook is enabled without a secret (fail-closed 503). */
+  webhookMissingSecret?: boolean
+  /** Pending offline trigger events persisted in `trigger-queue-v1`. */
+  queuedOffline: number
+  /** Most recent trigger routing/delivery error summary, if any. */
+  lastError?: string
+}
+
+export interface PanelJournalStatus {
+  enabled: boolean
+  /** Configured journal directory name/path, when set. */
+  dir?: string
+  /** Number of entries appended to the journal during this session. */
+  recordedCount: number
+  /** Most recent journal write/config error message, if any. */
+  lastError?: string
+}
+
 export interface PanelSnapshot {
   running: number; maxWorkers: number; queued: number; needsHuman: number
   tasks: PanelTask[]
@@ -233,4 +258,8 @@ export interface PanelSnapshot {
   quietMode?: boolean
   /** Buffered P1 task counts keyed by routerSessionId (v1.5). */
   digestPendingByRouter?: Record<string, number>
+  /** Optional Triggers observability status (v1.5). */
+  triggers?: PanelTriggerStatus
+  /** Optional Markdown Journal observability status (v1.4/v1.5). */
+  journal?: PanelJournalStatus
 }

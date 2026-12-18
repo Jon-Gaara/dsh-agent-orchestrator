@@ -612,6 +612,31 @@ export async function apply(
     }
     registry.setSelectedTarget(taskId, store.getTask(taskId)?.routerSessionId)
   }
+  let scriptsActive = false
+  const getObservabilityState = () => {
+    const scripts = cfg.triggers?.scripts?.length ?? 0
+    const webhookEnabled = cfg.triggers?.webhook?.enabled === true
+    const hasSecret = typeof cfg.triggers?.webhook?.secret === 'string' && cfg.triggers.webhook.secret.trim().length > 0
+    const triggerStatus = runtime.triggerRouter.getStatus()
+    const triggers = (scripts > 0 || webhookEnabled || triggerStatus.queuedOffline > 0 || triggerStatus.lastError !== undefined)
+      ? {
+          scripts,
+          subprocessAvailable: scripts === 0 || scriptsActive,
+          webhookActive: webhookEnabled && hasSecret,
+          ...(webhookEnabled && !hasSecret ? { webhookMissingSecret: true } : {}),
+          queuedOffline: triggerStatus.queuedOffline,
+          ...(triggerStatus.lastError !== undefined ? { lastError: triggerStatus.lastError } : {}),
+        }
+      : undefined
+    const jStatus = runtime.journal.getStatus()
+    const journal = (cfg.journal?.enabled === true || jStatus.lastError !== undefined)
+      ? jStatus
+      : undefined
+    return {
+      ...(triggers !== undefined ? { triggers } : {}),
+      ...(journal !== undefined ? { journal } : {}),
+    }
+  }
   ctx.effect(() => {
     // The Client reaches this only when the service is actually mounted; a
     // registration failure is otherwise invisible (the panel just shows an
@@ -648,6 +673,7 @@ export async function apply(
     }),
     onSetQuietMode: (enabled) => runtime.digestBuffer.setQuietMode(enabled),
     onFlushDigest: (routerSessionId) => runtime.digestBuffer.flushAll(routerSessionId),
+    observabilityState: getObservabilityState,
       })
       debugLog('remote: routerWorkerPanel registered')
       // The HTTP route is what the browser actually uses (see panel-route.ts).
@@ -675,6 +701,7 @@ export async function apply(
         }),
         onSetQuietMode: (enabled) => runtime.digestBuffer.setQuietMode(enabled),
         onFlushDigest: (routerSessionId) => runtime.digestBuffer.flushAll(routerSessionId),
+        observabilityState: getObservabilityState,
       })
       return () => {
         try { dispose() } finally { disposeRoute() }
@@ -1057,6 +1084,7 @@ export async function apply(
       return () => clearInterval(handle)
     },
   })
+  scriptsActive = scriptTriggers.active
   const disposeWebhook = cfg.triggers?.webhook?.enabled === true
     ? registerWebhookRoute(ctx, { config: cfg.triggers.webhook, router: runtime.triggerRouter })
     : () => {}
