@@ -1274,4 +1274,45 @@ export const PANEL_CSS = `/*
   opacity: 0.8;
   padding-left: 4px;
 }
+
+/* Triggers & Journal observability status strip (v1.4/v1.5). */
+.dsrw-obs-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.dsrw-obs-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: color-mix(in srgb, currentColor 4%, transparent);
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, currentColor);
+}
+
+.dsrw-obs-key {
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary, currentColor);
+}
+
+.dsrw-obs-warn {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d9930d) 40%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d9930d) 10%, transparent);
+  color: var(--dsw-alias-state-warn-primary, #d97706);
+}
+
+.dsrw-obs-error {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #ef4444) 40%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #ef4444) 10%, transparent);
+  color: var(--dsw-alias-state-error-primary, #dc2626);
+}
+
+.dsrw-obs-err-tag {
+  font-weight: 600;
+}
 `

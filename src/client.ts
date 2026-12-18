@@ -52,6 +52,8 @@ import {
   selectTarget,
   snapshot,
   startReview,
+  setQuietMode,
+  flushDigest,
   stopTask,
   viewApprovalPreview,
   viewReport,
@@ -164,6 +166,8 @@ function PanelHost(): unknown {
     },
     loadApprovalPreview: (taskId: string, approvalId: string) => viewApprovalPreview(ctx, taskId, approvalId),
     startReview: (taskId: string) => startReview(ctx, taskId),
+    onToggleQuiet: (enabled: boolean) => setQuietMode(ctx, enabled),
+    onFlushDigest: () => flushDigest(ctx),
     // The original request is READ-ONLY — a genuine Host read, never an
     // alias of a mutating action.
     loadSource: (taskId: string) => viewSource(ctx, taskId),

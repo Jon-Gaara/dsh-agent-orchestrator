@@ -88,6 +88,72 @@ export interface ReviewConfig {
   timeoutMs?: number
 }
 
+export interface TriggerRoutingTarget {
+  /** Workspace path whose active Router receives events (must match exactly 1 active Router). */
+  workspace?: string
+  /** Explicit target Router session id (overrides workspace ambiguity). */
+  routerSessionId?: string
+  /** Queue trigger events in storageDomain while the target Router is offline (default true). */
+  queueWhenOffline?: boolean
+}
+
+export interface ScriptTriggerConfig extends TriggerRoutingTarget {
+  id: string
+  /** Poll interval in ms (mutually exclusive with cron). */
+  intervalMs?: number
+  /** 5-field cron expression in local time (mutually exclusive with intervalMs). */
+  cron?: string
+  /** Static executable name or path (never shell-interpreted). */
+  command: string
+  /** Static CLI argument array (no untrusted dynamic strings). */
+  args?: string[]
+  /** Working directory for subprocess execution (defaults to workspace or process cwd). */
+  cwd?: string
+  /** Subprocess timeout in ms (default 30_000). */
+  timeoutMs?: number
+  /** Cooldown window in ms after a fired delivery (default 0). */
+  cooldownMs?: number
+  /** Optional guidance prepended to the trigger event injected into Router. */
+  prompt?: string
+}
+
+export interface WebhookTriggerConfig extends TriggerRoutingTarget {
+  id: string
+  enabled?: boolean
+  cooldownMs?: number
+  prompt?: string
+}
+
+export interface WebhookConfig {
+  enabled?: boolean
+  /** Shared secret for X-Signature-256 HMAC verification (fail-closed when absent). */
+  secret?: string
+  /** Explicit opt-in to also accept Authorization: Bearer <secret> alongside X-Timestamp/X-Idempotency-Key. */
+  allowBearer?: boolean
+  /** Max payload size in bytes (default 65_536). */
+  maxBodyBytes?: number
+  /** Replay window for X-Timestamp in ms (default 300_000 = 5 min). */
+  timestampToleranceMs?: number
+  /** Max requests accepted per minute across the webhook endpoint (default 60). */
+  rateLimitPerMin?: number
+  /** Whitelisted trigger definitions reachable via POST /api/dsh-agent-orchestrator/trigger. */
+  triggers?: WebhookTriggerConfig[]
+}
+
+export interface TriggersConfig {
+  scripts?: ScriptTriggerConfig[]
+  webhook?: WebhookConfig
+}
+
+export interface QuietConfig {
+  /** Initial Focus/Quiet mode state on first boot (default false). */
+  defaultEnabled?: boolean
+  /** Persist Focus/Quiet toggle across restarts in storageDomain (default true). */
+  persistState?: boolean
+  /** Automatic digest interval in ms while Quiet mode is active (default 1_800_000 = 30 min; 0 disables timer). */
+  digestIntervalMs?: number
+}
+
 export interface PluginConfig {
   maxWorkers: number
   routerPreset: string
@@ -110,6 +176,8 @@ export interface PluginConfig {
   relay: RelaySettings
   journal?: JournalConfig
   review?: ReviewConfig
+  triggers?: TriggersConfig
+  quiet?: QuietConfig
 }
 
 const roleMapSchema = Schema.dict(Schema.object({
@@ -117,6 +185,18 @@ const roleMapSchema = Schema.dict(Schema.object({
   toolAllowList: Schema.array(Schema.string()).default([]),
   modelTier: Schema.string().default('strong'),
 })).default({ general: { promptFragment: '', toolAllowList: [], modelTier: 'strong' } })
+
+const MAX_NODE_TIMER_MS = 2_147_483_647
+
+const DEFAULT_WEBHOOK_CONFIG: Required<WebhookConfig> = {
+  enabled: false,
+  secret: '',
+  allowBearer: false,
+  maxBodyBytes: 65_536,
+  timestampToleranceMs: 300_000,
+  rateLimitPerMin: 60,
+  triggers: [],
+}
 
 const configSchema = Schema.object({
   maxWorkers: Schema.number().min(1).max(16).default(3),
@@ -139,7 +219,7 @@ const configSchema = Schema.object({
   // to ignore.
   watchdog: Schema.object({
     enabled: Schema.boolean().default(true),
-    sweepMs: Schema.number().min(1000).default(60000),
+    sweepMs: Schema.number().min(1000).max(MAX_NODE_TIMER_MS).default(60000),
     silenceMs: Schema.number().min(60000).default(900000),
     queueRemindMs: Schema.number().min(60000).default(1800000),
     noResponseMs: Schema.number().min(30000).default(300000),
@@ -176,7 +256,7 @@ const configSchema = Schema.object({
     toolAllowList: Schema.array(Schema.string()).default(['read', 'glob', 'grep', 'read_image']),
     promptFragment: Schema.string().default(''),
     slotPolicy: Schema.union(['queue', 'skip-if-busy']).default('queue'),
-    timeoutMs: Schema.number().min(1000).default(1_800_000),
+    timeoutMs: Schema.number().min(1000).max(MAX_NODE_TIMER_MS).default(1_800_000),
   }).default({
     autoForTypes: [],
     requireHeterogeneous: true,
@@ -184,6 +264,51 @@ const configSchema = Schema.object({
     promptFragment: '',
     slotPolicy: 'queue',
     timeoutMs: 1_800_000,
+  }),
+  triggers: Schema.object({
+    scripts: Schema.array(Schema.object({
+      id: Schema.string().required(),
+      intervalMs: Schema.number().min(1000).max(MAX_NODE_TIMER_MS),
+      cron: Schema.string(),
+      command: Schema.string().required(),
+      args: Schema.array(Schema.string()).default([]),
+      cwd: Schema.string(),
+      timeoutMs: Schema.number().min(500).max(MAX_NODE_TIMER_MS).default(30_000),
+      cooldownMs: Schema.number().min(0).default(0),
+      workspace: Schema.string(),
+      routerSessionId: Schema.string(),
+      queueWhenOffline: Schema.boolean().default(true),
+      prompt: Schema.string(),
+    })).default([]),
+    webhook: Schema.object({
+      enabled: Schema.boolean().default(false),
+      secret: Schema.string().default(''),
+      allowBearer: Schema.boolean().default(false),
+      maxBodyBytes: Schema.number().min(1024).max(1_048_576).default(65_536),
+      timestampToleranceMs: Schema.number().min(1000).default(300_000),
+      rateLimitPerMin: Schema.number().min(1).default(60),
+      triggers: Schema.array(Schema.object({
+        id: Schema.string().required(),
+        enabled: Schema.boolean().default(true),
+        workspace: Schema.string(),
+        routerSessionId: Schema.string(),
+        queueWhenOffline: Schema.boolean().default(true),
+        cooldownMs: Schema.number().min(0).default(0),
+        prompt: Schema.string(),
+      })).default([]),
+    }).default(DEFAULT_WEBHOOK_CONFIG),
+  }).default({
+    scripts: [],
+    webhook: DEFAULT_WEBHOOK_CONFIG,
+  }),
+  quiet: Schema.object({
+    defaultEnabled: Schema.boolean().default(false),
+    persistState: Schema.boolean().default(true),
+    digestIntervalMs: Schema.number().min(0).max(MAX_NODE_TIMER_MS).default(1_800_000),
+  }).default({
+    defaultEnabled: false,
+    persistState: true,
+    digestIntervalMs: 1_800_000,
   }),
 })
 

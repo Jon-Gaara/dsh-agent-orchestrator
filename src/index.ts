@@ -57,6 +57,10 @@ import { recoverOnStartup } from './host/recovery.ts'
 import { JournalSink } from './host/journal.ts'
 import { ReviewManager } from './host/review-manager.ts'
 import { makeReviewReportTool } from './host/review-tools.ts'
+import { DigestBuffer } from './core/digest.ts'
+import { TriggerRouter } from './host/trigger-routing.ts'
+import { startScriptTriggers } from './host/script-triggers.ts'
+import { registerWebhookRoute } from './host/webhook-route.ts'
 
 export const name = 'dsh-agent-orchestrator'
 
@@ -133,6 +137,10 @@ export interface Runtime {
   journal: JournalSink
   /** Independent read-only final review manager (v1.4). */
   reviewManager: ReviewManager
+  /** Focus / Quiet mode P1 digest buffer (v1.5). */
+  digestBuffer: DigestBuffer
+  /** Trigger router & offline queue for scripts and webhooks (v1.5). */
+  triggerRouter: TriggerRouter
   /** Optional injectable persistence medium for tests. */
   kv?: InjectableKv
 }
@@ -228,6 +236,8 @@ export async function buildRuntime(
     workDirs,
     journal,
     reviewManager: undefined as unknown as ReviewManager,
+    digestBuffer: undefined as unknown as DigestBuffer,
+    triggerRouter: undefined as unknown as TriggerRouter,
     turnReport: undefined as unknown as TurnReportWatch,
     kv,
   }
@@ -304,6 +314,46 @@ export async function buildRuntime(
     onError: recordError,
   })
   runtime.reviewManager = reviewManager
+  const fiberInterval = (fn: () => void, ms: number): (() => void) => {
+    const intervalFn = (ctx as unknown as { setInterval?: (f: () => void, delay: number) => () => void }).setInterval
+    if (typeof intervalFn === 'function') return intervalFn.call(ctx, fn, ms)
+    const handle = setInterval(fn, ms)
+    return () => clearInterval(handle)
+  }
+  const digestBuffer = new DigestBuffer({
+    config: cfg.quiet,
+    kv,
+    isRouterActive: (id) => routerRegistry.isRouter(id),
+    primaryRouterId: () => routerRegistry.primaryRouterId(),
+    inject: (sessionId, content) => bridge.inject(sessionId, content),
+    markTerminalNotified: (taskId, kind) => relay.markTerminalNotified(taskId, kind),
+    scheduleTimer: scheduleRetry,
+    scheduleInterval: fiberInterval,
+    onError: recordError,
+  })
+  runtime.digestBuffer = digestBuffer
+  store.onTaskRemoved((taskId) => {
+    void digestBuffer.removeTask(taskId)
+  })
+  const triggerRouter = new TriggerRouter({
+    registry: routerRegistry,
+    bridge,
+    resolveSessionWorkspace: async (sessionId) => {
+      try {
+        const agents = (ctx as unknown as {
+          agents?: { get?: (id: string) => { session?: { cwd?: unknown } } | undefined }
+        }).agents
+        const liveCwd = agents?.get?.(sessionId)?.session?.cwd
+        if (typeof liveCwd === 'string' && liveCwd.length > 0) return liveCwd
+      } catch (error) {
+        debugLog('triggers: agents.get threw', { sessionId, message: String(error) })
+      }
+      return bridge.sessionCwd(sessionId)
+    },
+    kv,
+    onError: recordError,
+  })
+  runtime.triggerRouter = triggerRouter
   // THE single writer for Task lifecycle changes. Every module that used to do
   // "record + state + slot + notify" by hand (the turn watcher, the tools, the
   // watchdog) now goes through this one, so no path can forget a step.
@@ -316,6 +366,7 @@ export async function buildRuntime(
     wake: (taskId) => { slots.enqueueWake(taskId) },
     journal,
     reviewManager,
+    digestBuffer,
     onError: recordError,
   })
   // The Watchdog is constructed EXACTLY ONCE, here. `apply` starts its sweep
@@ -351,6 +402,8 @@ export async function buildRuntime(
     },
     cfg.watchdog,
   )
+  await digestBuffer.restore()
+  await triggerRouter.restore()
   return runtime
 }
 
@@ -435,14 +488,20 @@ export async function apply(
   const slowPathQueue: Array<{ content: string; sourceRef: string; targetRouterSessionId?: string }> = []
   const flushingSlowPath = new Set<object>()
   const slowPathTimer = fiberTimer(ctx)
-  let cancelSlowPathRetry: (() => void) | undefined
+  const slowPathRetries = new Map<string, { cancel: () => void; attempts: number }>()
+  const SLOW_PATH_MAX_RETRIES = 12
   const scheduleSlowPathRetry = (routerId: string): void => {
-    if (!routerId || slowPathTimer === undefined || cancelSlowPathRetry !== undefined) return
-    cancelSlowPathRetry = slowPathTimer(() => {
-      cancelSlowPathRetry = undefined
-      if (slowPathQueue.length === 0) return
-      flushSlowPathFor(routerId)
-    }, 5_000)
+    if (!routerId || slowPathTimer === undefined || slowPathRetries.has(routerId)) return
+    const arm = (attempt: number): void => {
+      if (attempt >= SLOW_PATH_MAX_RETRIES) return
+      const cancel = slowPathTimer(() => {
+        slowPathRetries.delete(routerId)
+        if (slowPathQueue.length === 0) return
+        flushSlowPathFor(routerId, { fromRetry: true, nextAttempt: attempt + 1 })
+      }, 5_000)
+      slowPathRetries.set(routerId, { cancel, attempts: attempt })
+    }
+    arm(0)
   }
   /**
    * Deliver the backlog addressed to ONE Router (and unbound entries).
@@ -450,8 +509,17 @@ export async function apply(
    *
    * @param routerSessionId - the Router that just became available.
    */
-  const flushSlowPathFor = (routerSessionId: string): void => {
+  const flushSlowPathFor = (
+    routerSessionId: string,
+    opts?: { fromRetry?: boolean; nextAttempt?: number },
+  ): void => {
     if (!routerSessionId) return
+    if (!opts?.fromRetry) {
+      void runtime.triggerRouter.drainForRouter(routerSessionId).catch(recordError)
+      if (!runtime.digestBuffer.isQuietMode()) {
+        void runtime.digestBuffer.flushForRouter(routerSessionId).catch(recordError)
+      }
+    }
     for (const entry of [...slowPathQueue]) {
       if (flushingSlowPath.has(entry)) continue
       const target = entry.targetRouterSessionId
@@ -462,10 +530,28 @@ export async function apply(
         .then(() => {
           const idx = slowPathQueue.indexOf(entry)
           if (idx !== -1) slowPathQueue.splice(idx, 1)
+          const hasRemainingForRouter = slowPathQueue.some(
+            (item) => item.targetRouterSessionId === undefined || item.targetRouterSessionId === routerSessionId,
+          )
+          if (!hasRemainingForRouter) {
+            const pendingRetry = slowPathRetries.get(routerSessionId)
+            if (pendingRetry !== undefined) {
+              pendingRetry.cancel()
+              slowPathRetries.delete(routerSessionId)
+            }
+          }
         })
         .catch((error: unknown) => {
           recordError(error)
-          scheduleSlowPathRetry(routerSessionId)
+          const attempt = opts?.nextAttempt ?? 0
+          if (attempt < SLOW_PATH_MAX_RETRIES && slowPathTimer !== undefined && !slowPathRetries.has(routerSessionId)) {
+            const cancel = slowPathTimer(() => {
+              slowPathRetries.delete(routerSessionId)
+              if (slowPathQueue.length === 0) return
+              flushSlowPathFor(routerSessionId, { fromRetry: true, nextAttempt: attempt + 1 })
+            }, 5_000)
+            slowPathRetries.set(routerSessionId, { cancel, attempts: attempt })
+          }
         })
         .finally(() => {
           flushingSlowPath.delete(entry)
@@ -564,6 +650,31 @@ export async function apply(
     }
     registry.setSelectedTarget(taskId, store.getTask(taskId)?.routerSessionId)
   }
+  let scriptsActive = false
+  const getObservabilityState = () => {
+    const scripts = cfg.triggers?.scripts?.length ?? 0
+    const webhookEnabled = cfg.triggers?.webhook?.enabled === true
+    const hasSecret = typeof cfg.triggers?.webhook?.secret === 'string' && cfg.triggers.webhook.secret.trim().length > 0
+    const triggerStatus = runtime.triggerRouter.getStatus()
+    const triggers = (scripts > 0 || webhookEnabled || triggerStatus.queuedOffline > 0 || triggerStatus.lastError !== undefined)
+      ? {
+          scripts,
+          subprocessAvailable: scripts === 0 || scriptsActive,
+          webhookActive: webhookEnabled && hasSecret,
+          ...(webhookEnabled && !hasSecret ? { webhookMissingSecret: true } : {}),
+          queuedOffline: triggerStatus.queuedOffline,
+          ...(triggerStatus.lastError !== undefined ? { lastError: triggerStatus.lastError } : {}),
+        }
+      : undefined
+    const jStatus = runtime.journal.getStatus()
+    const journal = (cfg.journal?.enabled === true || jStatus.lastError !== undefined)
+      ? jStatus
+      : undefined
+    return {
+      ...(triggers !== undefined ? { triggers } : {}),
+      ...(journal !== undefined ? { journal } : {}),
+    }
+  }
   ctx.effect(() => {
     // The Client reaches this only when the service is actually mounted; a
     // registration failure is otherwise invisible (the panel just shows an
@@ -594,6 +705,13 @@ export async function apply(
     viewApprovalPreview: getApprovalPreview,
     answerApproval,
     onStartReview: (taskId) => runtime.reviewManager.startReview(taskId, { trigger: 'manual' }),
+    quietState: () => ({
+      quietMode: runtime.digestBuffer.isQuietMode(),
+      digestPendingByRouter: runtime.digestBuffer.pendingCountsByRouter(),
+    }),
+    onSetQuietMode: (enabled) => runtime.digestBuffer.setQuietMode(enabled),
+    onFlushDigest: (routerSessionId) => runtime.digestBuffer.flushAll(routerSessionId),
+    observabilityState: getObservabilityState,
       })
       debugLog('remote: routerWorkerPanel registered')
       // The HTTP route is what the browser actually uses (see panel-route.ts).
@@ -615,6 +733,13 @@ export async function apply(
         selectedTargets: () => runtime.routerRegistry.snapshotSelectedTargets(),
         answerApproval,
         onStartReview: (taskId) => runtime.reviewManager.startReview(taskId, { trigger: 'manual' }),
+        quietState: () => ({
+          quietMode: runtime.digestBuffer.isQuietMode(),
+          digestPendingByRouter: runtime.digestBuffer.pendingCountsByRouter(),
+        }),
+        onSetQuietMode: (enabled) => runtime.digestBuffer.setQuietMode(enabled),
+        onFlushDigest: (routerSessionId) => runtime.digestBuffer.flushAll(routerSessionId),
+        observabilityState: getObservabilityState,
       })
       return () => {
         try { dispose() } finally { disposeRoute() }
@@ -985,12 +1110,34 @@ export async function apply(
     onError: recordError,
   })
 
+  const scriptTriggers = startScriptTriggers({
+    ctx,
+    scripts: cfg.triggers?.scripts ?? [],
+    router: runtime.triggerRouter,
+    onError: recordError,
+    scheduleInterval: (fn, ms) => {
+      const intervalFn = (ctx as unknown as { setInterval?: (f: () => void, delay: number) => () => void }).setInterval
+      if (typeof intervalFn === 'function') return intervalFn.call(ctx, fn, ms)
+      const handle = setInterval(fn, ms)
+      return () => clearInterval(handle)
+    },
+  })
+  scriptsActive = scriptTriggers.active
+  const disposeWebhook = cfg.triggers?.webhook?.enabled === true
+    ? registerWebhookRoute(ctx, { config: cfg.triggers.webhook, router: runtime.triggerRouter })
+    : () => {}
+
   // Release the relay's pending deliveries when the plugin unloads. The timers
   // belong to this fiber and die with it, but the QUEUE would otherwise keep
   // entries (and their closures) alive across a reload.
   ctx.effect(() => () => {
-    cancelSlowPathRetry?.()
-    cancelSlowPathRetry = undefined
+    for (const r of slowPathRetries.values()) {
+      try { r.cancel() } catch { /* ignore */ }
+    }
+    slowPathRetries.clear()
+    scriptTriggers.dispose()
+    disposeWebhook()
+    runtime.digestBuffer.dispose()
     runtime.relay.dispose()
     runtime.reviewManager.dispose()
     // Module-level health/header caches survive a plugin reload otherwise.

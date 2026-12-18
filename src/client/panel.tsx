@@ -16,7 +16,7 @@ import { react } from './react.ts'
 import { en, zh, type PanelKey } from './locale.ts'
 import type { ApprovalPreviewDetail, PanelSnapshot, PanelTask, PendingApprovalSummary, TaskReviewState } from '../types.ts'
 import { notificationStatus, type NotificationStatus } from './notify.ts'
-import { IconBell, IconCheck, IconCopy, IconDoc, IconExternal, IconLayers, IconReview, IconStop, IconTarget, IconTrash, IconWarn, IconX } from './icons.ts'
+import { IconBell, IconCheck, IconCopy, IconDoc, IconExternal, IconLayers, IconMoon, IconReview, IconSend, IconStop, IconTarget, IconTrash, IconWarn, IconX } from './icons.ts'
 import { renderSlotBar } from './slot-bar.ts'
 
 /**
@@ -245,6 +245,12 @@ export interface PanelProps {
   onDeciding?: (taskId: string) => void
   /** Called when the user flips the switch; the container persists the answer. */
   onToggleNotify?: (on: boolean) => void
+  /** Called when the user toggles Focus / Quiet mode on Host. */
+  onToggleQuiet?: (on: boolean) => void
+  /** Called when the user clicks "Push digest" to flush buffered P1 completions immediately. */
+  onFlushDigest?: () => void
+  /** True while a manual digest push is in flight (prevents duplicate clicks). */
+  flushingDigest?: boolean
   /** The translate function; falls back to the bundled Chinese dictionary. */
   t?: (key: PanelKey) => string
   /**
@@ -875,13 +881,57 @@ const header = h(
             // that tells them apart without opening devtools. At the end of the
             // subtitle it is always on screen and never competes with the title.
             h('span', { key: 'sep', className: 'dsrw-subtitle-sep' }, '·'),
-            h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b14'),
+            h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b15'),
           ),
         ),
       ),
       h(
         'div',
         { key: 'actions', className: 'dsrw-header-actions' },
+        (() => {
+          const quietMode = snapshot.quietMode === true
+          const digestPendingTotal = Object.values(snapshot.digestPendingByRouter ?? {})
+            .reduce((sum, n) => sum + (typeof n === 'number' && n > 0 ? n : 0), 0)
+          return [
+            props.onToggleQuiet !== undefined
+              ? h(
+                  'button',
+                  {
+                    key: 'quiet',
+                    type: 'button',
+                    className: quietMode ? 'dsrw-icon-btn dsrw-icon-btn-on' : 'dsrw-icon-btn',
+                    role: 'switch',
+                    'aria-checked': quietMode ? 'true' : 'false',
+                    'aria-label': t('panel.quiet'),
+                    title: quietMode ? t('panel.quietOn') : t('panel.quietOff'),
+                    onClick: () => { props.onToggleQuiet?.(!quietMode) },
+                  },
+                  IconMoon(h),
+                  h('span', { key: 'label', className: 'dsrw-icon-btn-label' }, t('panel.quiet')),
+                  h('span', { key: 'dot', className: 'dsrw-icon-btn-dot' }),
+                )
+              : null,
+            digestPendingTotal > 0 && props.onFlushDigest !== undefined
+              ? h(
+                  'button',
+                  {
+                    key: 'flush-digest',
+                    type: 'button',
+                    className: 'dsrw-icon-btn',
+                    disabled: props.flushingDigest === true,
+                    title: t('panel.digestFlushHint'),
+                    'aria-label': t('panel.digestFlush'),
+                    onClick: () => {
+                      if (props.flushingDigest === true) return
+                      props.onFlushDigest?.()
+                    },
+                  },
+                  IconSend(h),
+                  h('span', { key: 'label', className: 'dsrw-icon-btn-label' }, `${t('panel.digestFlush')} (${digestPendingTotal})`),
+                )
+              : null,
+          ]
+        })(),
         notifyStatus === 'unsupported'
           ? null
           : h(
@@ -948,6 +998,66 @@ const header = h(
         snapshot.needsHuman > 0 ? 'dsrw-metric-needs-human' : 'dsrw-metric-quiet',
       ),
     ),
+    snapshot.triggers !== undefined || snapshot.journal !== undefined
+      ? h(
+          'div',
+          { key: 'obs', className: 'dsrw-obs-strip' },
+          snapshot.triggers !== undefined
+            ? (() => {
+                const tr = snapshot.triggers
+                const parts: string[] = []
+                if (tr.scripts > 0) {
+                  parts.push(`${t('panel.triggersScripts')} ${tr.scripts}`)
+                  if (!tr.subprocessAvailable) parts.push(t('panel.triggersNoSubprocess'))
+                }
+                if (tr.webhookActive) parts.push(t('panel.triggersWebhookOn'))
+                else if (tr.webhookMissingSecret) parts.push(t('panel.triggersWebhookNoSecret'))
+                if (tr.queuedOffline > 0) parts.push(`${t('panel.triggersQueued')} ${tr.queuedOffline}`)
+                const warn = !tr.subprocessAvailable || tr.webhookMissingSecret === true
+                const cls = tr.lastError !== undefined
+                  ? 'dsrw-obs-pill dsrw-obs-error'
+                  : (warn ? 'dsrw-obs-pill dsrw-obs-warn' : 'dsrw-obs-pill')
+                return h(
+                  'span',
+                  {
+                    key: 'triggers',
+                    className: cls,
+                    ...(tr.lastError !== undefined ? { title: `${t('panel.statusError')}: ${tr.lastError}` } : {}),
+                  },
+                  h('span', { key: 'k', className: 'dsrw-obs-key' }, `${t('panel.triggers')}: `),
+                  h('span', { key: 'v', className: 'dsrw-obs-val' }, parts.join(' · ') || 'ON'),
+                  tr.lastError !== undefined
+                    ? h('span', { key: 'err', className: 'dsrw-obs-err-tag' }, ` (${t('panel.statusError')})`)
+                    : null,
+                )
+              })()
+            : null,
+          snapshot.journal !== undefined
+            ? (() => {
+                const jr = snapshot.journal
+                const labelParts: string[] = []
+                if (jr.dir) labelParts.push(jr.dir)
+                labelParts.push(`${jr.recordedCount} ${t('panel.journalRecorded')}`)
+                const cls = jr.lastError !== undefined
+                  ? 'dsrw-obs-pill dsrw-obs-error'
+                  : (!jr.enabled ? 'dsrw-obs-pill dsrw-obs-warn' : 'dsrw-obs-pill')
+                return h(
+                  'span',
+                  {
+                    key: 'journal',
+                    className: cls,
+                    ...(jr.lastError !== undefined ? { title: `${t('panel.statusError')}: ${jr.lastError}` } : {}),
+                  },
+                  h('span', { key: 'k', className: 'dsrw-obs-key' }, `${t('panel.journal')}: `),
+                  h('span', { key: 'v', className: 'dsrw-obs-val' }, labelParts.join(' · ')),
+                  jr.lastError !== undefined
+                    ? h('span', { key: 'err', className: 'dsrw-obs-err-tag' }, ` (${t('panel.statusError')})`)
+                    : null,
+                )
+              })()
+            : null,
+        )
+      : null,
   )
 
   // The filter strip carries the totals: one row that both counts and selects.

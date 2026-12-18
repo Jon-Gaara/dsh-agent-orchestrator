@@ -81,10 +81,16 @@ export class TaskStore {
   private persistFn: PersistFn | undefined
   private persistErrorFn: PersistErrorFn | undefined
   private persistError: unknown
+  private readonly removeListeners = new Set<(taskId: string) => void>()
 
   onPersist(fn: PersistFn): () => void {
     this.persistFn = fn
     return () => { if (this.persistFn === fn) this.persistFn = undefined }
+  }
+
+  onTaskRemoved(fn: (taskId: string) => void): () => void {
+    this.removeListeners.add(fn)
+    return () => { this.removeListeners.delete(fn) }
   }
 
   /** Observe persistence failures instead of silently swallowing them. */
@@ -284,6 +290,9 @@ export class TaskStore {
     this.tasks.delete(taskId)
     for (const [sourceRef, disposition] of [...this.dispositions]) {
       if (disposition.taskId === taskId) this.dispositions.delete(sourceRef)
+    }
+    for (const fn of this.removeListeners) {
+      try { fn(taskId) } catch { /* ignore */ }
     }
     this.persist()
   }

@@ -3,16 +3,60 @@
  * (link prefetch, extension) must not stop, delete or approve anything.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest'
+import { EventEmitter } from 'node:events'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { TaskStore } from '../src/core/store.ts'
 import { registerPanelRoute, PANEL_ROUTE_PATH } from '../src/host/panel-route.ts'
 import { callRemote } from '../src/client/api.ts'
 
+const nodeAdapter = (handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>) =>
+  async (request: Request): Promise<Response> => {
+    const parsedUrl = new URL(request.url)
+    const req = new EventEmitter() as IncomingMessage
+    req.method = request.method
+    req.url = `${parsedUrl.pathname}${parsedUrl.search}`
+    const hdrs: Record<string, string> = {}
+    request.headers.forEach((v, k) => { hdrs[k.toLowerCase()] = v })
+    req.headers = hdrs
+    const body = request.method !== 'GET' && request.method !== 'HEAD' ? await request.text() : ''
+    let status = 200
+    const resHeaders: Record<string, string> = {}
+    let out = ''
+    const res = {
+      writableEnded: false,
+      writeHead: (code: number, h?: Record<string, string>) => {
+        status = code
+        Object.assign(resHeaders, h)
+        return res
+      },
+      end: (chunk?: string) => {
+        if (chunk !== undefined) out += chunk
+        res.writableEnded = true
+      },
+    } as unknown as ServerResponse & { writableEnded: boolean }
+    const promise = handler(req, res)
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      queueMicrotask(() => {
+        if (body.length > 0) req.emit('data', Buffer.from(body, 'utf8'))
+        req.emit('end')
+      })
+    }
+    await promise
+    return new Response(out, { status, headers: resHeaders })
+  }
+
 const setup = () => {
-  let resource: ((request: Request) => Promise<Response>) | undefined
+  let registeredRoute: {
+    kind?: string
+    path?: string
+    auth?: string
+    resource?: unknown
+    handler?: (req: IncomingMessage, res: ServerResponse) => Promise<void>
+  } | undefined
   const ctx = {
     webServer: {
-      register: (route: { resource?: (request: Request) => Promise<Response> }) => {
-        resource = route.resource
+      register: (route: typeof registeredRoute) => {
+        registeredRoute = route
         return () => {}
       },
     },
@@ -27,7 +71,9 @@ const setup = () => {
     approvalId === 'apr-1' ? { id: 'apr-1', toolName: 'bash', preview: '{"command":"ls"}' } : null,
   )
   registerPanelRoute(ctx, { store, cfg: { maxWorkers: 3 }, onStopTask, onSelectTarget, answerApproval, viewApprovalPreview, onStartReview } as never)
-  return { resource: resource!, store, task, onStopTask, onSelectTarget, answerApproval, viewApprovalPreview, onStartReview }
+  expect(registeredRoute?.handler).toBeTypeOf('function')
+  expect('resource' in (registeredRoute ?? {})).toBe(false)
+  return { resource: nodeAdapter(registeredRoute!.handler!), store, task, onStopTask, onSelectTarget, answerApproval, viewApprovalPreview, onStartReview }
 }
 
 const url = (query = '') => `http://dsh.invalid${PANEL_ROUTE_PATH}${query}`

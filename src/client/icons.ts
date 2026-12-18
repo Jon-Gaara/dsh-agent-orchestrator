@@ -115,3 +115,16 @@ export const IconReview = (h: H, size = 14): unknown =>
     h('path', { key: 'b', d: 'M10.4 10.4 13.6 13.6' }),
     h('path', { key: 'c', d: 'M5.3 7.1 6.6 8.4 8.9 5.8' }),
   ])
+
+/** Focus / Quiet mode toggle. */
+export const IconMoon = (h: H, size = 14): unknown =>
+  h('svg', base(size), [
+    h('path', { key: 'a', d: 'M12.6 9.8A5.4 5.4 0 0 1 6.2 3.4a5.5 5.5 0 1 0 6.4 6.4z' }),
+  ])
+
+/** Push buffered P1 digests immediately. */
+export const IconSend = (h: H, size = 14): unknown =>
+  h('svg', base(size), [
+    h('path', { key: 'a', d: 'M13.6 2.4 7.2 8.8' }),
+    h('path', { key: 'b', d: 'M13.6 2.4 9.6 13.6 7.2 8.8 2.4 6.4z' }),
+  ])

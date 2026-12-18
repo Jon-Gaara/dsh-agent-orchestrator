@@ -309,6 +309,15 @@ export class ReportRelay {
     this.forgetTask(taskId)
   }
 
+  /** Record a terminal milestone as notified (used after aggregated digest delivery succeeds). */
+  markTerminalNotified(taskId: string, kind: ReportKind): void {
+    const task = this.store.getTask(taskId)
+    if (task !== undefined && task.state === 'running') return
+    if (TERMINAL_KINDS.includes(kind)) {
+      this.rememberNotified(`${taskId}:${kind}`)
+    }
+  }
+
   /**
    * Drop every queued or retrying notification for one Task.
    *
@@ -412,8 +421,9 @@ export class ReportRelay {
 
   /** Queue the next attempt, or give up when the budget is spent. */
   private scheduleRetry(delivery: PendingDelivery): void {
+    if (this.pending.get(delivery.key) !== delivery) return
     if (delivery.attempts >= this.maxAttempts) {
-      this.pending.delete(delivery.key)
+      if (this.pending.get(delivery.key) === delivery) this.pending.delete(delivery.key)
       debugLog('relay: giving up', {
         taskId: delivery.taskId,
         kind: delivery.kind,

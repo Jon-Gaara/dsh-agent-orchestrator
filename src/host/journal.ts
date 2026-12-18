@@ -125,6 +125,8 @@ export class JournalSink implements JournalSinkLike {
   private readonly seenKeys = new Set<string>()
   private readonly onError?: (error: unknown) => void
   private queue: Promise<void> = Promise.resolve()
+  private recordedCount = 0
+  private lastError: string | undefined
 
   constructor(opts: { config?: JournalConfig; onError?: (error: unknown) => void } = {}) {
     this.onError = opts.onError
@@ -133,6 +135,7 @@ export class JournalSink implements JournalSinkLike {
     if (cfg?.enabled === true && dir.length === 0) {
       console.warn('[dsh-agent-orchestrator] journal.enabled is true but journal.dir is empty; journal disabled.')
       this.enabled = false
+      this.lastError = 'journal.dir is empty'
     } else {
       this.enabled = cfg?.enabled === true && dir.length > 0
     }
@@ -169,7 +172,10 @@ export class JournalSink implements JournalSinkLike {
       try {
         await mkdir(this.dir, { recursive: true })
         await appendFile(targetPath, `${line}\n`, 'utf-8')
+        this.recordedCount++
+        this.lastError = undefined
       } catch (error) {
+        this.lastError = error instanceof Error ? error.message : String(error)
         debugLog('journal: append failed (non-fatal)', { targetPath, message: String(error) })
         this.onError?.(error)
       }
@@ -228,5 +234,15 @@ export class JournalSink implements JournalSinkLike {
 
   flush(): Promise<void> {
     return this.queue
+  }
+
+  /** Snapshot for the panel observability status strip. */
+  getStatus(): { enabled: boolean; dir?: string; recordedCount: number; lastError?: string } {
+    return {
+      enabled: this.enabled,
+      ...(this.dir.length > 0 ? { dir: basename(resolve(this.dir)) || this.dir } : {}),
+      recordedCount: this.recordedCount,
+      ...(this.lastError !== undefined ? { lastError: this.lastError } : {}),
+    }
   }
 }

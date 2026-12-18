@@ -79,6 +79,10 @@ export interface PanelContainerProps {
   answerApproval?: (taskId: string, decision: 'allow' | 'deny', approvalId?: string) => void | Promise<void>
   /** Trigger an independent read-only final review for a ready task. */
   startReview?: (taskId: string) => boolean | void | Promise<boolean | void>
+  /** Toggle Focus / Quiet mode on Host. */
+  onToggleQuiet?: (enabled: boolean) => unknown
+  /** Push buffered P1 digests to active Routers immediately. */
+  onFlushDigest?: () => unknown
 }
 
 /**
@@ -113,6 +117,7 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
   // so it must never enter the snapshot (two panels would overwrite each other)
   // and it resets on reload.
   const [filter, setFilter] = R.useState<TaskFilter>('all')
+  const [flushingDigest, setFlushingDigest] = R.useState(false)
   // The id just copied, held long enough for the button to say so. A timer rather
   // than a poll: nothing on the Host side changes when the clipboard does.
   const [copiedId, setCopiedId] = R.useState<string | undefined>(undefined)
@@ -340,6 +345,25 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
     selectedTaskId,
     notify,
     onToggleNotify: toggleNotify,
+    ...(props.onToggleQuiet !== undefined
+      ? { onToggleQuiet: (on: boolean) => { refreshAfter(props.onToggleQuiet?.(on)) } }
+      : {}),
+    ...(props.onFlushDigest !== undefined
+      ? {
+          flushingDigest,
+          onFlushDigest: () => {
+            if (flushingDigest) return
+            setFlushingDigest(true)
+            void Promise.resolve()
+              .then(() => props.onFlushDigest?.())
+              .catch(() => {})
+              .finally(() => {
+                setFlushingDigest(false)
+                refreshTaskFeed()
+              })
+          },
+        }
+      : {}),
     copiedTaskId: copiedId,
     filter,
     onFilterChange: (next: TaskFilter) => { setFilter(next) },

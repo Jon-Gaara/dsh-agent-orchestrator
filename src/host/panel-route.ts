@@ -19,10 +19,12 @@
  * projection importable for tests, and a future DSH that lets a bundle declare
  * its own Remote would use it directly.
  */
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import { isWorkerSessionOpenable, makeSnapshot } from './remote.ts'
 import type { RemoteDeps } from './remote.ts'
 import { debugLog } from '../core/debug.ts'
+import { resolveWebServer } from './webhook-route.ts'
 
 /** Exact pathname the Client fetches (no trailing slash). */
 export const PANEL_ROUTE_PATH = '/api/dsh-agent-orchestrator/panel'
@@ -31,6 +33,7 @@ export const PANEL_ROUTE_PATH = '/api/dsh-agent-orchestrator/panel'
 const WRITE_ACTIONS = new Set([
   'selectTarget', 'stopTask', 'openWorker', 'markSessionBroken',
   'deleteTask', 'answerApproval', 'pruneUnopenable', 'startReview',
+  'setQuietMode', 'flushDigest',
 ])
 
 /** JSON response helper (Content-Type must be explicit for `res.json()`). */
@@ -40,25 +43,70 @@ const json = (status: number, body: unknown, extraHeaders?: Record<string, strin
     headers: { 'content-type': 'application/json; charset=utf-8', ...extraHeaders },
   })
 
-/**
- * Register the panel's HTTP route.
- *
- * @param ctx - Host context (the route is an effect of the plugin's fiber).
- * @param deps - the same projection/action dependencies the Remote uses.
- * @returns the disposer that removes the route.
- */
-export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
-  const server = (ctx as unknown as {
-    webServer?: { register?: (route: unknown) => () => void }
-  }).webServer
-  if (typeof server?.register !== 'function') {
-    // Without a web carrier the panel cannot reach this process at all; the
-    // Client renders its "cannot reach the Host" state, which is accurate.
-    debugLog('route: no webServer service')
-    return () => {}
-  }
+const PANEL_BODY_MAX_BYTES = 256 * 1024
+const PANEL_BODY_TIMEOUT_MS = 10_000
 
-  const resource = async (request: Request): Promise<Response> => {
+const readNodeBody = (req: IncomingMessage): Promise<string | 'too-large' | 'aborted'> =>
+  new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    let total = 0
+    let done = false
+    const timer = setTimeout(() => {
+      if (done) return
+      done = true
+      cleanup()
+      if (typeof req.pause === 'function') req.pause()
+      resolve('aborted')
+    }, PANEL_BODY_TIMEOUT_MS)
+    const onData = (chunk: Buffer | string) => {
+      if (done) return
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf8')
+      total += buf.length
+      if (total > PANEL_BODY_MAX_BYTES) {
+        done = true
+        cleanup()
+        if (typeof req.pause === 'function') req.pause()
+        resolve('too-large')
+        return
+      }
+      chunks.push(buf)
+    }
+    const onEnd = () => {
+      if (done) return
+      done = true
+      cleanup()
+      resolve(Buffer.concat(chunks, total).toString('utf8'))
+    }
+    const onAbort = () => {
+      if (done) return
+      done = true
+      cleanup()
+      resolve('aborted')
+    }
+    const onError = (err: unknown) => {
+      if (done) return
+      done = true
+      cleanup()
+      reject(err)
+    }
+    const cleanup = () => {
+      clearTimeout(timer)
+      req.off('data', onData)
+      req.off('end', onEnd)
+      req.off('aborted', onAbort)
+      req.off('close', onAbort)
+      req.off('error', onError)
+    }
+    req.on('data', onData)
+    req.on('end', onEnd)
+    req.on('aborted', onAbort)
+    req.on('close', onAbort)
+    req.on('error', onError)
+  })
+
+/** Build the Fetch-style panel request handler (unit-testable directly). */
+export function createPanelFetchHandler(deps: RemoteDeps): (request: Request) => Promise<Response> {
+  return async (request: Request): Promise<Response> => {
     // `request.url` is absolute in the Fetch carrier; a relative base keeps a
     // deployment that passes a path-only URL from throwing.
     let url: URL
@@ -108,7 +156,7 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
           const snapshot = makeSnapshot(
             deps.store, deps.cfg, deps.liveCounts, storedSessions, deps.pendingApprovals,
             deps.sessionOpenable, deps.selectedTaskId?.(), deps.selectedTargets?.(),
-            deps.pendingApprovalDetails,
+            deps.pendingApprovalDetails, deps.quietState?.(), deps.observabilityState?.(),
           )
           debugLog('route: snapshot served', {
             tasks: snapshot.tasks.length,
@@ -251,6 +299,26 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
           debugLog('route: pruned unopenable tasks', { removed, skipped: skipped.length })
           return json(200, { removed, skipped })
         }
+        case 'setQuietMode': {
+          if (deps.onSetQuietMode === undefined) {
+            return json(501, { error: 'quiet mode unavailable' })
+          }
+          const raw = params.enabled
+          if (typeof raw !== 'boolean' && raw !== '1' && raw !== '0' && raw !== 'true' && raw !== 'false') {
+            return json(400, { error: 'enabled (boolean) is required' })
+          }
+          const enabled = raw === true || raw === '1' || raw === 'true'
+          const res = await deps.onSetQuietMode(enabled)
+          return json(200, res)
+        }
+        case 'flushDigest': {
+          if (deps.onFlushDigest === undefined) {
+            return json(501, { error: 'digest flush unavailable' })
+          }
+          const rawRouter = arg('routerSessionId')
+          const res = await deps.onFlushDigest(rawRouter.length > 0 ? rawRouter : undefined)
+          return json(200, res)
+        }
         default:
           return json(400, { error: `unknown action ${action}` })
       }
@@ -259,12 +327,105 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
       return json(500, { error: 'internal server error' })
     }
   }
+}
+
+/**
+ * Register the panel's HTTP route using a `handler` route (NOT `resource`,
+ * because `@deepseek-ai/dsh-host-webserver` rejects all `POST` requests with
+ * `405` on `resource` routes).
+ *
+ * @param ctx - Host context (the route is an effect of the plugin's fiber).
+ * @param deps - the same projection/action dependencies the Remote uses.
+ * @returns the disposer that removes the route.
+ */
+export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
+  const server = resolveWebServer(ctx) as { register?: (route: unknown) => () => void } | undefined
+  if (typeof server?.register !== 'function') {
+    // Without a web carrier the panel cannot reach this process at all; the
+    // Client renders its "cannot reach the Host" state, which is accurate.
+    debugLog('route: no webServer service')
+    return () => {}
+  }
+
+  const HOP_BY_HOP_HEADERS = new Set(['content-length', 'transfer-encoding', 'host', 'connection'])
+  const fetchHandler = createPanelFetchHandler(deps)
+  const handler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    try {
+      const method = (req.method ?? 'GET').toUpperCase()
+      if (method !== 'GET' && method !== 'HEAD' && method !== 'POST') {
+        if (!res.writableEnded) {
+          res.writeHead(405, { 'content-type': 'application/json; charset=utf-8', allow: 'GET, HEAD, POST' })
+          res.end(JSON.stringify({ error: 'method not allowed' }))
+        }
+        return
+      }
+      let rawBody: string | undefined
+      if (method === 'POST') {
+        try {
+          const read = await readNodeBody(req)
+          if (read === 'too-large') {
+            if (!res.writableEnded) {
+              res.writeHead(413, { 'content-type': 'application/json; charset=utf-8', connection: 'close' })
+              res.end(JSON.stringify({ error: 'payload too large' }))
+            }
+            return
+          }
+          if (read === 'aborted') {
+            if (!res.writableEnded) {
+              res.writeHead(408, { 'content-type': 'application/json; charset=utf-8', connection: 'close' })
+              res.end(JSON.stringify({ error: 'request aborted or timed out' }))
+            }
+            return
+          }
+          rawBody = read
+        } catch (error) {
+          debugLog('route: body read threw', { message: String(error) })
+          if (!res.writableEnded) {
+            res.writeHead(400, { 'content-type': 'application/json; charset=utf-8' })
+            res.end(JSON.stringify({ error: 'failed to read body' }))
+          }
+          return
+        }
+      }
+
+      const headers = new Headers()
+      for (const [k, v] of Object.entries(req.headers ?? {})) {
+        if (HOP_BY_HOP_HEADERS.has(k.toLowerCase())) continue
+        if (typeof v === 'string') headers.append(k, v)
+        else if (Array.isArray(v)) {
+          for (const item of v) {
+            if (typeof item === 'string') headers.append(k, item)
+          }
+        }
+      }
+      const target = new URL(req.url ?? PANEL_ROUTE_PATH, 'http://dsh.invalid').toString()
+      const request = new Request(target, {
+        method,
+        headers,
+        ...(rawBody !== undefined ? { body: rawBody } : {}),
+      })
+      const response = await fetchHandler(request)
+      if (res.writableEnded) return
+      const outHeaders: Record<string, string> = {}
+      response.headers.forEach((value, key) => {
+        outHeaders[key] = value
+      })
+      res.writeHead(response.status, outHeaders)
+      res.end(method === 'HEAD' ? undefined : await response.text())
+    } catch (error) {
+      debugLog('route: node handler threw', { message: String(error) })
+      if (!res.writableEnded) {
+        res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ error: 'internal server error' }))
+      }
+    }
+  }
 
   try {
     const dispose = server.register({
       kind: 'exact',
       path: PANEL_ROUTE_PATH,
-      resource,
+      handler,
       // REQUIRED, not anonymous: the WebServer source checks reject cross-site
       // pages, but an anonymous route stays callable by ANY process on this
       // machine — and these actions delete tasks and answer approvals.
@@ -273,7 +434,7 @@ export function registerPanelRoute(ctx: Context, deps: RemoteDeps): () => void {
       auth: 'required',
     })
     debugLog('route: panel route registered', { path: PANEL_ROUTE_PATH })
-    return dispose
+    return typeof dispose === 'function' ? dispose : () => {}
   } catch (error) {
     // A duplicate route means another copy claimed the path (two plugin
     // instances); the panel then keeps using whichever one registered first.

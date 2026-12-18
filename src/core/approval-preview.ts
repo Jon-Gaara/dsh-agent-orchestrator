@@ -16,11 +16,11 @@ const GENERIC_STRING_SCAN_MAX = 16_000
 const SENSITIVE_KEY_RE =
   /token|secret|password|passwd|apikey|api[-_]?key|authorization|cookie|credential|private[-_]?key/i
 
-const BEARER_RE = /\bBearer\s+(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[^\s"']+)/gi
-const AUTH_HEADER_RE = /\b(Authorization|X-Api-Key|X-Auth-Token)\s*:\s*(?:(Basic|Token|Bearer|Digest|AWS4-HMAC-SHA256|Negotiate|NTLM)\s+)?(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|(?:[A-Za-z0-9_.-]+=(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[^\s"',;]+)(?:,\s*)?)+|[^\s"']+)/gi
-const JSON_AUTH_FIELD_RE = /"(Authorization|X-Api-Key|X-Auth-Token)"\s*:\s*"(?:\\.|[^"])*"/gi
+const BEARER_RE = /\bBearer\s+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"']+)/gi
+const AUTH_HEADER_RE = /\b(Authorization|X-Api-Key|X-Auth-Token)\s*:\s*(?:(Basic|Token|Bearer|Digest|AWS4-HMAC-SHA256|Negotiate|NTLM)\s+)?(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:[A-Za-z0-9_.-]+=(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"',]+)(?:[,;]\s*)?)+|[^\s"']+)/gi
+const JSON_AUTH_FIELD_RE = /"(Authorization|X-Api-Key|X-Auth-Token)"\s*:\s*"(?:[^"\\]|\\.)*"/gi
 const CLI_FLAG_RE =
-  /(--(?:token|password|passwd|secret|api[-_]?key))(?:=|\s+)(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[^\s"']+)/gi
+  /(--(?:token|password|passwd|secret|api[-_]?key))(?:=|\s+)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"']+)/gi
 const URL_QUERY_RE = /([?&](?:token|key|secret|sig|access_token|api_key|apikey)=)[^&\s"'`]+/gi
 const SK_PREFIX_RE = /\bsk-[A-Za-z0-9_-]{16,}/g
 
