@@ -35,14 +35,15 @@ const fireApproval = (
   fake: ReturnType<typeof makeTestCtx>,
   sessionId: string,
   toolName: string,
-  bottom: () => Promise<unknown> = async () => 'unavailable',
+  bottom: (req?: Record<string, unknown>) => Promise<unknown> = async () => 'unavailable',
   extra: Record<string, unknown> = {},
 ): Promise<unknown> => {
   const listeners = fake.ctx.__listeners.get('approval/request') ?? []
-  let downstream: () => Promise<unknown> = bottom
+  const req: Record<string, unknown> = { agent: { id: sessionId }, toolName, ...extra }
+  let downstream: () => Promise<unknown> = () => bottom(req)
   for (const fn of listeners) {
     const previous = downstream
-    downstream = () => Promise.resolve(fn({ agent: { id: sessionId }, toolName, ...extra }, previous))
+    downstream = () => Promise.resolve(fn(req, previous))
   }
   return downstream()
 }
@@ -315,5 +316,198 @@ describe('parameter preview and concurrent approvals (v1.3)', () => {
     expect(snap.tasks[0].pendingApprovals).toHaveLength(1)
     await fake.ctx.remote.routerWorkerPanel.answerApproval(task.id, 'allow', snap.tasks[0].pendingApprovals![0].id)
     expect(await pending).toBe('allowed-once')
+  })
+
+  it('aborts downstream signal to dismiss native session card when panel answers without aborting caller signal', async () => {
+    const fake = await bootWithApprovals()
+    const runtime = fake.runtime()!
+    const task = runtime.store.createTask({ text: 'x', ref: 'r-dismiss' }, 'general')
+    runtime.store.transition(task.id, 'running', 'router')
+    task.assignments[0].workerSessionId = 'w-dismiss'
+
+    const callerController = new AbortController()
+    let reqRef: Record<string, unknown> | undefined
+    let downstreamSignal: AbortSignal | undefined
+    let downstreamRejected = false
+
+    const pending = fireApproval(
+      fake,
+      'w-dismiss',
+      'bash',
+      (req) => new Promise((_resolve, reject) => {
+        reqRef = req
+        downstreamSignal = req?.signal as AbortSignal | undefined
+        downstreamSignal?.addEventListener('abort', () => {
+          downstreamRejected = true
+          reject(new Error('Remote event was cancelled'))
+        }, { once: true })
+      }),
+      { signal: callerController.signal },
+    )
+
+    expect(downstreamSignal).toBeInstanceOf(AbortSignal)
+    expect(downstreamSignal).not.toBe(callerController.signal)
+    expect(downstreamSignal?.aborted).toBe(false)
+
+    const ans = await fake.ctx.remote.routerWorkerPanel.answerApproval(task.id, 'allow')
+    expect(ans.answered).toBe(true)
+    expect(await pending).toBe('allowed-once')
+    expect(downstreamSignal?.aborted).toBe(true)
+    expect((downstreamSignal?.reason as { name?: string } | undefined)?.name).toBe('AbortError')
+    expect(downstreamRejected).toBe(true)
+    expect(reqRef?.signal).toBe(callerController.signal)
+    expect(callerController.signal.aborted).toBe(false)
+  })
+
+  it('short-circuits pre-aborted caller signal without entering pendingById or calling downstream', async () => {
+    const fake = await bootWithApprovals()
+    const runtime = fake.runtime()!
+    const task = runtime.store.createTask({ text: 'x', ref: 'r-pre-abort' }, 'general')
+    runtime.store.transition(task.id, 'running', 'router')
+    task.assignments[0].workerSessionId = 'w-pre-abort'
+
+    const callerController = new AbortController()
+    callerController.abort(new Error('already cancelled'))
+    const downstream = vi.fn(async () => 'allowed-once')
+
+    const outcome = await fireApproval(fake, 'w-pre-abort', 'bash', downstream, {
+      callId: 'c-pre-abort',
+      signal: callerController.signal,
+    })
+
+    expect(outcome).toBe('cancelled')
+    expect(downstream).not.toHaveBeenCalled()
+    expect((await fake.ctx.remote.routerWorkerPanel.snapshot()).tasks[0].pendingApprovals ?? []).toHaveLength(0)
+  })
+
+  it('aborts downstream signal with AbortError on timeout and does not abort when native wins', async () => {
+    const fake = await bootWithApprovals()
+    const runtime = fake.runtime()!
+    const task = runtime.store.createTask({ text: 'x', ref: 'r-timeout' }, 'general')
+    runtime.store.transition(task.id, 'running', 'router')
+    task.assignments[0].workerSessionId = 'w-timeout'
+
+    // Timeout path
+    const before = fake.timeouts.length
+    const timeoutCaller = new AbortController()
+    let timeoutReq: Record<string, unknown> | undefined
+    let timeoutDownstream: AbortSignal | undefined
+    const pTimeout = fireApproval(
+      fake,
+      'w-timeout',
+      'bash',
+      (req) => {
+        timeoutReq = req
+        timeoutDownstream = req?.signal as AbortSignal | undefined
+        return new Promise(() => {})
+      },
+      { signal: timeoutCaller.signal },
+    )
+    fake.timeouts[before].fn()
+    expect(await pTimeout).toBe('unavailable')
+    expect(timeoutDownstream?.aborted).toBe(true)
+    expect((timeoutDownstream?.reason as { name?: string } | undefined)?.name).toBe('AbortError')
+    expect(timeoutReq?.signal).toBe(timeoutCaller.signal)
+
+    // Native winner path
+    const nativeCaller = new AbortController()
+    let nativeReq: Record<string, unknown> | undefined
+    let nativeDownstream: AbortSignal | undefined
+    const pNative = fireApproval(
+      fake,
+      'w-timeout',
+      'write',
+      async (req) => {
+        nativeReq = req
+        nativeDownstream = req?.signal as AbortSignal | undefined
+        return 'allowed-once'
+      },
+      { signal: nativeCaller.signal },
+    )
+    expect(await pNative).toBe('allowed-once')
+    expect(nativeDownstream?.aborted).toBe(false)
+    expect(nativeReq?.signal).toBe(nativeCaller.signal)
+  })
+
+  it('supports duck-typed AbortSignal and leaves unrecognized signal values untouched', async () => {
+    const fake = await bootWithApprovals()
+    const runtime = fake.runtime()!
+    const task = runtime.store.createTask({ text: 'x', ref: 'r-duck' }, 'general')
+    runtime.store.transition(task.id, 'running', 'router')
+    task.assignments[0].workerSessionId = 'w-duck'
+
+    // Duck-typed signal (not instanceof AbortSignal)
+    const handlers = new Set<() => void>()
+    const duckSignal = {
+      aborted: false,
+      reason: undefined as unknown,
+      addEventListener: (_type: string, fn: () => void) => { handlers.add(fn) },
+      removeEventListener: (_type: string, fn: () => void) => { handlers.delete(fn) },
+    }
+    let duckDownstream: AbortSignal | undefined
+    let duckReq: Record<string, unknown> | undefined
+    const pDuck = fireApproval(
+      fake,
+      'w-duck',
+      'bash',
+      (req) => {
+        duckReq = req
+        duckDownstream = req?.signal as AbortSignal | undefined
+        return new Promise(() => {})
+      },
+      { signal: duckSignal },
+    )
+    duckSignal.aborted = true
+    duckSignal.reason = new Error('cross-realm abort')
+    for (const fn of [...handlers]) fn()
+    expect(await pDuck).toBe('cancelled')
+    expect(duckDownstream?.aborted).toBe(true)
+    expect(duckReq?.signal).toBe(duckSignal)
+    expect(handlers.size).toBe(0)
+
+    // Unrecognized non-signal object must not be overwritten
+    const opaqueSignal = { custom: true }
+    let seenSignal: unknown
+    const pOpaque = fireApproval(
+      fake,
+      'w-duck',
+      'bash',
+      (req) => {
+        seenSignal = req?.signal
+        return new Promise(() => {})
+      },
+      { signal: opaqueSignal },
+    )
+    expect(seenSignal).toBe(opaqueSignal)
+    await fake.ctx.remote.routerWorkerPanel.answerApproval(task.id, 'deny')
+    expect(await pOpaque).toBe('rejected')
+  })
+
+  it('propagates caller signal abort to both downstream card and panel pending state', async () => {
+    const fake = await bootWithApprovals()
+    const runtime = fake.runtime()!
+    const task = runtime.store.createTask({ text: 'x', ref: 'r-cancel' }, 'general')
+    runtime.store.transition(task.id, 'running', 'router')
+    task.assignments[0].workerSessionId = 'w-cancel'
+
+    const callerController = new AbortController()
+    let downstreamSignal: AbortSignal | undefined
+
+    const pending = fireApproval(
+      fake,
+      'w-cancel',
+      'bash',
+      (req) => {
+        downstreamSignal = req?.signal as AbortSignal | undefined
+        return new Promise(() => {})
+      },
+      { signal: callerController.signal },
+    )
+
+    expect((await fake.ctx.remote.routerWorkerPanel.snapshot()).tasks[0].pendingApprovals).toHaveLength(1)
+    callerController.abort(new Error('user stopped'))
+    expect(await pending).toBe('cancelled')
+    expect(downstreamSignal?.aborted).toBe(true)
+    expect((await fake.ctx.remote.routerWorkerPanel.snapshot()).tasks[0].pendingApprovals ?? []).toHaveLength(0)
   })
 })

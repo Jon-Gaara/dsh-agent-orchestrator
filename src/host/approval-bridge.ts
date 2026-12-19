@@ -79,6 +79,18 @@ export interface ApprovalBridgeOptions {
   onSettled?: (event: ApprovalSettledEvent) => void
 }
 
+const isAbortSignalLike = (value: unknown): value is {
+  readonly aborted: boolean
+  readonly reason?: unknown
+  addEventListener: (type: 'abort', listener: () => void, options?: { once?: boolean }) => void
+  removeEventListener: (type: 'abort', listener: () => void) => void
+} =>
+  value !== null
+  && typeof value === 'object'
+  && typeof (value as { aborted?: unknown }).aborted === 'boolean'
+  && typeof (value as { addEventListener?: unknown }).addEventListener === 'function'
+  && typeof (value as { removeEventListener?: unknown }).removeEventListener === 'function'
+
 const sessionIdOfAgent = (agent: unknown): string => {
   const a = agent as { id?: unknown; session?: { id?: unknown } } | undefined
   if (typeof a?.session?.id === 'string' && a.session.id.length > 0) return a.session.id
@@ -267,6 +279,7 @@ export const installApprovalBridge = (
       callId?: unknown
       reason?: unknown
       displayReason?: unknown
+      signal?: unknown
     } | undefined
     const sessionId = sessionIdOfAgent(req?.agent)
     const toolName = typeof req?.toolName === 'string' ? req.toolName : 'a tool'
@@ -276,86 +289,161 @@ export const installApprovalBridge = (
     const callNext = next as () => Promise<ApprovalOutcome>
     if (taskId === undefined) return callNext()
 
-    const now = Date.now()
-    pruneCaptured(now)
-    const callId = typeof req?.callId === 'string' ? req.callId : ''
-    let captured: { summary: string; preview: string } | undefined
-    if (callId.length > 0) {
-      const key = `${sessionId}\0${callId}`
-      const rawCaptured = capturedCalls.get(key)
-      capturedCalls.delete(key)
-      if (rawCaptured !== undefined) {
-        try {
-          captured = buildApprovalPreview(rawCaptured.toolName || toolName, rawCaptured.rawArgs)
-        } catch (error) {
-          debugLog('approval: preview build failed (ignored)', {
-            taskId,
-            toolName,
-            message: String(error),
-          })
-        }
-      }
+    // Downstream listeners (notably DSH's `dsh-api-gateway` -> browser UI
+    // "等待审批" card) stay alive until `req.signal` aborts or the browser itself
+    // answers. When the Super Agent panel settles the approval first (or it
+    // times out), `dsh-user-approval` has already captured the outer `signal`,
+    // so replacing `req.signal` with a bridge-owned `AbortController` signal
+    // lets us abort downstream on settlement and dismiss the stale card in the
+    // Worker session UI without aborting the tool's own `exec.signal`.
+    const hasRawSignal = req?.signal !== undefined
+    const originalSignal = isAbortSignalLike(req?.signal) ? req.signal : undefined
+    if (originalSignal?.aborted) return 'cancelled'
+
+    // Never overwrite a non-undefined signal we don't recognize (e.g. a custom
+    // non-AbortSignal-like object); only wrap absent or duck-typed signals.
+    const shouldWrapSignal = !hasRawSignal || originalSignal !== undefined
+    const bridgeController = new AbortController()
+    let resolveOriginCancel: ((value: ApprovalOutcome) => void) | undefined
+    const cancelledOnOrigin = new Promise<ApprovalOutcome>((resolve) => {
+      resolveOriginCancel = resolve
+    })
+    const onOriginalAbort = () => {
+      bridgeController.abort(originalSignal?.reason)
+      resolveOriginCancel?.('cancelled')
     }
 
-    const approvalId = mintApprovalId()
-    const reason = resolveApprovalReason(req?.displayReason, req?.reason)
-
-    let resolvePanel: (outcome: ApprovalOutcome) => void = () => {}
-    const fromPanel = new Promise<ApprovalOutcome>((resolve) => { resolvePanel = resolve })
-    pendingById.set(approvalId, {
-      id: approvalId,
-      taskId,
-      toolName,
-      ...(captured !== undefined ? { summary: captured.summary, preview: captured.preview } : {}),
-      ...(reason !== undefined ? { reason } : {}),
-      answer: resolvePanel,
-    })
-    debugLog('approval: waiting on a human', { taskId, approvalId, toolName })
-
-    // The native answerer keeps its own waiting, but `unavailable` is NOT a
-    // decision: it means "no answerer could handle this" (the shipped UI lives in
-    // the conversation composer, which an unopenable Worker session never
-    // reaches). Treating it as final would close the request before the panel could
-    // answer — the exact case this channel exists for. So a real native outcome
-    // wins, `unavailable` is ignored, and the panel keeps it open until it answers
-    // or the timeout fires.
-    const native = (async () => {
-      if (typeof callNext !== 'function') return 'unavailable' as ApprovalOutcome
-      return await callNext()
-    })()
-      .catch((): ApprovalOutcome => 'unavailable')
-      .then((outcome): Promise<ApprovalOutcome> =>
-        outcome === 'unavailable' ? new Promise<ApprovalOutcome>(() => {}) : Promise.resolve(outcome))
-
-    // Keep the canceller: the timer belongs to the fibre and dies with the plugin,
-    // but one per approval that answers in a second would still hold a 10-minute
-    // timer each.
+    let listenerAttached = false
+    let signalReplaced = false
+    let hadOwnSignal = false
+    let savedSignalDescriptor: PropertyDescriptor | undefined
+    let approvalId: string | undefined
+    let captured: { summary: string; preview: string } | undefined
     let cancelTimeout: (() => void) | undefined
-    const timedOut = new Promise<ApprovalOutcome>((resolve) => {
-      const schedule = fiberTimer(ctx)
-      if (schedule === undefined) return
-      cancelTimeout = schedule(() => resolve('unavailable'), APPROVAL_TIMEOUT_MS)
-    })
+    let nativeSettled = false
     let outcome: ApprovalOutcome = 'cancelled'
+
     try {
-      outcome = await Promise.race([fromPanel, native, timedOut])
+      if (originalSignal !== undefined) {
+        originalSignal.addEventListener('abort', onOriginalAbort, { once: true })
+        listenerAttached = true
+      }
+      if (shouldWrapSignal && req !== null && typeof req === 'object') {
+        try {
+          hadOwnSignal = Object.prototype.hasOwnProperty.call(req, 'signal')
+          savedSignalDescriptor = hadOwnSignal ? Object.getOwnPropertyDescriptor(req, 'signal') : undefined
+          ;(req as { signal?: AbortSignal }).signal = bridgeController.signal
+          signalReplaced = true
+        } catch (error) {
+          debugLog('approval: failed to wrap request signal (ignored)', { taskId, message: String(error) })
+        }
+      }
+
+      const now = Date.now()
+      pruneCaptured(now)
+      const callId = typeof req?.callId === 'string' ? req.callId : ''
+      if (callId.length > 0) {
+        const key = `${sessionId}\0${callId}`
+        const rawCaptured = capturedCalls.get(key)
+        capturedCalls.delete(key)
+        if (rawCaptured !== undefined) {
+          try {
+            captured = buildApprovalPreview(rawCaptured.toolName || toolName, rawCaptured.rawArgs)
+          } catch (error) {
+            debugLog('approval: preview build failed (ignored)', {
+              taskId,
+              toolName,
+              message: String(error),
+            })
+          }
+        }
+      }
+
+      const mintedId = mintApprovalId()
+      approvalId = mintedId
+      const reason = resolveApprovalReason(req?.displayReason, req?.reason)
+
+      let resolvePanel: (value: ApprovalOutcome) => void = () => {}
+      const fromPanel = new Promise<ApprovalOutcome>((resolve) => { resolvePanel = resolve })
+      pendingById.set(mintedId, {
+        id: mintedId,
+        taskId,
+        toolName,
+        ...(captured !== undefined ? { summary: captured.summary, preview: captured.preview } : {}),
+        ...(reason !== undefined ? { reason } : {}),
+        answer: resolvePanel,
+      })
+      debugLog('approval: waiting on a human', { taskId, approvalId: mintedId, toolName })
+
+      // The native answerer keeps its own waiting, but `unavailable` is NOT a
+      // decision: it means "no answerer could handle this" (the shipped UI lives in
+      // the conversation composer, which an unopenable Worker session never
+      // reaches). Treating it as final would close the request before the panel could
+      // answer — the exact case this channel exists for. So a real native outcome
+      // wins, `unavailable` is ignored, and the panel keeps it open until it answers
+      // or the timeout fires.
+      const native = (async () => {
+        if (typeof callNext !== 'function') return 'unavailable' as ApprovalOutcome
+        return await callNext()
+      })()
+        .catch((): ApprovalOutcome => 'unavailable')
+        .then((value): Promise<ApprovalOutcome> =>
+          value === 'unavailable' ? new Promise<ApprovalOutcome>(() => {}) : Promise.resolve(value))
+
+      // Keep the canceller: the timer belongs to the fibre and dies with the plugin,
+      // but one per approval that answers in a second would still hold a 10-minute
+      // timer each.
+      const timedOut = new Promise<ApprovalOutcome>((resolve) => {
+        const schedule = fiberTimer(ctx)
+        if (schedule === undefined) return
+        cancelTimeout = schedule(() => resolve('unavailable'), APPROVAL_TIMEOUT_MS)
+      })
+
+      const winner = await Promise.race([
+        fromPanel.then((value) => ({ source: 'panel' as const, value })),
+        native.then((value) => ({ source: 'native' as const, value })),
+        cancelledOnOrigin.then((value) => ({ source: 'origin' as const, value })),
+        timedOut.then((value) => ({ source: 'timeout' as const, value })),
+      ])
+      nativeSettled = winner.source === 'native'
+      outcome = winner.value
       return outcome
     } finally {
-      // Whichever path settled it, the timeout must not outlive the request.
+      // Whichever path settled it, the timeout, outer abort listener, restored
+      // req.signal, and non-native downstream UI request must be cleaned up.
       try { cancelTimeout?.() } catch { /* already fired */ }
-      pendingById.delete(approvalId)
-      debugLog('approval: settled', { taskId, approvalId, outcome })
-      try {
-        opts?.onSettled?.({
-          approvalId,
-          taskId,
-          toolName,
-          ...(captured?.summary !== undefined ? { summary: captured.summary } : {}),
-          outcome,
-          settledAt: Date.now(),
-        })
-      } catch (error) {
-        debugLog('approval: onSettled threw (ignored)', { message: String(error) })
+      if (listenerAttached && originalSignal !== undefined) {
+        originalSignal.removeEventListener('abort', onOriginalAbort)
+      }
+      if (signalReplaced && req !== null && typeof req === 'object') {
+        try {
+          if (hadOwnSignal && savedSignalDescriptor !== undefined) {
+            Object.defineProperty(req, 'signal', savedSignalDescriptor)
+          } else {
+            delete (req as { signal?: AbortSignal }).signal
+          }
+        } catch (error) {
+          debugLog('approval: failed to restore request signal (ignored)', { taskId, message: String(error) })
+        }
+      }
+      if (!nativeSettled && !bridgeController.signal.aborted) {
+        bridgeController.abort(new DOMException(`approval settled (${outcome})`, 'AbortError'))
+      }
+      if (approvalId !== undefined) {
+        pendingById.delete(approvalId)
+        debugLog('approval: settled', { taskId, approvalId, outcome })
+        try {
+          opts?.onSettled?.({
+            approvalId,
+            taskId,
+            toolName,
+            ...(captured?.summary !== undefined ? { summary: captured.summary } : {}),
+            outcome,
+            settledAt: Date.now(),
+          })
+        } catch (error) {
+          debugLog('approval: onSettled threw (ignored)', { message: String(error) })
+        }
       }
     }
   }, { prepend: true })
