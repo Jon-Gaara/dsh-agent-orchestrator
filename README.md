@@ -21,7 +21,7 @@ dsh plugin install dsh-agent-orchestrator
 指定版本：
 
 ```bash
-dsh plugin install dsh-agent-orchestrator@1.5.1
+dsh plugin install dsh-agent-orchestrator@1.5.2
 ```
 
 **从本地目录安装**（开发时）：
