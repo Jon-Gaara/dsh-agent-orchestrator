@@ -43,9 +43,11 @@ const REVIEW_FORBIDDEN_TOOLS = new Set<string>([
   'mkdir',
 ])
 
+export type AgentRole = 'router' | 'worker' | 'reviewer'
+
 /** What one session has already had done to it. */
 interface Classified {
-  role?: 'router' | 'worker' | 'reviewer'
+  role?: AgentRole
   scoped?: boolean
   scopedForPreset?: string
   prompted?: boolean
@@ -113,6 +115,8 @@ export interface AgentClassifier {
   classifyFromAgent: (agent: unknown, presetHint?: string) => void
   /** Whether a review session has successfully enforced strict allow-only read-only tool scoping. */
   isReviewerScoped: (sessionId: string) => boolean
+  /** Role currently classified for a live session, if any. */
+  roleOf: (sessionId: string) => AgentRole | undefined
   /**
    * Forget what was done for a session that has gone away.
    *
@@ -456,6 +460,7 @@ export const createAgentClassifier = (deps: ClassifierDeps): AgentClassifier => 
       const done = classified.get(sessionId)
       return done?.role === 'reviewer' && done.scoped === true
     },
+    roleOf: (sessionId: string) => classified.get(sessionId)?.role,
     forget: (sessionId: string) => { classified.delete(sessionId) },
   }
 }

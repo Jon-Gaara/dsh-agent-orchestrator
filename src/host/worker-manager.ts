@@ -445,6 +445,29 @@ export class WorkerManager {
     await this.bridge.inject(sessionId, content)
   }
 
+  /** Whether this Task currently holds a slot in the manager's ledger. */
+  hasSlot(taskId: string): boolean {
+    return this.held.has(taskId)
+  }
+
+  /**
+   * Hold a slot for a Task woken directly inside its Worker session.
+   * Returns true if the Task already holds a slot or acquired one (normal or +1 human).
+   * Returns false when the pool + extra human slot are completely saturated.
+   */
+  ensureSlotForDirectInput(taskId: string): boolean {
+    if (this.held.has(taskId)) return true
+    const borrowed = this.slots.tryAcquire('human')
+    if (borrowed === false) return false
+    this.held.set(taskId, borrowed)
+    return true
+  }
+
+  /** Roll back a slot acquired by {@link ensureSlotForDirectInput} if revival fails. */
+  releaseDirectSlot(taskId: string): void {
+    this.releaseSlot(taskId)
+  }
+
   /**
    * Deliver a follow-up into the Task live session, borrowing a slot if it has none.
    *

@@ -545,6 +545,44 @@ export class ReviewManager {
     return 'asked'
   }
 
+  /**
+   * Synchronize a manual user stop triggered directly inside a Reviewer session.
+   * Marks the running review `cancelled`, clears its timeout, and releases its slot.
+   */
+  cancelFromUser(sessionId: string): { taskId: string; runId: string } | undefined {
+    const binding = this.reviewSessions.get(sessionId)
+    if (binding === undefined) return undefined
+    const task = this.deps.store.getTask(binding.taskId)
+    if (
+      task === undefined
+      || task.review === undefined
+      || task.review.runId !== binding.runId
+      || task.review.state !== 'running'
+    ) {
+      return undefined
+    }
+    this.turnStrikes.delete(binding.runId)
+    this.clearTimer(binding.runId)
+    try {
+      this.deps.store.setReview(binding.taskId, {
+        ...task.review,
+        state: 'cancelled',
+        error: '用户已在终审会话中手动停止',
+      })
+    } catch (error) {
+      this.deps.onError?.(error)
+      return undefined
+    } finally {
+      this.releaseSlot(binding.taskId, binding.runId)
+    }
+    debugLog('review: cancelled by user inside reviewer session', {
+      sessionId,
+      taskId: binding.taskId,
+      runId: binding.runId,
+    })
+    return { taskId: binding.taskId, runId: binding.runId }
+  }
+
   private async resolveSessionModel(sessionId: string | undefined): Promise<ReviewModelInfo | undefined> {
     if (sessionId === undefined || sessionId.length === 0) return undefined
     const recorded = this.selectedModels.get(sessionId)

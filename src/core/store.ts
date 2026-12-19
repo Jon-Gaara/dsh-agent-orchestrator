@@ -377,6 +377,40 @@ export class TaskStore {
     task.updatedAt = Date.now()
     this.persist()
   }
+  /**
+   * Whether `workerSessionId` belongs to the Task's latest assignment carrying a
+   * session id. Prevents reviving superseded older sessions even after the newer
+   * assignment has also ended.
+   */
+  isLatestWorkerSession(taskId: string, workerSessionId: string): boolean {
+    const task = this.tasks.get(taskId)
+    if (task === undefined) return false
+    let latestSessionId: string | undefined
+    for (const a of task.assignments) {
+      if (a.workerSessionId !== undefined && a.workerSessionId.length > 0) {
+        latestSessionId = a.workerSessionId
+      }
+    }
+    return latestSessionId === workerSessionId
+  }
+
+  reviveAssignment(taskId: string, workerSessionId: string): boolean {
+    if (this.isTerminal(taskId)) return false
+    const task = this.tasks.get(taskId)
+    if (task === undefined) return false
+    if (!this.isLatestWorkerSession(taskId, workerSessionId)) return false
+    const assignment = task.assignments.find((a) => a.workerSessionId === workerSessionId)
+    if (assignment === undefined) return false
+    if (assignment.state === 'ended') {
+      const now = Date.now()
+      assignment.state = 'running'
+      delete assignment.endedAt
+      assignment.startedAt ??= now
+      task.updatedAt = now
+      this.persist()
+    }
+    return true
+  }
   relinkWorkerSession(taskId: string, workerSessionId: string): boolean {
     const task = this.tasks.get(taskId)
     if (task === undefined || workerSessionId.length === 0) return false

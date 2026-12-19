@@ -38,6 +38,25 @@ export interface AttachResult {
   delivery?: 'delivered' | 'queued'
 }
 
+export const NON_TEXT_PLACEHOLDER = '(非文本输入 / 附件)'
+
+export type DirectWorkerRejectReason =
+  | 'not-found'
+  | 'terminal'
+  | 'stale-session'
+  | 'slots-full-no-text'
+  | 'slots-full-attachment'
+
+/** What {@link TaskCoordinator.adoptDirectWorkerInput} did. */
+export type DirectWorkerInputResult =
+  | { outcome: 'admitted'; routerSessionId?: string; inputId: string }
+  | { outcome: 'queued'; routerSessionId?: string; inputId: string }
+  | {
+      outcome: 'rejected'
+      reason: DirectWorkerRejectReason
+      routerSessionId?: string
+    }
+
 /** The collaborators the coordinator drives. Narrow on purpose: tests stub them. */
 export interface TaskCoordinatorDeps {
   store: TaskStore
@@ -46,6 +65,12 @@ export interface TaskCoordinatorDeps {
     launch: (taskId: string) => Promise<void>
     /** Deliver into an existing session, borrowing a slot if the Worker had none. */
     deliverRevived: (taskId: string, content: string, via: AttachPath) => Promise<'delivered' | 'queued'>
+    /** Whether the Task already owns a slot in the ledger. */
+    hasSlot?: (taskId: string) => boolean
+    /** Hold a slot for a Task woken directly inside its Worker session. */
+    ensureSlotForDirectInput?: (taskId: string) => boolean
+    /** Roll back a slot acquired for direct input if revival fails. */
+    releaseDirectSlot?: (taskId: string) => void
     /** Queue follow-up text when a relaunch had to wait behind a full pool. */
     queuePendingDelivery?: (taskId: string, content: string, via?: AttachPath) => void
     stop: (taskId: string, by: string) => void
@@ -295,6 +320,85 @@ export class TaskCoordinator {
         })
       }
     }
+  }
+
+  /**
+   * Adopt a direct human message typed into a bound Worker session's composer.
+   *
+   * Enforces the same lifecycle invariants as `attach()` (terminal check,
+   * assignment ownership check, slot borrowing/queuing, revival, terminal dedup
+   * reset, stale review invalidation, Input & Journal decision recording) so
+   * direct input never bypasses the orchestrator.
+   */
+  adoptDirectWorkerInput(params: {
+    taskId: string
+    sessionId: string
+    text: string
+    hasNonTextParts?: boolean
+  }): DirectWorkerInputResult {
+    const { store, routerRegistry } = this.deps
+    const task = store.getTask(params.taskId)
+    if (task === undefined) return { outcome: 'rejected', reason: 'not-found' }
+
+    const target = routerRegistry.resolveTargetRouter(task)
+    const routerSessionId = target.length > 0 ? target : undefined
+    const routerField = routerSessionId !== undefined ? { routerSessionId } : {}
+
+    if (task.stoppedByHuman || store.isTerminal(params.taskId)) {
+      return { outcome: 'rejected', reason: 'terminal', ...routerField }
+    }
+
+    if (!store.isLatestWorkerSession(params.taskId, params.sessionId)) {
+      return { outcome: 'rejected', reason: 'stale-session', ...routerField }
+    }
+
+    const alreadyHeld = this.deps.workerManager.hasSlot?.(params.taskId) ?? false
+    const slotAcquired = this.deps.workerManager.ensureSlotForDirectInput?.(params.taskId) ?? true
+    const acquiredHere = slotAcquired && !alreadyHeld
+    const trimmed = params.text.trim()
+    if (!slotAcquired) {
+      if (trimmed.length === 0) {
+        return { outcome: 'rejected', reason: 'slots-full-no-text', ...routerField }
+      }
+      if (params.hasNonTextParts === true) {
+        return { outcome: 'rejected', reason: 'slots-full-attachment', ...routerField }
+      }
+    }
+
+    let input: ReturnType<TaskStore['addInput']>
+    try {
+      const wasWaiting = task.state === 'waiting'
+      store.reviveAssignment(params.taskId, params.sessionId)
+      this.deps.reviewManager?.invalidateForTask(params.taskId, 'stale')
+      this.deps.relay.clearTerminalDedup(params.taskId)
+      void this.deps.digestBuffer?.removeTask(params.taskId)
+      this.deps.turnReportWatch?.reset(params.taskId)
+
+      if (task.state !== 'running') {
+        store.transition(params.taskId, 'running', 'human', 'direct worker input')
+      }
+      const recordedContent = trimmed.length > 0 ? trimmed : NON_TEXT_PLACEHOLDER
+      input = store.addInput(params.taskId, 'fan-out', recordedContent)
+      if (wasWaiting) {
+        this.deps.journal?.recordDecision({
+          taskId: params.taskId,
+          inputId: input.id,
+          content: recordedContent,
+          at: input.deliveredAt,
+        })
+      }
+      if (routerSessionId !== undefined) routerRegistry.touch(routerSessionId)
+    } catch (error) {
+      if (acquiredHere) this.deps.workerManager.releaseDirectSlot?.(params.taskId)
+      throw error
+    }
+
+    if (slotAcquired) {
+      return { outcome: 'admitted', ...routerField, inputId: input.id }
+    }
+    this.deps.workerManager.queuePendingDelivery?.(params.taskId, trimmed, 'fast-path')
+    this.deps.wake?.(params.taskId)
+    return { outcome: 'queued', ...routerField, inputId: input.id }
   }
 
   /**

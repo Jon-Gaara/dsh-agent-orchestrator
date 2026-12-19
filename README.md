@@ -386,6 +386,7 @@ cannot attach session … : its cwd resolves to …/tasks/task-xxx
 | 面板 2s 轮询 | 单一 feed，但未改用 SSE |
 | 普通报告通知重试队列在内存 | `ReportRelay` 重试队在内存，重启后未发出的普通 P0 通知不再重发（报告已落库）；专注模式的 `DigestBuffer` 与触发器离线队列/幂等键已持久化 |
 | 脚本触发器依赖 `ctx.subprocess` | 宿主未提供 `subprocess` 服务时脚本触发器处于未激活状态（Webhook 不受影响） |
+| 执行器预设无法从下拉隐藏 | DSH 不支持隐藏预设或禁用原生输入框；插件在 `agent/pre-step` 拦截直连输入——未停止任务自动纳管并同步 Router，无主执行器/已停止任务/只读终审会话直接拒绝并通知 Router |
 
 ## 故障排查
 
