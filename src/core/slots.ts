@@ -81,6 +81,12 @@ export class WorkerSlots {
     if (!this.wakes.includes(taskId)) this.wakes.push(taskId)
   }
 
+  /** Remove a Task from both launch and wake queues (idempotent). */
+  remove(taskId: string): void {
+    this.queue = this.queue.filter(id => id !== taskId)
+    this.wakes = this.wakes.filter(id => id !== taskId)
+  }
+
   /** Queue length plus wake length — every task waiting to be started. */
   pendingCount(): number {
     // A task can be BOTH queued (a launch that found the pool full) and woken

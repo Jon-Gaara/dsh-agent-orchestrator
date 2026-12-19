@@ -76,6 +76,8 @@ export interface TaskCoordinatorDeps {
     stop: (taskId: string, by: string) => void
     /** Release the Task's slot; idempotent. */
     complete: (taskId: string) => void
+    /** Release the Task's slot and purge queued deliveries/launches on manual interrupt. */
+    interrupt?: (taskId: string) => void
   }
   relay: {
     /** Deliver a report without touching the store (the coordinator already did). */
@@ -290,6 +292,53 @@ export class TaskCoordinator {
     }
     if (report.kind === 'ready') {
       this.deps.reviewManager?.maybeAutoStart(taskId)
+    }
+  }
+
+  /**
+   * Synchronize a manual user Stop click triggered inside a Worker session UI.
+   *
+   * Unlike panel `stop()` (which sets the irreversible `stopped` terminal state),
+   * stopping inside a Worker pauses the task as recoverable `blocked`, releases
+   * its slot, clears pending retries/give-up state, and preserves `stoppedByHuman:
+   * false` so the user can resume it via follow-up target, `@taskId`, or direct
+   * Worker input.
+   */
+  interruptFromWorker(taskId: string): { interrupted: boolean; routerSessionId?: string } {
+    const { store, workerManager, relay, routerRegistry } = this.deps
+    const task = store.getTask(taskId)
+    if (task === undefined || store.isTerminal(taskId)) return { interrupted: false }
+    if (task.state !== 'running' && task.state !== 'waiting' && task.state !== 'pending') {
+      return { interrupted: false }
+    }
+    const now = Date.now()
+    const report: Report = {
+      kind: 'blocked',
+      headline: '用户在执行器会话中手动中断',
+      summary:
+        '用户在执行器会话中手动中断了当前执行，并发槽位已释放；' +
+        '可在面板「设为追问目标」、使用 @taskId 或直接在执行器会话中继续追问恢复，或在面板点「停止」彻底终止。',
+      producedAt: now,
+    }
+    store.setReport(taskId, report, 'human')
+    if (workerManager.interrupt !== undefined) workerManager.interrupt(taskId)
+    else workerManager.complete(taskId)
+    this.deps.turnReportWatch?.reset(taskId)
+    relay.cancelPending(taskId)
+    void this.deps.digestBuffer?.removeTask(taskId)
+    const currentTask = store.getTask(taskId)
+    if (currentTask !== undefined) {
+      this.deps.journal?.recordTerminal({
+        task: currentTask,
+        kind: 'blocked',
+        report,
+        at: now,
+      })
+    }
+    const target = routerRegistry.resolveTargetRouter(currentTask ?? task)
+    return {
+      interrupted: true,
+      ...(target.length > 0 ? { routerSessionId: target } : {}),
     }
   }
 

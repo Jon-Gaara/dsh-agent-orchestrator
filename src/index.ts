@@ -391,8 +391,36 @@ export async function buildRuntime(
     onError: recordError,
   })
   runtime.digestBuffer = digestBuffer
-  store.onTaskRemoved((taskId) => {
+  store.onTaskRemoved((taskId, removedTask) => {
     void digestBuffer.removeTask(taskId)
+    if (cfg.archiveOnRemove === false) return
+    const sessionIds = new Set<string>()
+    for (const a of removedTask.assignments) {
+      if (typeof a.workerSessionId === 'string' && a.workerSessionId.length > 0) {
+        sessionIds.add(a.workerSessionId)
+      }
+    }
+    const reviewSessionId = removedTask.review?.reviewSessionId
+    if (typeof reviewSessionId === 'string' && reviewSessionId.length > 0) {
+      sessionIds.add(reviewSessionId)
+    }
+    for (const sid of sessionIds) {
+      // Defensive guard: never archive a live Router session or a session still
+      // referenced by another remaining task (e.g. malformed/relinked data).
+      if (routerRegistry.isRouter(sid)) continue
+      const stillReferenced = store.listTasks().some(
+        (t) =>
+          t.review?.reviewSessionId === sid
+          || t.assignments.some((a) => a.workerSessionId === sid),
+      )
+      if (stillReferenced) {
+        debugLog('workspace: skip archiving session still referenced by another task', { taskId, sessionId: sid })
+        continue
+      }
+      void bridge.archiveSession(sid).catch((error: unknown) => {
+        debugLog('workspace: archive task session threw', { taskId, sessionId: sid, message: String(error) })
+      })
+    }
   })
   const resolveSessionWorkspace = createSessionWorkspaceResolver(ctx, bridge)
   const triggerRouter = new TriggerRouter({
@@ -1045,18 +1073,16 @@ export async function apply(
     if (task === undefined || store.isTerminal(taskId)) return
     if (task.state !== 'running' && task.state !== 'waiting' && task.state !== 'pending') return
     if (!store.isLatestWorkerSession(taskId, id)) return
-    debugLog('session-stop: syncing user stop from worker session', { sessionId: id, taskId })
-    const target = runtime.routerRegistry.resolveTargetRouter(task)
+    debugLog('session-stop: syncing user interrupt from worker session', { sessionId: id, taskId })
     try {
-      runtime.coordinator.stop(taskId, 'human')
-      // Avoid leaving a stale 30 s plugin-cancel mark from coordinator.stop's inner cancel.
-      clearPluginCancel(id)
+      const result = runtime.coordinator.interruptFromWorker(taskId)
+      if (!result.interrupted) return
       notifyRouterBestEffort(
-        target.length > 0 ? target : undefined,
-        `[系统同步] 用户已在执行器会话中手动停止任务 ${taskId}（面板状态已同步为已停止，并发槽位已释放）。如需继续，请在本主 Session 重新发起新任务。`,
+        result.routerSessionId,
+        `[系统同步] 用户已在执行器会话中手动中断任务 ${taskId}（面板状态已同步为阻塞/可恢复，并发槽位已释放）。可设为追问目标、使用 @${taskId} 或直接在执行器继续，也可在面板点「停止」彻底终止。`,
       )
     } catch (error) {
-      debugLog('session-stop: failed to sync stop', { sessionId: id, taskId, message: String(error) })
+      debugLog('session-stop: failed to sync interrupt', { sessionId: id, taskId, message: String(error) })
       recordError(error)
     }
   }, GLOBAL)

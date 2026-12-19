@@ -333,6 +333,44 @@ export class SessionBridge {
   }
 
   /**
+   * Best-effort archive of a session in DSH's workspace registry.
+   *
+   * Deliberately omits `stopActivity: true`: only finished/non-running task
+   * sessions should be archived on removal, and missing/already-archived/active
+   * errors are logged rather than aborting task removal.
+   */
+  async archiveSession(sessionId: SessionId): Promise<boolean> {
+    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) return false
+    const carrier = this.ctx as unknown as {
+      get?: (name: string) => unknown
+      workspaceRegistry?: { archiveSession?: (id: HostSessionId) => Promise<void> | void }
+    }
+    let registry: typeof carrier.workspaceRegistry
+    if (typeof carrier.get === 'function') {
+      try {
+        registry = carrier.get('workspaceRegistry') as typeof carrier.workspaceRegistry
+      } catch (error) {
+        debugLog('workspace: ctx.get("workspaceRegistry") threw', { sessionId, message: String(error) })
+      }
+    }
+    if (registry === undefined) {
+      registry = carrier.workspaceRegistry
+    }
+    if (typeof registry?.archiveSession !== 'function') {
+      debugLog('workspace: archiveSession unavailable on workspaceRegistry', { sessionId })
+      return false
+    }
+    try {
+      await registry.archiveSession(asHostSessionId(sessionId))
+      debugLog('workspace: session archived', { sessionId })
+      return true
+    } catch (error) {
+      debugLog('workspace: archive skipped or failed', { sessionId, message: String(error) })
+      return false
+    }
+  }
+
+  /**
    * Set a Session title. Separate from create by contract: `title` only exists
    * on `SessionRenameRequest`, never on `SessionCreateRequest`.
    */

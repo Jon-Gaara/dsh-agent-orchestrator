@@ -40,7 +40,7 @@ const GUARDED_TOOLS = [
 
 /** Minimal shape this module needs from a tool registry. */
 export interface ToolRegistryLike {
-  get?: (name: string) => ToolDefinition | undefined
+  get?: (name: string, scope?: unknown) => ToolDefinition | undefined
   register?: (definition: ToolDefinition) => unknown
 }
 
@@ -93,13 +93,31 @@ export const resolveRelativePaths = (args: unknown, root: string): unknown => {
 export const guardFileTools = (
   tools: ToolRegistryLike | undefined,
   root: string,
+  scope?: unknown,
+  fallbackTools?: ToolRegistryLike,
 ): ToolDefinition[] => {
   // Only READS are needed here: the wrapped definitions are registered into the
   // Worker's agent scope by the caller, not into the global registry.
-  if (typeof tools?.get !== 'function') return []
+  if (typeof tools?.get !== 'function' && typeof fallbackTools?.get !== 'function') return []
+  const lookup = (name: string): LooseTool | undefined => {
+    if (typeof tools?.get === 'function') {
+      try {
+        const hit = tools.get(name, scope) as LooseTool | undefined
+        if (hit !== undefined) return hit
+      } catch { /* fall through to fallback */ }
+    }
+    if (typeof fallbackTools?.get === 'function') {
+      try {
+        return fallbackTools.get(name, scope) as LooseTool | undefined
+      } catch {
+        return undefined
+      }
+    }
+    return undefined
+  }
   const guarded: ToolDefinition[] = []
   for (const name of GUARDED_TOOLS) {
-    const definition = tools.get(name) as LooseTool | undefined
+    const definition = lookup(name)
     if (definition === undefined || typeof definition.execute !== 'function') continue
     const original = definition.execute.bind(definition)
     guarded.push({
