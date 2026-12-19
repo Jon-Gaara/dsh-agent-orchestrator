@@ -77,25 +77,61 @@ const mintRequestId = (): SessionRequestId => `req-${randomBytes(8).toString('he
  * into whichever Worker the panel had selected, and the Router would never see
  * it. The Host records the requestId on the message's `source.rpcId`.
  */
-const injectedRequestIds = new Set<string>()
-/** Cap so a long-lived process cannot grow the ledger without bound. */
-const INJECTED_LIMIT = 512
+const touchBounded = <V>(map: Map<string, V>, key: string, value: V, limit: number): void => {
+  // Delete first so refreshing an existing key moves it to the newest position
+  // instead of leaving it vulnerable to FIFO eviction.
+  if (map.has(key)) map.delete(key)
+  map.set(key, value)
+  if (map.size <= limit) return
+  const excess = map.size - limit
+  let dropped = 0
+  for (const oldKey of map.keys()) {
+    if (dropped >= excess) break
+    map.delete(oldKey)
+    dropped++
+  }
+}
+
+const injectedRequestIds = new Map<string, number>()
+/**
+ * Cap kept generous because Worker/Reviewer `agent/pre-step` now consults this
+ * ledger too; a burst of injections must not evict still-queued prompt ids.
+ */
+const INJECTED_LIMIT = 4096
+
+/**
+ * Sessions whose active turn was just cancelled by THIS plugin (Watchdog,
+ * WorkerManager.stop, ReviewManager, etc.). DSH emits `turn/end` with
+ * `{ kind: 'aborted', reason: { kind: 'user' } }` for both UI Stop clicks and
+ * `sessionController.cancel`, so this ledger lets `session/event` distinguish
+ * plugin-initiated cancels from the user clicking Stop in the Worker UI.
+ */
+const pluginCancelAt = new Map<string, number>()
+const PLUGIN_CANCEL_TTL_MS = 30_000
+const PLUGIN_CANCEL_LIMIT = 512
+
+export const markPluginCancel = (sessionId: string): void => {
+  touchBounded(pluginCancelAt, sessionId, Date.now(), PLUGIN_CANCEL_LIMIT)
+}
+
+export const clearPluginCancel = (sessionId: string): void => {
+  pluginCancelAt.delete(sessionId)
+}
+
+export const consumePluginCancel = (sessionId: string): boolean => {
+  const at = pluginCancelAt.get(sessionId)
+  if (at === undefined) return false
+  pluginCancelAt.delete(sessionId)
+  return Date.now() - at <= PLUGIN_CANCEL_TTL_MS
+}
 
 /** Whether this requestId belongs to a message the plugin injected itself. */
 export const isInjectedRequest = (requestId: string): boolean =>
   injectedRequestIds.has(requestId)
 
-/** Record a minted requestId (evicting the oldest past the cap). */
+/** Record a minted requestId (evicting the least-recently-recorded past the cap). */
 export const rememberInjectedRequest = (requestId: string): void => {
-  injectedRequestIds.add(requestId)
-  if (injectedRequestIds.size <= INJECTED_LIMIT) return
-  const excess = injectedRequestIds.size - INJECTED_LIMIT
-  let dropped = 0
-  for (const id of injectedRequestIds) {
-    if (dropped >= excess) break
-    injectedRequestIds.delete(id)
-    dropped++
-  }
+  touchBounded(injectedRequestIds, requestId, Date.now(), INJECTED_LIMIT)
 }
 
 /**
@@ -287,7 +323,13 @@ export class SessionBridge {
    * (`SessionCancelRequest = { sessionId }`).
    */
   cancel(sessionId: SessionId): void {
-    this.host().cancel({ sessionId: asHostSessionId(sessionId) })
+    markPluginCancel(sessionId)
+    try {
+      this.host().cancel({ sessionId: asHostSessionId(sessionId) })
+    } catch (error) {
+      clearPluginCancel(sessionId)
+      throw error
+    }
   }
 
   /**

@@ -37,14 +37,15 @@ import { registerRemote } from './host/remote.ts'
 import { registerPanelRoute } from './host/panel-route.ts'
 import { createSessionHealthChecker, forgetAllSessionHealth } from './host/session-health.ts'
 import { RouterRegistry } from './host/router-registry.ts'
-import { TaskCoordinator } from './host/task-coordinator.ts'
+import { TaskCoordinator, NON_TEXT_PLACEHOLDER } from './host/task-coordinator.ts'
+import type { DirectWorkerRejectReason } from './host/task-coordinator.ts'
 import { TaskStore } from './core/store.ts'
 import { decideFastPath } from './core/routing.ts'
 import { createOpenableSessionIndex, forgetRememberedSessionHeaders } from './host/session-index.ts'
-import { TurnReportWatch } from './host/turn-report-watch.ts'
+import { TurnReportWatch, ASK_TEXT } from './host/turn-report-watch.ts'
 import { Watchdog } from './host/watchdog.ts'
 import { debugLog } from './core/debug.ts'
-import { isInjectedRequest } from './host/session-bridge.ts'
+import { isInjectedRequest, clearPluginCancel, consumePluginCancel } from './host/session-bridge.ts'
 import { guardFileTools } from './host/tool-path-guard.ts'
 import type { ToolRegistryLike } from './host/tool-path-guard.ts'
 import { appendFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
@@ -55,12 +56,70 @@ import { createAgentClassifier } from './host/agent-classifier.ts'
 import { createRouterModelApplier } from './host/router-model.ts'
 import { recoverOnStartup } from './host/recovery.ts'
 import { JournalSink } from './host/journal.ts'
-import { ReviewManager } from './host/review-manager.ts'
+import { ReviewManager, REVIEW_ASK_TEXT } from './host/review-manager.ts'
 import { makeReviewReportTool } from './host/review-tools.ts'
 import { DigestBuffer } from './core/digest.ts'
-import { TriggerRouter } from './host/trigger-routing.ts'
+import { TriggerRouter, normalizeWorkspacePath } from './host/trigger-routing.ts'
 import { startScriptTriggers } from './host/script-triggers.ts'
 import { registerWebhookRoute } from './host/webhook-route.ts'
+
+const createSessionWorkspaceResolver = (ctx: Context, bridge: SessionBridge) =>
+  async (sessionId: string): Promise<string | undefined> => {
+    try {
+      const agents = (ctx as unknown as {
+        agents?: { get?: (id: string) => { session?: { header?: { cwd?: unknown }; cwd?: unknown } } | undefined }
+      }).agents
+      const session = agents?.get?.(sessionId)?.session
+      const headerCwd = session?.header?.cwd
+      if (typeof headerCwd === 'string' && headerCwd.length > 0) return headerCwd
+      const liveCwd = session?.cwd
+      if (typeof liveCwd === 'string' && liveCwd.length > 0) return liveCwd
+    } catch (error) {
+      debugLog('triggers: agents.get threw', { sessionId, message: String(error) })
+    }
+    return bridge.sessionCwd(sessionId)
+  }
+
+const isDirectHumanMessage = (message: unknown): boolean => {
+  if (message === null || typeof message !== 'object') return false
+  const msg = message as { role?: unknown; source?: { kind?: unknown; rpcId?: unknown } | null }
+  if (msg.role !== undefined && msg.role !== 'user') return false
+  const src = msg.source
+  if (src !== undefined && src !== null && src.kind !== 'user') return false
+  const rpcId = src?.rpcId
+  if (typeof rpcId === 'string' && isInjectedRequest(rpcId)) return false
+  return true
+}
+
+const hasNonTextContent = (messages: readonly unknown[]): boolean =>
+  messages.some((message) => {
+    const content = (message as { content?: unknown } | null | undefined)?.content
+    if (!Array.isArray(content)) return false
+    return content.some((part) => part !== null && typeof part === 'object' && (part as { type?: unknown }).type !== 'text')
+  })
+
+const DIRECT_REJECT_NOTICE: Record<DirectWorkerRejectReason, (taskId: string) => string> = {
+  'not-found': (taskId) => `[系统拦截] 任务 ${taskId} 当前无法接收执行器直接输入，请在本主 Session 发起。`,
+  terminal: (taskId) => `[系统拦截] 任务 ${taskId} 已停止，执行器会话不能继续接收直接输入。如需继续，请在本主 Session 重新发起新任务。`,
+  'stale-session': (taskId) => `[系统拦截] 任务 ${taskId} 的该执行器会话已失效（已有更新的执行器会话），不支持继续直接输入，请在本主 Session 或面板操作。`,
+  'slots-full-no-text': (taskId) => `[系统拦截] 任务 ${taskId} 的非文本直连消息因并发槽位已满暂无法排队，请待空闲后在主 Session 或执行器重试。`,
+  'slots-full-attachment': (taskId) => `[系统拦截] 任务 ${taskId} 的消息包含附件/非文本内容，因并发槽位已满暂无法排队（未丢弃附件），请待空闲后在主 Session 或执行器重发。`,
+}
+
+const dropDirectMessages = <M, D extends { kind: 'enter'; messages: M[] }>(
+  decision: D,
+): { kind: 'reject' } | D => {
+  const kept = decision.messages.filter((m) => !isDirectHumanMessage(m))
+  if (kept.length === 0) return { kind: 'reject' }
+  return { ...decision, messages: kept }
+}
+
+const previewDirectText = (messages: readonly unknown[]): { joined: string; preview: string } => {
+  const joined = messages.map(messageText).filter((t) => t.length > 0).join('\n').trim()
+  const compact = joined.replace(/\s+/g, ' ')
+  const preview = compact.length <= 120 ? compact : `${compact.slice(0, 120)}…`
+  return { joined, preview }
+}
 
 export const name = 'dsh-agent-orchestrator'
 
@@ -335,21 +394,11 @@ export async function buildRuntime(
   store.onTaskRemoved((taskId) => {
     void digestBuffer.removeTask(taskId)
   })
+  const resolveSessionWorkspace = createSessionWorkspaceResolver(ctx, bridge)
   const triggerRouter = new TriggerRouter({
     registry: routerRegistry,
     bridge,
-    resolveSessionWorkspace: async (sessionId) => {
-      try {
-        const agents = (ctx as unknown as {
-          agents?: { get?: (id: string) => { session?: { cwd?: unknown } } | undefined }
-        }).agents
-        const liveCwd = agents?.get?.(sessionId)?.session?.cwd
-        if (typeof liveCwd === 'string' && liveCwd.length > 0) return liveCwd
-      } catch (error) {
-        debugLog('triggers: agents.get threw', { sessionId, message: String(error) })
-      }
-      return bridge.sessionCwd(sessionId)
-    },
+    resolveSessionWorkspace,
     kv,
     onError: recordError,
   })
@@ -941,16 +990,75 @@ export async function apply(
   })
 
 
-  // --- Watchdog -----------------------------------------------------------
+  const notifyRouterBestEffort = (routerSessionId: string | undefined, notice: string): void => {
+    if (!routerSessionId) return
+    void bridge.inject(routerSessionId, notice).catch((error: unknown) => {
+      debugLog('worker-guard: router notice failed', { routerSessionId, message: String(error) })
+      recordError(error)
+    })
+  }
+
+  // --- Watchdog & user-stop sync ------------------------------------------
   //
   // Heartbeat: EVERY event from a Worker's session proves it is still working,
   // so a streaming reply is never mistaken for silence. `session/event` is
   // dispatched with a Session scope carrier, hence the global option.
+  //
+  // Stop sync: when the user clicks Stop in a Worker/Reviewer session UI, DSH
+  // calls `agent.cancel({ kind: 'user' }, { keepInbox: true })` and appends a
+  // `turn/end` event with `reason: { kind: 'aborted', reason: { kind: 'user' } }`.
+  // Plugin-initiated cancels (Watchdog/WorkerManager/ReviewManager) are tagged
+  // via `SessionBridge.cancel()` so they are ignored here.
   ;(ctx as unknown as {
     on: (event: string, listener: (...args: unknown[]) => void, options?: { global?: boolean }) => () => void
-  }).on('session/event', (session: unknown) => {
+  }).on('session/event', (session: unknown, event: unknown) => {
     const id = String((session as { id?: unknown } | undefined)?.id ?? '')
-    if (id.length > 0) runtime.watchdog.touch(id)
+    if (id.length === 0) return
+    runtime.watchdog.touch(id)
+    const ev = event as {
+      type?: unknown
+      data?: { reason?: { kind?: unknown; reason?: { kind?: unknown } } }
+    } | undefined
+    if (ev?.type === 'turn/start') {
+      clearPluginCancel(id)
+      return
+    }
+    if (ev?.type !== 'turn/end') return
+    if (ev.data?.reason?.kind !== 'aborted' || ev.data?.reason?.reason?.kind !== 'user') return
+    if (consumePluginCancel(id)) {
+      debugLog('session-stop: ignored plugin-initiated cancel', { sessionId: id })
+      return
+    }
+    const cancelledReview = runtime.reviewManager.cancelFromUser(id)
+    if (cancelledReview !== undefined) {
+      const reviewTask = store.getTask(cancelledReview.taskId)
+      const target = runtime.routerRegistry.resolveTargetRouter(reviewTask)
+      notifyRouterBestEffort(
+        target.length > 0 ? target : undefined,
+        `[系统同步] 用户已在独立终审会话中手动停止任务 ${cancelledReview.taskId} 的终审（已标为已取消，并发槽位已释放）。`,
+      )
+      return
+    }
+    const taskId = store.findByWorkerSession(id)
+    if (taskId === undefined) return
+    const task = store.getTask(taskId)
+    if (task === undefined || store.isTerminal(taskId)) return
+    if (task.state !== 'running' && task.state !== 'waiting' && task.state !== 'pending') return
+    if (!store.isLatestWorkerSession(taskId, id)) return
+    debugLog('session-stop: syncing user stop from worker session', { sessionId: id, taskId })
+    const target = runtime.routerRegistry.resolveTargetRouter(task)
+    try {
+      runtime.coordinator.stop(taskId, 'human')
+      // Avoid leaving a stale 30 s plugin-cancel mark from coordinator.stop's inner cancel.
+      clearPluginCancel(id)
+      notifyRouterBestEffort(
+        target.length > 0 ? target : undefined,
+        `[系统同步] 用户已在执行器会话中手动停止任务 ${taskId}（面板状态已同步为已停止，并发槽位已释放）。如需继续，请在本主 Session 重新发起新任务。`,
+      )
+    } catch (error) {
+      debugLog('session-stop: failed to sync stop', { sessionId: id, taskId, message: String(error) })
+      recordError(error)
+    }
   }, GLOBAL)
 
   // The recurring sweep. `ctx.setInterval` belongs to the owning fiber, so the
@@ -1027,9 +1135,13 @@ export async function apply(
   // the exact moment a Worker 'stopped talking'. The handler is deliberately
   // synchronous and swallows everything — a serial listener that throws fails
   // the turn.
-  ctx.on('agent/turn-stopping', (payload: { agent?: { session?: { id?: unknown } } }) => {
+  ctx.on('agent/turn-stopping', (payload: { agent?: { session?: { id?: unknown } }; signal?: AbortSignal }) => {
     const id = String(payload?.agent?.session?.id ?? '')
     if (id.length === 0) return
+    if (payload?.signal?.aborted) {
+      debugLog('turn-report: skipped aborted turn', { sessionId: id })
+      return
+    }
     try {
       runtime.turnReport.onTurnStopping(id)
       runtime.reviewManager.onTurnStopping(id)
@@ -1047,6 +1159,30 @@ export async function apply(
       debugLog('classify: router session disposed; unregistered', { sessionId: id })
     }
   }, GLOBAL)
+  const resolveSessionWorkspace = createSessionWorkspaceResolver(ctx, bridge)
+  const resolveRouterForUnboundWorker = async (
+    agent: unknown,
+    sessionId: string,
+  ): Promise<string | undefined> => {
+    const session = (agent as { session?: { header?: { cwd?: unknown }; cwd?: unknown } } | undefined)?.session
+    const rawCwd =
+      (typeof session?.header?.cwd === 'string' && session.header.cwd.length > 0 ? session.header.cwd : undefined)
+      ?? (typeof session?.cwd === 'string' && session.cwd.length > 0 ? session.cwd : undefined)
+      ?? await resolveSessionWorkspace(sessionId)
+    if (typeof rawCwd === 'string' && rawCwd.length > 0) {
+      const normalized = normalizeWorkspacePath(rawCwd)
+      const matches: string[] = []
+      for (const routerId of runtime.routerRegistry.listActiveRouters()) {
+        const routerCwd = await resolveSessionWorkspace(routerId)
+        if (typeof routerCwd === 'string' && routerCwd.length > 0 && normalizeWorkspacePath(routerCwd) === normalized) {
+          matches.push(routerId)
+        }
+      }
+      if (matches.length === 1) return matches[0]
+      if (matches.length > 1) return undefined
+    }
+    return runtime.routerRegistry.primaryRouterId() || undefined
+  }
   ctx.on('agent/pre-step', async (payload, next) => {
     const p = payload as { agent?: { session?: { id?: unknown } } } | undefined
     classifyFromAgent(p?.agent)
@@ -1065,26 +1201,142 @@ export async function apply(
       await routerModel.maybeApply(p?.agent)
     }
     const decision = await next()
+    if (decision.kind !== 'enter') return decision
+
     // Fast Path interception: a message this plugin already delivered to a
     // Worker must not ALSO be judged by the Router (that double handling is what
     // created a second task). Drop those messages from the step; when nothing
     // else is left, reject the step so no model call happens at all.
-    if (consumedInbox.size === 0) return decision
-    const sessionId = String(p?.agent?.session?.id ?? '')
-    if (!runtime.routerRegistry.isRouter(sessionId)) return decision
-    if (decision.kind !== 'enter') return decision
-    const kept = decision.messages.filter((message) => {
-      const id = messageIdOf(message)
-      if (!id || !consumedInbox.has(id)) return true
-      consumedInbox.delete(id)
-      debugLog('fastpath: dropped delivered message from the Router step', { messageId: id })
-      return false
-    })
-    if (kept.length === 0) {
-      debugLog('fastpath: rejected an all-delivered Router step')
-      return { kind: 'reject' }
+    if (runtime.routerRegistry.isRouter(preStepSessionId)) {
+      if (consumedInbox.size === 0) return decision
+      const kept = decision.messages.filter((message) => {
+        const id = messageIdOf(message)
+        if (!id || !consumedInbox.has(id)) return true
+        consumedInbox.delete(id)
+        debugLog('fastpath: dropped delivered message from the Router step', { messageId: id })
+        return false
+      })
+      if (kept.length === 0) {
+        debugLog('fastpath: rejected an all-delivered Router step')
+        return { kind: 'reject' }
+      }
+      return { ...decision, messages: kept }
     }
-    return { ...decision, messages: kept }
+
+    // Worker / Reviewer direct-input guard (Option 1):
+    // - Bound, non-terminal Worker with active/revivable assignment: auto-adopt
+    //   into TaskCoordinator lifecycle and notify owning Router.
+    // - Unbound Worker, stopped Task, stale superseded session, or Reviewer:
+    //   strip direct human messages and warn owning/matched Router.
+    // - Also drop stale turn-stopping ask nudges that raced a user Stop.
+    if (preStepSessionId.length === 0 || !Array.isArray(decision.messages) || decision.messages.length === 0) {
+      return decision
+    }
+    try {
+      const role = classifier.roleOf(preStepSessionId)
+      const reviewInfo = runtime.reviewManager.getSession(preStepSessionId)
+      if (role !== 'worker' && role !== 'reviewer' && reviewInfo === undefined) return decision
+
+      // Drop stale plugin-injected ask prompts if the task/review already stopped.
+      const boundTaskId = store.findByWorkerSession(preStepSessionId)
+      const isStoppedBound = boundTaskId !== undefined && store.isTerminal(boundTaskId)
+      const isInactiveReview = reviewInfo !== undefined
+        && store.getTask(reviewInfo.taskId)?.review?.state !== 'running'
+      let activeMessages = decision.messages
+      if (isStoppedBound || isInactiveReview) {
+        const filtered = activeMessages.filter((m) => {
+          const text = messageText(m)
+          if (isStoppedBound && text === ASK_TEXT) return false
+          if (isInactiveReview && text === REVIEW_ASK_TEXT) return false
+          return true
+        })
+        if (filtered.length === 0) return { kind: 'reject' }
+        activeMessages = filtered
+      }
+
+      const directMessages = activeMessages.filter(isDirectHumanMessage)
+      if (directMessages.length === 0) {
+        return activeMessages === decision.messages ? decision : { ...decision, messages: activeMessages }
+      }
+
+      const effectiveDecision = activeMessages === decision.messages
+        ? decision
+        : { ...decision, messages: activeMessages }
+      const { joined, preview } = previewDirectText(directMessages)
+      const hasNonTextParts = hasNonTextContent(directMessages)
+
+      if (role === 'reviewer' || reviewInfo !== undefined) {
+        const reviewTask = reviewInfo !== undefined ? store.getTask(reviewInfo.taskId) : undefined
+        const resolved = runtime.routerRegistry.resolveTargetRouter(reviewTask)
+        const routerId = resolved.length > 0
+          ? resolved
+          : await resolveRouterForUnboundWorker(p?.agent, preStepSessionId)
+        notifyRouterBestEffort(
+          routerId,
+          `[系统拦截] ${reviewInfo !== undefined ? `任务 ${reviewInfo.taskId} 的` : ''}独立终审会话为只读审阅会话，不支持直接输入。如需追问或修改，请在本主 Session（或通过面板设为追问目标）发起。`,
+        )
+        debugLog('worker-guard: rejected direct input in reviewer session', {
+          sessionId: preStepSessionId,
+          taskId: reviewInfo?.taskId ?? null,
+        })
+        return dropDirectMessages(effectiveDecision)
+      }
+
+      if (boundTaskId !== undefined) {
+        const adopted = runtime.coordinator.adoptDirectWorkerInput({
+          taskId: boundTaskId,
+          sessionId: preStepSessionId,
+          text: joined,
+          hasNonTextParts,
+        })
+        if (adopted.outcome === 'admitted') {
+          debugLog('worker-guard: adopted direct worker input', {
+            sessionId: preStepSessionId,
+            taskId: boundTaskId,
+            inputId: adopted.inputId,
+          })
+          notifyRouterBestEffort(
+            adopted.routerSessionId,
+            `[直连 Worker 同步] 用户在 Worker 会话中直接向 ${boundTaskId} 追加了消息（已自动纳管运行，请勿重复派发或 attach）：${preview || NON_TEXT_PLACEHOLDER}`,
+          )
+          return effectiveDecision
+        }
+        if (adopted.outcome === 'queued') {
+          debugLog('worker-guard: queued direct worker input behind full slots', {
+            sessionId: preStepSessionId,
+            taskId: boundTaskId,
+            inputId: adopted.inputId,
+          })
+          notifyRouterBestEffort(
+            adopted.routerSessionId,
+            `[直连 Worker 同步] 用户在 Worker 会话中直接向 ${boundTaskId} 追加了消息（当前并发槽位已满，已自动排队等待执行，请勿重复派发或 attach）：${preview}`,
+          )
+          return dropDirectMessages(effectiveDecision)
+        }
+        debugLog('worker-guard: rejected direct input on bound worker', {
+          sessionId: preStepSessionId,
+          taskId: boundTaskId,
+          reason: adopted.reason,
+        })
+        notifyRouterBestEffort(adopted.routerSessionId, DIRECT_REJECT_NOTICE[adopted.reason](boundTaskId))
+        return dropDirectMessages(effectiveDecision)
+      }
+
+      debugLog('worker-guard: rejected direct input in unbound worker session', { sessionId: preStepSessionId })
+      const routerId = await resolveRouterForUnboundWorker(p?.agent, preStepSessionId)
+      notifyRouterBestEffort(
+        routerId,
+        `[系统拦截] 检测到在未绑定任务的「dsh-agent-orchestrator 执行器」会话（${preStepSessionId}）中直接输入，已拦截执行。执行器预设仅供编排器自动拉起，请直接在本主 Session 发送需求。`,
+      )
+      return dropDirectMessages(effectiveDecision)
+    } catch (error) {
+      debugLog('worker-guard: threw (falling back to decision)', {
+        sessionId: preStepSessionId,
+        message: String(error),
+      })
+      recordError(error)
+      return decision
+    }
   }, GLOBAL)
 
 
