@@ -5,7 +5,7 @@
 - Router **不写代码**：看请求、决定接/转/停/忽略，然后交给 Worker
 - **多个 Router 可以同时在线**：每个 Router 独立归属自己的任务和追问目标，报告按归属精准回传，`maxWorkers` 并发池全局共享
 - Worker 是**隔离会话**：只拿原始请求，不知道计划、不看历史
-- 复用优先（Fast Path）：已经在做同一件事的 Worker，直接追加消息，不重开
+- 显式复用（Fast Path）：通过 `@task-xxx`、面板「设为追问目标」或直接在未停止的 Worker 会话中追问时，直接追加给该 Worker，不重开（不会仅因提示词内容相同/相似而自动合并任务）
 - 报告是唯一回传通道，且**先落库再通知**，崩溃不丢状态
 
 ---
@@ -42,7 +42,7 @@ dsh plugin install file:/path/to/dsh-agent-orchestrator
 ## 使用
 
 1. 新建会话，选择 **`dsh-agent-orchestrator 主 Session`** 预设
-2. 直接说需求。Router 会判断并派发给 Worker
+2. 直接说需求。Router 会判断并派发给 Worker；要复用已有任务（包括已 `ready`/`blocked`/`failed` 的任务），请在消息中带上 **`@task-xxx`**、先在面板点 **「设为追问目标」**（仅作用于下一条消息），或直接在该任务的 Worker 会话中输入——否则即使提示词一模一样，Router 默认也会新建任务
 3. 打开侧栏的 **Super Agent 面板**看任务
 
 面板（每个任务一张卡片）：
@@ -73,7 +73,7 @@ dsh plugin install file:/path/to/dsh-agent-orchestrator
 | 查看参数 | 待审批请求带有脱敏摘要时；点击后按需加载完整参数预览。预览不进入轮询快照，只保存在当前页面内存 |
 | 独立终审 | `ready` 且没有排队中/运行中的终审时（可在 `review` 配置中启用自动终审） |
 | 停止 | 未停止的任务 |
-| 移除 | 已结束且不占活工作的任务 |
+| 移除 | 已结束且不占活工作的任务；默认会同步归档关联的 Worker / 终审会话（可逆，由 `archiveOnRemove` 控制） |
 
 审批等待横幅会显示脱敏参数摘要、原因和可折叠的参数预览。Worker 可以通过 `worker_report` 的 `headline` 和 `align`（目标 / 现状 / 做法 / 验证 / 需要人做什么）汇报简短结论，面板会展示这五项；较长的 `summary` 留在卡片正文和完整报告抽屉里。
 
@@ -150,6 +150,7 @@ Router 看不到 `worker_*`，Worker 看不到 `router_*`；Reviewer 只能看�
 | `routerPreset` | `dsh-agent-orchestrator-router` | 路由器使用的预设名 |
 | `workerPreset` | `dsh-agent-orchestrator-worker` | Worker 使用的预设名 |
 | `routerModelTier` | 未设置 | 可选；首次识别到尚无模型选择记录的 Router 会话时，从 `modelTiers` 中取对应档位应用一次，不覆盖已有选择 |
+| `archiveOnRemove` | `true` | 从面板移除/清理任务时，是否自动归档关联的 Worker 与终审会话（可逆，仅收起侧栏列表，不删记录） |
 
 ### `roleMap` —— 按任务类型定制
 

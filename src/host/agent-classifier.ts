@@ -253,17 +253,72 @@ export const createAgentClassifier = (deps: ClassifierDeps): AgentClassifier => 
           : [...DEFAULT_REVIEW_ALLOW_LIST]
         const sanitized = [...new Set(configuredAllow)].filter((tool) => !REVIEW_FORBIDDEN_TOOLS.has(tool))
         const candidateAllow = sanitized.length > 0 ? sanitized : [...DEFAULT_REVIEW_ALLOW_LIST]
-        const globalTools = (ctx as unknown as { tools?: ToolRegistryLike }).tools
+        // Preset-provided tools (`read`, `glob`, `grep`, `read_image`) live in the
+        // Worker preset scope, NOT the unscoped global layer. Passing `agent` as the
+        // scope key (per DSH ToolsService.get/getAll) resolves inherited preset tools.
+        type ScopedToolLookup = {
+          get?: (name: string, scope?: unknown) => unknown
+          getAll?: (scope?: unknown) => ReadonlyArray<{ name: string }>
+        }
+        const scopedAgentTools = agentTools as ScopedToolLookup
+        const globalTools = (ctx as unknown as { tools?: ScopedToolLookup }).tools
+        const hasToolLookup =
+          typeof scopedAgentTools?.get === 'function'
+          || typeof globalTools?.get === 'function'
+          || typeof scopedAgentTools?.getAll === 'function'
+          || typeof globalTools?.getAll === 'function'
         let effectiveAllow = candidateAllow
-        if (typeof globalTools?.get === 'function') {
-          effectiveAllow = candidateAllow.filter((tool) => globalTools.get?.(tool) !== undefined)
+        const visibleNames = new Set<string>()
+        const lookupErrors: string[] = []
+        if (hasToolLookup) {
+          const recordLookupError = (source: string, error: unknown): void => {
+            if (lookupErrors.length < 5) lookupErrors.push(`${source}: ${String(error)}`)
+          }
+          const collectFrom = (label: string, lookup: ScopedToolLookup | undefined) => {
+            if (typeof lookup?.getAll !== 'function') return
+            try {
+              for (const def of lookup.getAll(agent)) {
+                if (def && typeof def.name === 'string') visibleNames.add(def.name)
+              }
+            } catch (error) {
+              recordLookupError(`${label}.getAll`, error)
+            }
+          }
+          collectFrom('agentTools', scopedAgentTools)
+          collectFrom('globalTools', globalTools)
+          const isAvailable = (tool: string): boolean => {
+            if (visibleNames.has(tool)) return true
+            try {
+              if (typeof scopedAgentTools?.get === 'function' && scopedAgentTools.get(tool, agent) !== undefined) {
+                return true
+              }
+            } catch (error) {
+              recordLookupError(`agentTools.get(${tool})`, error)
+            }
+            try {
+              if (typeof globalTools?.get === 'function' && globalTools.get(tool, agent) !== undefined) {
+                return true
+              }
+            } catch (error) {
+              recordLookupError(`globalTools.get(${tool})`, error)
+            }
+            return false
+          }
+          effectiveAllow = candidateAllow.filter(isAvailable)
           if (effectiveAllow.length === 0) {
-            effectiveAllow = DEFAULT_REVIEW_ALLOW_LIST.filter((tool) => globalTools.get?.(tool) !== undefined)
+            effectiveAllow = DEFAULT_REVIEW_ALLOW_LIST.filter(isAvailable)
           }
         }
         if (effectiveAllow.length === 0) {
           const reason = 'cannot enforce read-only allowlist: no read-only tools are available in registry'
-          debugLog('classify: reviewer scope failed closed', { sessionId, taskId: reviewInfo.taskId, reason })
+          debugLog('classify: reviewer scope failed closed', {
+            sessionId,
+            taskId: reviewInfo.taskId,
+            reason,
+            candidateAllow,
+            visibleTools: [...visibleNames].slice(0, 30),
+            ...(lookupErrors.length > 0 ? { lookupErrors } : {}),
+          })
           classified.set(sessionId, done)
           review.onScopeFailed?.(sessionId, reason)
           return
@@ -402,6 +457,8 @@ export const createAgentClassifier = (deps: ClassifierDeps): AgentClassifier => 
           for (const definition of guardFileTools(
             (ctx as unknown as { tools?: ToolRegistryLike }).tools,
             workDir,
+            agent,
+            workerTools as ToolRegistryLike,
           )) {
             try {
               const d = workerTools.register(definition)

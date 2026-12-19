@@ -81,14 +81,14 @@ export class TaskStore {
   private persistFn: PersistFn | undefined
   private persistErrorFn: PersistErrorFn | undefined
   private persistError: unknown
-  private readonly removeListeners = new Set<(taskId: string) => void>()
+  private readonly removeListeners = new Set<(taskId: string, task: Task) => void>()
 
   onPersist(fn: PersistFn): () => void {
     this.persistFn = fn
     return () => { if (this.persistFn === fn) this.persistFn = undefined }
   }
 
-  onTaskRemoved(fn: (taskId: string) => void): () => void {
+  onTaskRemoved(fn: (taskId: string, task: Task) => void): () => void {
     this.removeListeners.add(fn)
     return () => { this.removeListeners.delete(fn) }
   }
@@ -292,7 +292,7 @@ export class TaskStore {
       if (disposition.taskId === taskId) this.dispositions.delete(sourceRef)
     }
     for (const fn of this.removeListeners) {
-      try { fn(taskId) } catch { /* ignore */ }
+      try { fn(taskId, task) } catch { /* ignore */ }
     }
     this.persist()
   }

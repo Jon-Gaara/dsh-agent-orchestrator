@@ -171,6 +171,12 @@ export interface PluginConfig {
    * created Router sessions that have no recorded model selection yet.
    */
   routerModelTier?: string
+  /**
+   * Automatically archive associated Worker (and review) sessions in DSH's
+   * workspace registry when a finished task is removed/pruned from the panel.
+   * Default `true`.
+   */
+  archiveOnRemove?: boolean
   retry: RetryConfig
   watchdog: WatchdogSettings
   relay: RelaySettings
@@ -209,6 +215,7 @@ const configSchema = Schema.object({
     reasoningEffort: Schema.string(),
   })).default({}),
   routerModelTier: Schema.string(),
+  archiveOnRemove: Schema.boolean().default(true),
   retry: Schema.object({
     baseMs: Schema.number().default(5000),
     maxMs: Schema.number().default(300000),

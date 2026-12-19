@@ -172,6 +172,7 @@ describe('ReviewManager, classifier isolation, race protection, and recovery', (
       reviewTool,
       classifier,
       coordinator,
+      workDirs,
       notifySlotFree,
       createdSessions,
     }
@@ -495,5 +496,69 @@ describe('ReviewManager, classifier isolation, race protection, and recovery', (
     expect(h.reviewManager.onTurnStopping(revSessionId)).toBe('failed')
     expect(h.store.getTask(task.id)!.review?.state).toBe('failed')
     expect(h.slots.runningCount()).toBe(0)
+  })
+
+  it('resolves preset-scoped read-only tools using the agent scope key (unscoped global lookup returns undefined)', async () => {
+    const h = makeHarness({
+      review: {
+        requireHeterogeneous: false,
+        toolAllowList: ['read', 'glob', 'grep', 'read_image'],
+      },
+    })
+    const presetTools = new Set(['read', 'glob', 'grep'])
+    // Mimic real DSH ToolsService: unscoped get(name) sees NO preset-scoped fs tools;
+    // only get(name, agent) / getAll(agent) walks the preset scope chain.
+    let expectedAgent: unknown
+    ;(h.fake.tools as any).get = vi.fn((name: string, scope?: unknown) =>
+      scope !== undefined && scope === expectedAgent && presetTools.has(name) ? { name } : undefined,
+    )
+    ;(h.fake.tools as any).getAll = vi.fn((scope?: unknown) =>
+      scope !== undefined && scope === expectedAgent
+        ? [...presetTools].map((name) => ({ name }))
+        : [],
+    )
+
+    const task = h.store.createTask({ text: 'Scoped review', ref: 'r-scoped' }, 'general', undefined, 'router-1')
+    h.store.transition(task.id, 'running', 'router')
+    h.store.setReport(task.id, { kind: 'ready', summary: 'done', producedAt: 1 })
+
+    const revAgent = {
+      session: { id: 'rev-sess-1' },
+      ctx: h.fake.agentCtxFor('rev-sess-1'),
+    }
+    expectedAgent = revAgent
+    h.fake.ctx.agents.get = (id: string) => (id === 'rev-sess-1' ? revAgent : undefined)
+
+    await h.reviewManager.startReview(task.id, { trigger: 'manual' })
+    await h.reviewManager.whenIdle()
+
+    expect(h.store.getTask(task.id)!.review?.state).toBe('running')
+    expect(h.classifier.isReviewerScoped('rev-sess-1')).toBe(true)
+    expect(h.fake.agentCtxFor('rev-sess-1').tools.restrict).toHaveBeenCalledWith({
+      allow: ['read', 'glob', 'grep'],
+    })
+  })
+
+  it('guards preset-scoped Worker file tools using the agent scope key', async () => {
+    const h = makeHarness({ review: { requireHeterogeneous: false } })
+    const task = h.store.createTask({ text: 'Worker guard', ref: 'r-wg' }, 'general', undefined, 'router-1')
+    task.assignments[0]!.workerSessionId = 'worker-scoped-1'
+    h.workDirs.set(task.id, '/repo/tasks/' + task.id)
+
+    const workerAgent = {
+      session: { id: 'worker-scoped-1' },
+      ctx: h.fake.agentCtxFor('worker-scoped-1'),
+    }
+    const execSpy = vi.fn(async () => ({ ok: true }))
+    ;(h.fake.tools as any).get = vi.fn((name: string, scope?: unknown) =>
+      scope === workerAgent && (name === 'write' || name === 'read')
+        ? { name, execute: execSpy }
+        : undefined,
+    )
+
+    h.classifier.classifyFromAgent(workerAgent)
+    const registered = (h.fake.agentCtxFor('worker-scoped-1').tools.register as any).mock.calls
+      .map((c: any[]) => c[0].name)
+    expect(registered).toEqual(['write', 'read'])
   })
 })

@@ -546,6 +546,17 @@ export class WorkerManager {
   }
 
   /**
+   * Release a Task's slot and purge any queued deliveries/launches when the
+   * user manually interrupts it inside its Worker session (recoverable `blocked`).
+   */
+  interrupt(taskId: string): void {
+    this.requireTask(taskId)
+    this.pendingDeliveries.delete(taskId)
+    this.slots.remove(taskId)
+    this.releaseSlot(taskId)
+  }
+
+  /**
    * Stop a Task: cancel its Worker turn, mark it `stopped`, free its slot and
    * drain the queue. Works for a queued `pending` Task with no Session yet —
    * then there is nothing to cancel and no slot to release, but the stale queue

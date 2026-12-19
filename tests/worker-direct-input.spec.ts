@@ -404,7 +404,7 @@ const abortedTurnEnd = (cause: string) => ({
 })
 
 describe('user stop synchronization from Worker / Reviewer sessions', () => {
-  it('syncs a user Stop click in a running Worker session to stopped, frees the slot, and notifies Router', async () => {
+  it('syncs a user Stop click in a running Worker session to recoverable blocked, frees the slot, allows resume, and notifies Router', async () => {
     const { fake, runtime } = await boot({
       presets: new Map([
         ['router-1', ROUTER_PRESET],
@@ -412,7 +412,7 @@ describe('user stop synchronization from Worker / Reviewer sessions', () => {
       ]),
     })
     registerAgent(fake, 'router-1')
-    registerAgent(fake, 'worker-stop')
+    const workerAgent = registerAgent(fake, 'worker-stop')
 
     const task = runtime.store.createTask({ text: 'long job', ref: 'r-stop' }, 'general', undefined, 'router-1')
     runtime.store.transition(task.id, 'running', 'router')
@@ -425,11 +425,19 @@ describe('user stop synchronization from Worker / Reviewer sessions', () => {
     await flushAsync()
 
     const updated = runtime.store.getTask(task.id)!
-    expect(updated.state).toBe('stopped')
-    expect(updated.stoppedByHuman).toBe(true)
-    expect(updated.assignments[0].state).toBe('ended')
+    expect(updated.state).toBe('blocked')
+    expect(updated.stoppedByHuman).toBe(false)
+    expect(updated.latestReport?.kind).toBe('blocked')
+    expect(updated.assignments[0].state).toBe('running')
     expect(runtime.slots.runningCount()).toBe(0)
-    expect(sentNotices(fake, 'router-1').some((t) => t.includes('[系统同步]') && t.includes(task.id) && t.includes('已停止'))).toBe(true)
+    expect(sentNotices(fake, 'router-1').some((t) => t.includes('[系统同步]') && t.includes(task.id) && t.includes('可恢复'))).toBe(true)
+
+    // Because it is `blocked` (not `stopped`), the user can resume it directly or via panel follow-up target.
+    const resumed = await runPreStep(fake, workerAgent, [userMsg('改一下方案继续执行')])
+    await flushAsync()
+    expect(resumed.kind).toBe('enter')
+    expect(runtime.store.getTask(task.id)!.state).toBe('running')
+    expect(runtime.slots.runningCount()).toBe(1)
   })
 
   it('ignores plugin-initiated cancels (e.g. Watchdog) and clears stale markers on the next turn/start', async () => {
@@ -459,8 +467,8 @@ describe('user stop synchronization from Worker / Reviewer sessions', () => {
     emitSessionEvent(fake, 'worker-wd', { type: 'turn/start', data: { turn: 2 } })
     emitSessionEvent(fake, 'worker-wd', abortedTurnEnd('user'))
     await flushAsync()
-    expect(runtime.store.getTask(task.id)!.state).toBe('stopped')
-    expect(runtime.store.getTask(task.id)!.stoppedByHuman).toBe(true)
+    expect(runtime.store.getTask(task.id)!.state).toBe('blocked')
+    expect(runtime.store.getTask(task.id)!.stoppedByHuman).toBe(false)
   })
 
   it('ignores non-user abort causes and does not overwrite already-ready tasks', async () => {
@@ -760,5 +768,52 @@ describe('v1.5.1 review fixes (High 1-3 & Medium 4-8)', () => {
     // Slot is still released, but no deceptive "[系统同步] 已标为已取消" notice was emitted.
     expect(runtime.slots.runningCount()).toBe(0)
     expect(sentNotices(fake, 'router-1').some((t) => t.includes('[系统同步]') && t.includes('终审'))).toBe(false)
+  })
+
+  it('v1.5.2 High #1: interruptFromWorker purges queued deliveries and launch queue so drainQueue cannot revive it', async () => {
+    const { fake, runtime } = await boot({
+      cfg: { maxWorkers: 1 },
+      presets: new Map([
+        ['router-1', ROUTER_PRESET],
+        ['worker-holder', WORKER_PRESET],
+        ['worker-q', WORKER_PRESET],
+      ]),
+    })
+    registerAgent(fake, 'router-1')
+    registerAgent(fake, 'worker-holder')
+    registerAgent(fake, 'worker-q')
+
+    const holder = runtime.store.createTask({ text: 'holder', ref: 'r-h' }, 'general', undefined, 'router-1')
+    runtime.store.transition(holder.id, 'running', 'router')
+    holder.assignments[0].workerSessionId = 'worker-holder'
+    expect(runtime.workerManager.ensureSlotForDirectInput(holder.id)).toBe(true)
+
+    const queuedTask = runtime.store.createTask({ text: 'queued', ref: 'r-q' }, 'general', undefined, 'router-1')
+    runtime.store.transition(queuedTask.id, 'running', 'router')
+    queuedTask.assignments[0].workerSessionId = 'worker-q'
+    runtime.workerManager.queuePendingDelivery(queuedTask.id, 'stale follow-up', 'fast-path')
+    expect(runtime.workerManager.pendingDeliveryCount).toBe(1)
+    expect(runtime.workerManager.pendingCount()).toBe(1)
+
+    emitSessionEvent(fake, 'worker-q', abortedTurnEnd('user'))
+    await flushAsync()
+    expect(runtime.store.getTask(queuedTask.id)!.state).toBe('blocked')
+    expect(runtime.workerManager.pendingDeliveryCount).toBe(0)
+    expect(runtime.workerManager.pendingCount()).toBe(0)
+
+    // Freeing holder's slot must NOT re-deliver stale follow-up or flip queuedTask back to running.
+    runtime.workerManager.complete(holder.id)
+    await flushAsync()
+    expect(runtime.store.getTask(queuedTask.id)!.state).toBe('blocked')
+    expect(sentNotices(fake, 'worker-q')).toHaveLength(0)
+
+    // Pending (not-yet-launched) task queued in slots also stays blocked after interrupt.
+    const pendingTask = runtime.store.createTask({ text: 'pending-q', ref: 'r-pq' }, 'general', undefined, 'router-1')
+    pendingTask.assignments[0].workerSessionId = 'worker-pq'
+    runtime.slots.enqueue(pendingTask.id)
+    emitSessionEvent(fake, 'worker-pq', abortedTurnEnd('user'))
+    await flushAsync()
+    expect(runtime.store.getTask(pendingTask.id)!.state).toBe('blocked')
+    expect(runtime.workerManager.pendingCount()).toBe(0)
   })
 })
