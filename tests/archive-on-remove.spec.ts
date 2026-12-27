@@ -19,7 +19,15 @@ const bootWithArchive = async (
   const archiveSession = vi.fn(archiveImpl)
   const registry = {
     archiveSession,
-    list: () => [{ path: 'E:/repo' }],
+    list: () => [{ defaultEnvironmentId: 'env-1' }],
+    environments: {
+      get: (id: string) =>
+        id === 'env-1' ? { resources: [{ kind: 'dir', path: 'E:/repo' }] } : undefined,
+      mainDirectory: (id: string) => {
+        if (id === 'env-1') return 'E:/repo'
+        throw new Error(`unknown environment: ${id}`)
+      },
+    },
   }
   const origGet = fake.ctx.get
   fake.ctx.get = vi.fn((name: string) => (name === 'workspaceRegistry' ? registry : origGet(name)))

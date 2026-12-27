@@ -145,10 +145,10 @@ export const inject = [
   // through `ctx.get()`, so a Worker session could never be adopted into a
   // workspace and the GUI had nothing to open.
   'workspaceRegistry',
-  // `ctx.setInterval` / `ctx.setTimeout` are the timer service: the Watchdog's
-  // sweep and the relay's delivery retries are registered through it, and
-  // reading it undeclared fails activation outright.
-  'timer',
+  // DSH 0.4 moved Cordis's timer service key to `std:timer`. `ctx.setInterval`
+  // and `ctx.setTimeout` remain on `ctx` as aliases backed by this injection;
+  // declaring the old `'timer'` key blocks activation on DSH 0.4.
+  'std:timer',
 ]
 
 export { Config }
