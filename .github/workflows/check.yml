@@ -25,7 +25,11 @@ jobs:
           cache: pnpm
 
       - name: install
-        run: pnpm install --frozen-lockfile
+        # DSH 0.4.0-rc.1 is younger than pnpm 11.7's default 24h minimumReleaseAge.
+        # The rc packages are listed in minimumReleaseAgeExclude, but the frozen
+        # lockfile gate still re-verifies every entry against the age cutoff.
+        # The lockfile is reviewed in the PR, so CI trusts it and skips that gate.
+        run: pnpm install --frozen-lockfile --trust-lockfile
 
       - name: typecheck
         run: pnpm typecheck
