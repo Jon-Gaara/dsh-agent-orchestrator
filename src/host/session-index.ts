@@ -22,9 +22,78 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { debugLog } from '../core/debug.ts'
 
+/** One environment resource as exposed by `workspaceRegistry.environments` in DSH 0.4. */
+interface EnvironmentResourceLike {
+  kind?: unknown
+  path?: unknown
+}
+
+/** One environment snapshot returned by `workspaceRegistry.environments.get()`. */
+interface EnvironmentLike {
+  resources?: readonly EnvironmentResourceLike[]
+}
+
+/** Minimal `workspaceRegistry` shape needed to list every workspace directory. */
+interface WorkspaceRegistryLike {
+  list?: () => readonly WorkspaceLike[]
+  environments?: {
+    get?: (id: string) => EnvironmentLike | undefined
+    mainDirectory?: (id: string) => string
+  }
+}
+
 /** One registered workspace, as far as this module needs it. */
 interface WorkspaceLike {
+  /** DSH 0.4+: id of the environment owning this workspace's directory list. */
+  defaultEnvironmentId?: unknown
+  /** Legacy DSH 0.3 fallback (removed from `Workspace` in DSH 0.4). */
   path?: unknown
+}
+
+/**
+ * Collect every directory owned by every registered workspace.
+ *
+ * DSH 0.4 removed `Workspace.path` in favor of `defaultEnvironmentId` pointing
+ * into `workspaceRegistry.environments`, where a workspace may list multiple
+ * `{ kind: 'dir', path }` resources. Falls back to `mainDirectory(id)` when
+ * `get(id)` is unavailable, and to legacy `workspace.path` for older shapes.
+ */
+const workspaceRoots = (registry: WorkspaceRegistryLike | undefined): string[] => {
+  const roots = new Set<string>()
+  const workspaces = registry?.list?.() ?? []
+  const envs = registry?.environments
+  for (const workspace of workspaces) {
+    let added = false
+    const envId = typeof workspace?.defaultEnvironmentId === 'string' && workspace.defaultEnvironmentId.length > 0
+      ? workspace.defaultEnvironmentId
+      : undefined
+    if (envId !== undefined) {
+      const resources = envs?.get?.(envId)?.resources
+      if (Array.isArray(resources)) {
+        for (const resource of resources) {
+          if (resource?.kind === 'dir' && typeof resource.path === 'string' && resource.path.length > 0) {
+            roots.add(resource.path)
+            added = true
+          }
+        }
+      }
+      if (!added && typeof envs?.mainDirectory === 'function') {
+        try {
+          const mainDir = envs.mainDirectory(envId)
+          if (typeof mainDir === 'string' && mainDir.length > 0) {
+            roots.add(mainDir)
+            added = true
+          }
+        } catch (error) {
+          debugLog('sessions: workspace environment lookup failed', { envId, message: String(error) })
+        }
+      }
+    }
+    if (!added && typeof workspace?.path === 'string' && workspace.path.length > 0) {
+      roots.add(workspace.path)
+    }
+  }
+  return [...roots]
 }
 
 /** One stored session, as far as this module needs it. */
@@ -147,7 +216,7 @@ export const createOpenableSessionIndex = (ctx: Context): (() => Promise<Readonl
 
     const services = ctx as unknown as {
       sessionPersistence?: { list?: () => Promise<readonly StoredSessionLike[]> }
-      workspaceRegistry?: { list?: () => readonly WorkspaceLike[] }
+      workspaceRegistry?: WorkspaceRegistryLike
     }
     if (typeof services.sessionPersistence?.list !== 'function') {
       return cached
@@ -158,9 +227,7 @@ export const createOpenableSessionIndex = (ctx: Context): (() => Promise<Readonl
       // Keep the headers for the synchronous health check that runs in the same
       // snapshot request, so it can use the public projection cache API.
       rememberSessionHeaders(sessions)
-      const roots = (services.workspaceRegistry?.list?.() ?? [])
-        .map((workspace) => (typeof workspace?.path === 'string' ? workspace.path : ''))
-        .filter((path) => path.length > 0)
+      const roots = workspaceRoots(services.workspaceRegistry)
 
       const openable = new Set<string>()
       let outsideWorkspace = 0
