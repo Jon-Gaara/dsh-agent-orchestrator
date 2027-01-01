@@ -21,10 +21,15 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import type { RoleConfig, PluginConfig, ReviewConfig } from '../config.ts'
-import type { Task } from '../types.ts'
+import type { HandbackEvidence, RsiPolicy, Task, TaskOutcome, TypeTierStats } from '../types.ts'
 
 /** Prompt file names — the single list callers and tests must stay in sync with. */
-export const PROMPT_FILES = { router: 'router.md', worker: 'worker.md', reviewer: 'reviewer.md' } as const
+export const PROMPT_FILES = {
+  router: 'router.md',
+  worker: 'worker.md',
+  reviewer: 'reviewer.md',
+  evolver: 'evolver.md',
+} as const
 
 /**
  * Resolve prompts/<name> by walking upward from `baseDir` (default: this
@@ -58,6 +63,7 @@ export const loadPromptFile = (name: string, baseDir?: string): string => {
 const ROUTER_TEXT = loadPromptFile(PROMPT_FILES.router)
 const WORKER_TEXT = loadPromptFile(PROMPT_FILES.worker)
 const REVIEWER_TEXT = loadPromptFile(PROMPT_FILES.reviewer)
+const EVOLVER_TEXT = loadPromptFile(PROMPT_FILES.evolver)
 
 /** Register the router/worker prompt sections; returns the disposer. */
 /** A minimal system-prompt registrar; works on the plugin ctx AND an agent ctx. */
@@ -73,6 +79,33 @@ export function registerRouterPrompt(scope: SectionCtx): () => void {
   const prompt = scope.systemPrompt
   if (typeof prompt?.section !== 'function') return () => {}
   const dispose = prompt.section({ name: 'dsh-router', order: 10, text: ROUTER_TEXT })
+  return typeof dispose === 'function' ? dispose as () => void : () => {}
+}
+
+/**
+ * Register the dynamic narrow-scope Router RSI overlay (`dsh-router-rsi`, order 10.5).
+ * Never touches `dsh-router` (order 10, immutable core).
+ */
+export function registerRouterRsiSection(
+  scope: SectionCtx,
+  policies: readonly RsiPolicy[],
+): () => void {
+  const prompt = scope.systemPrompt
+  if (typeof prompt?.section !== 'function' || policies.length === 0) return () => {}
+  const lines = [
+    '## 历史路由纠偏经验（动态策略，优先级严格低于 dsh-router 硬约束）',
+    '',
+    ...policies.map((p) => `- [${p.id}] ${p.rule}`),
+  ]
+  const dispose = prompt.section({ name: 'dsh-router-rsi', order: 10.5, text: `${lines.join('\n')}\n` })
+  return typeof dispose === 'function' ? dispose as () => void : () => {}
+}
+
+/** Register ONLY the isolated Evolver prompt section (order 13); returns the disposer. */
+export function registerEvolverPrompt(scope: SectionCtx): () => void {
+  const prompt = scope.systemPrompt
+  if (typeof prompt?.section !== 'function') return () => {}
+  const dispose = prompt.section({ name: 'dsh-evolver', order: 13, text: EVOLVER_TEXT })
   return typeof dispose === 'function' ? dispose as () => void : () => {}
 }
 
@@ -162,6 +195,7 @@ export function buildAssignment(
   task: Task,
   role: RoleConfig | undefined,
   workDir?: string,
+  rsiPolicies?: readonly RsiPolicy[],
 ): string {
   const lines: string[] = ['# 任务交接', '']
   // The work directory comes FIRST and is mandatory: the session's cwd is the
@@ -210,6 +244,14 @@ export function buildAssignment(
   if (role && role.promptFragment.trim().length > 0) {
     lines.push('', '## 角色配置', '', role.promptFragment)
   }
+  if (rsiPolicies !== undefined && rsiPolicies.length > 0) {
+    lines.push(
+      '',
+      '## 历史避坑经验（可参考，优先级严格低于原始请求）',
+      '',
+      ...rsiPolicies.map((p) => `- [${p.id}] ${p.rule}`),
+    )
+  }
   return `${lines.join('\n')}\n`
 }
 
@@ -222,6 +264,7 @@ export function buildReviewAssignment(
   taskDir: string,
   workspaceRoot: string,
   reviewCfg?: ReviewConfig,
+  rsiPolicies?: readonly RsiPolicy[],
 ): string {
   const report = task.latestReport
   const lines: string[] = [
@@ -259,9 +302,90 @@ export function buildReviewAssignment(
   if (fragment.length > 0) {
     lines.push('', '## 审阅重点', '', fragment)
   }
+  if (rsiPolicies !== undefined && rsiPolicies.length > 0) {
+    lines.push(
+      '',
+      '## 历史高频漏检清单（来自过往终审复盘）',
+      '',
+      ...rsiPolicies.map((p) => `- [${p.id}] ${p.rule}`),
+    )
+  }
   lines.push(
     '',
     '请勿修改任何文件，也不要调用 `worker_report`；核验完成后调用 `review_report` 提交 `passed` 或 `issues`。',
   )
+  return `${lines.join('\n')}\n`
+}
+
+/**
+ * Render the reflection brief injected into an isolated Evolver session.
+ */
+export function buildEvolutionAssignment(params: {
+  runId: string
+  triggerReason: string
+  problemOutcomes: readonly TaskOutcome[]
+  handbacks: readonly HandbackEvidence[]
+  activePolicies: readonly RsiPolicy[]
+  typeTierStats: readonly TypeTierStats[]
+}): string {
+  const lines: string[] = [
+    '# SuperAgent 异步进化反思任务',
+    '',
+    `- Run ID: ${params.runId}`,
+    `- 触发原因: ${params.triggerReason}`,
+    '',
+    '请阅读以下脱敏后的真实任务结果与现有策略，提炼重复出现的 **Worker 避坑经验** / **Reviewer 漏检项**，' +
+      '仅在存在明确 handback 或错派早停证据时才可提窄口径 Router 规则，最后调用 `evolve_propose` 提交。',
+  ]
+
+  if (params.problemOutcomes.length > 0) {
+    lines.push('', '## 近期问题任务（负面信号样本）', '')
+    for (const o of params.problemOutcomes) {
+      const flags = [
+        `state=${o.finalState}`,
+        `review=${o.reviewVerdict}`,
+        ...(o.interruptCount > 0 ? [`interrupts=${o.interruptCount}`] : []),
+        ...(o.reworkCount > 0 ? [`reworks=${o.reworkCount}`] : []),
+        ...(o.approvalRejectionCount > 0 ? [`rejectedApprovals=${o.approvalRejectionCount}`] : []),
+        ...(o.handbackCount > 0 ? [`handbacks=${o.handbackCount}`] : []),
+      ].join(', ')
+      lines.push(`- **${o.taskId}** | type=\`${o.taskType}\` | workspace=\`${o.workspaceKey}\` | tier=\`${o.modelTier ?? 'default'}\` | ${flags}`)
+      if (o.failureSummary) lines.push(`  - 摘要: ${o.failureSummary}`)
+      if (o.reviewFindingsBrief && o.reviewFindingsBrief.length > 0) {
+        lines.push(`  - 终审问题: ${o.reviewFindingsBrief.join('；')}`)
+      }
+      if (o.handbackReasons && o.handbackReasons.length > 0) {
+        lines.push(`  - 交回原因: ${o.handbackReasons.join('；')}`)
+      }
+    }
+  }
+
+  if (params.handbacks.length > 0) {
+    lines.push('', '## 近期 worker_handback（窄口径 Router 错派证据）', '')
+    for (const h of params.handbacks) {
+      lines.push(`- **${h.taskId}** | type=\`${h.taskType}\` | workspace=\`${h.workspaceKey}\` | 原因: ${h.reason}`)
+    }
+  }
+
+  if (params.typeTierStats.length > 0) {
+    lines.push('', '## 类型 × 档位统计概览（供归因参考，区分模型能力与策略问题）', '')
+    for (const s of params.typeTierStats) {
+      lines.push(
+        `- type=\`${s.taskType}\` tier=\`${s.modelTier}\`: samples=${s.samples}, ` +
+        `firstPass=${Math.round(s.firstPassRate * 100)}%, reviewIssues=${Math.round(s.reviewIssuesRate * 100)}%`,
+      )
+    }
+  }
+
+  if (params.activePolicies.length > 0) {
+    lines.push('', '## 当前生效/灰度中的策略（避免重复；低效请 retire 或用 supersedesId 合并）', '')
+    for (const p of params.activePolicies) {
+      const stats = p.status === 'canary' ? p.canaryStats : p.activeStats
+      const passStr = stats.outcomes > 0 ? `${Math.round((stats.firstPassCount / stats.outcomes) * 100)}% (${stats.firstPassCount}/${stats.outcomes})` : '暂无结算'
+      lines.push(`- **${p.id}** [${p.status}] target=\`${p.target}\` scope=\`${p.scope.kind}\` pass=${passStr}: ${p.rule}`)
+    }
+  }
+
+  lines.push('', '请立即调用 `evolve_propose` 提交本次反思结果。')
   return `${lines.join('\n')}\n`
 }

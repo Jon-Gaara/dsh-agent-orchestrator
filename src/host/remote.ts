@@ -34,12 +34,17 @@ import { debugLog } from '../core/debug.ts'
 import type { PluginConfig } from '../config.ts'
 import type { ApprovalPreviewDetail } from './approval-bridge.ts'
 import type {
+  EvolutionSnapshot,
+  EvolutionTriggerResult,
+  PanelEvolutionSummary,
   PanelJournalStatus,
   PanelSnapshot,
   PanelTask,
   PanelTriggerStatus,
   PendingApprovalSummary,
+  PolicyAction,
   Task,
+  TuningAction,
 } from '../types.ts'
 
 /** Prototype descriptor key typert-protocol's `Remote` decorator writes. */
@@ -195,6 +200,7 @@ export function makeSnapshot(
   observabilityState?: {
     triggers?: PanelTriggerStatus
     journal?: PanelJournalStatus
+    evolutionSummary?: PanelEvolutionSummary
   },
 ): PanelSnapshot {
   const now = Date.now()
@@ -216,6 +222,9 @@ export function makeSnapshot(
       : {}),
     ...(observabilityState?.triggers !== undefined ? { triggers: observabilityState.triggers } : {}),
     ...(observabilityState?.journal !== undefined ? { journal: observabilityState.journal } : {}),
+    ...(observabilityState?.evolutionSummary !== undefined
+      ? { evolutionSummary: observabilityState.evolutionSummary }
+      : {}),
     // IMPORTANT #8: the live slot counters come from the entry's
     // WorkerSlots/WorkerManager (`runningCount` counts NORMAL slots only —
     // the documented meaning the panel shows as `running / maxWorkers`).
@@ -300,8 +309,26 @@ export interface RemoteDeps {
   onSetQuietMode?: (enabled: boolean) => Promise<{ quietMode: boolean; flushedTasks: number }> | { quietMode: boolean; flushedTasks: number }
   /** Immediately push buffered digests to active Routers. */
   onFlushDigest?: (routerSessionId?: string) => Promise<{ flushedRouters: number; flushedTasks: number; failedRouters: number }> | { flushedRouters: number; flushedTasks: number; failedRouters: number }
-  /** Optional Triggers & Journal observability state reader. */
-  observabilityState?: () => { triggers?: PanelTriggerStatus; journal?: PanelJournalStatus }
+  /** Optional Triggers, Journal & RSI evolution observability state reader. */
+  observabilityState?: () => {
+    triggers?: PanelTriggerStatus
+    journal?: PanelJournalStatus
+    evolutionSummary?: PanelEvolutionSummary
+  }
+  /** Read full RSI evolution snapshot (GET read action). */
+  evolutionSnapshot?: () => EvolutionSnapshot
+  /** Manually trigger one RSI reflection & L2 tuning pass (POST write action). */
+  onTriggerEvolution?: () => Promise<EvolutionTriggerResult>
+  /** Apply human decision on an L1 RSI policy (POST write action). */
+  onPolicyAction?: (
+    policyId: string,
+    action: PolicyAction,
+  ) => { ok: boolean; reason?: string }
+  /** Apply human decision on an L2 tuning proposal (POST write action). */
+  onTuningAction?: (
+    proposalId: string,
+    action: TuningAction,
+  ) => { ok: boolean; reason?: string }
 }
 
 /**
@@ -511,6 +538,33 @@ export class RouterWorkerPanel extends TypertRemoteService {
       return { flushedRouters: 0, flushedTasks: 0, failedRouters: 1 }
     }
   }
+
+  async evolutionSnapshot(): Promise<EvolutionSnapshot | null> {
+    return this.deps.evolutionSnapshot?.() ?? null
+  }
+
+  async triggerEvolution(): Promise<EvolutionTriggerResult> {
+    if (this.deps.onTriggerEvolution === undefined) {
+      return { started: false, reason: 'evolution unavailable' }
+    }
+    return this.deps.onTriggerEvolution()
+  }
+
+  async applyPolicyAction(
+    policyId: string,
+    action: PolicyAction,
+  ): Promise<{ ok: boolean; reason?: string }> {
+    if (this.deps.onPolicyAction === undefined) return { ok: false, reason: 'evolution unavailable' }
+    return this.deps.onPolicyAction(policyId, action)
+  }
+
+  async applyTuningAction(
+    proposalId: string,
+    action: TuningAction,
+  ): Promise<{ ok: boolean; reason?: string }> {
+    if (this.deps.onTuningAction === undefined) return { ok: false, reason: 'evolution unavailable' }
+    return this.deps.onTuningAction(proposalId, action)
+  }
 }
 
 // Marker attachment in declaration order (the order the Gateway's
@@ -529,6 +583,10 @@ markRemoteMethod(RouterWorkerPanel.prototype, 'pruneUnopenable')
 markRemoteMethod(RouterWorkerPanel.prototype, 'startReview')
 markRemoteMethod(RouterWorkerPanel.prototype, 'setQuietMode')
 markRemoteMethod(RouterWorkerPanel.prototype, 'flushDigest')
+markRemoteMethod(RouterWorkerPanel.prototype, 'evolutionSnapshot')
+markRemoteMethod(RouterWorkerPanel.prototype, 'triggerEvolution')
+markRemoteMethod(RouterWorkerPanel.prototype, 'applyPolicyAction')
+markRemoteMethod(RouterWorkerPanel.prototype, 'applyTuningAction')
 
 /**
  * Register the panel Remote service; returns the disposer that lifts it.

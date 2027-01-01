@@ -33,7 +33,7 @@ import type { RoleConfig, PluginConfig, RetryConfig } from '../config.ts'
 import { makeAssignmentId } from '../ids.ts'
 import { debugLog } from '../core/debug.ts'
 import { shortTitle, SHORT_TITLE_MAX } from '../core/short-title.ts'
-import type { Assignment, Task } from '../types.ts'
+import type { Assignment, RsiPolicy, Task } from '../types.ts'
 import { TaskStore, TaskTerminalError } from '../core/store.ts'
 import type { WorkerSlots } from '../core/slots.ts'
 import type { SessionBridge, SessionId } from './session-bridge.ts'
@@ -62,6 +62,16 @@ export interface WorkerManagerDeps {
    * nor open them, and files landed under the profile.
    */
   routerSessionId?: () => string
+  /** Optional RSI hooks for L2 modelTier overrides and L1 Worker pitfall injection. */
+  rsi?: {
+    resolveModelTier: (taskType: string, defaultTier: string | undefined) => string | undefined
+    selectWorkerPolicies: (params: {
+      taskId: string
+      workspaceKey: string
+      taskType: string
+    }) => { policies: RsiPolicy[]; applied: Array<{ id: string; mode: 'canary' | 'active' }> }
+    getRouterPolicies?: (routerSessionId: string | undefined) => Array<{ id: string; mode: 'canary' | 'active' }>
+  }
 }
 
 /** Invoked after a slot was actually released (Task 8 drains the queue here). */
@@ -209,7 +219,17 @@ export class WorkerManager {
     this.slots.enqueueWake(taskId)
   }
 
-  constructor(private readonly deps: WorkerManagerDeps) {}
+  private routerPoliciesReader: ((routerSessionId: string | undefined) => Array<{ id: string; mode: 'canary' | 'active' }>) | undefined
+
+  setRouterPoliciesReader(
+    fn: ((routerSessionId: string | undefined) => Array<{ id: string; mode: 'canary' | 'active' }>) | undefined,
+  ): void {
+    this.routerPoliciesReader = fn
+  }
+
+  constructor(private readonly deps: WorkerManagerDeps) {
+    this.routerPoliciesReader = deps.rsi?.getRouterPolicies
+  }
 
   private get store(): TaskStore { return this.deps.store }
   private get slots(): WorkerSlots { return this.deps.slots }
@@ -348,6 +368,7 @@ export class WorkerManager {
         if (task.state !== 'running') this.store.transition(taskId, 'running', 'router')
         // The Task's OWN directory: created here, and named in the assignment.
         const workDir = await this.ensureTaskDirectory(task)
+        const workspaceRoot = await this.resolveWorkspaceRoot(task)
         if (!sessionId) {
           // The SESSION's cwd is the WORKSPACE ROOT, not the task directory. The
           // GUI groups sessions by workspace, so a child cwd is shown as
@@ -357,7 +378,7 @@ export class WorkerManager {
           const created = await this.bridge.createWorkerSession(
             taskId,
             this.config.workerPreset,
-            await this.resolveWorkspaceRoot(task),
+            workspaceRoot,
           )
           // A stop may land while the Host is creating the Session; the
           // assignment link does not exist yet, so cancel the fresh one here.
@@ -371,13 +392,14 @@ export class WorkerManager {
           }
           sessionId = created
           this.attachSession(task, sessionId)
-          // Apply the role's configured model tier when `modelTiers` maps it to
-          // a concrete provider/model. Non-fatal: a wrong or unavailable model
-          // must not stop the Worker from running on the preset default.
+          // Apply the role's configured (or L2 RSI-overridden) model tier when
+          // `modelTiers` maps it to a concrete provider/model.
+          const configuredTier = this.config.roleMap[task.type]?.modelTier
+          const effectiveTier = this.deps.rsi?.resolveModelTier(task.type, configuredTier) ?? configuredTier
           const appliedModel = await selectTierModel({
             bridge: this.bridge,
             sessionId,
-            tier: this.config.roleMap[task.type]?.modelTier,
+            tier: effectiveTier,
             modelTiers: this.config.modelTiers,
             roleLabel: 'worker',
             taskId,
@@ -409,7 +431,30 @@ export class WorkerManager {
             debugLog('worker: title not set', { taskId, message: String(error) })
           }
         }
-        await this.bridge.inject(sessionId, buildAssignment(task, this.config.roleMap[task.type], workDir))
+        const rsiSelection = this.deps.rsi?.selectWorkerPolicies({
+          taskId,
+          workspaceKey: workspaceRoot,
+          taskType: task.type,
+        })
+        const routerApplied = this.routerPoliciesReader?.(task.routerSessionId ?? this.deps.routerSessionId?.()) ?? []
+        const allApplied = [...routerApplied, ...(rsiSelection?.applied ?? [])]
+        if (allApplied.length > 0) {
+          const existing = task.appliedPolicies ?? []
+          const seen = new Set(existing.map((e) => e.id))
+          const merged = [...existing]
+          for (const entry of allApplied) {
+            if (!seen.has(entry.id)) {
+              seen.add(entry.id)
+              merged.push(entry)
+            }
+          }
+          task.appliedPolicies = merged
+          task.appliedPolicyIds = merged.map((e) => e.id)
+        }
+        await this.bridge.inject(
+          sessionId,
+          buildAssignment(task, this.config.roleMap[task.type], workDir, rsiSelection?.policies),
+        )
         return { kind: 'launched' }
       } catch (error) {
         lastError = error

@@ -147,6 +147,18 @@ export interface Task {
   stoppedByHuman: boolean
   /** Independent read-only final review state and report (v1.4). */
   review?: TaskReview
+  /** RSI policy IDs injected at dispatch/routing for outcome attribution (v1.7). */
+  appliedPolicyIds?: string[]
+  /** Applied policy attribution modes recorded at dispatch time (v1.7). */
+  appliedPolicies?: Array<{ id: string; mode: 'canary' | 'active' }>
+  /** Number of follow-up revivals within rework window after `ready` (v1.7). */
+  reworkCount?: number
+  /** Number of in-session manual stops (`interruptFromWorker`) (v1.7). */
+  interruptCount?: number
+  /** Number of tool approval denials during this task (v1.7). */
+  approvalRejectionCount?: number
+  /** Number of `worker_handback` events returned from this task (v1.7). */
+  handbackCount?: number
 }
 export interface Disposition { sourceRef: string; kind: string; taskId?: string; reason?: string; at: number }
 export interface PanelTask {
@@ -262,4 +274,170 @@ export interface PanelSnapshot {
   triggers?: PanelTriggerStatus
   /** Optional Markdown Journal observability status (v1.4/v1.5). */
   journal?: PanelJournalStatus
+  /** Lightweight RSI evolution summary for panel header badge (v1.7). */
+  evolutionSummary?: PanelEvolutionSummary
+}
+
+export type PolicyTarget = 'worker' | 'reviewer' | 'router'
+export type PolicyScopeKind = 'global' | 'workspace' | 'taskType' | 'workspace+taskType'
+export type PolicyStatus = 'proposed' | 'canary' | 'active' | 'retired' | 'rolled_back' | 'rejected'
+export type RouterNarrowReason = 'handback' | 'misroute'
+export type PolicyAction = 'canary' | 'activate' | 'reject' | 'rollback' | 'retire'
+export type TuningAction = 'apply' | 'dismiss' | 'revert'
+
+export interface EvolutionTriggerResult {
+  started: boolean
+  queued?: boolean
+  runId?: string
+  reason?: string
+  tuningProposalsAdded?: number
+}
+
+export interface PolicyScope {
+  kind: PolicyScopeKind
+  workspaceKey?: string
+  taskType?: string
+}
+
+export interface PolicyAttributionStats {
+  hits: number
+  outcomes: number
+  firstPassCount: number
+  reviewIssuesCount: number
+  reworkCount: number
+  lastHitAt?: number
+}
+
+export interface RsiPolicy {
+  id: string
+  version: number
+  target: PolicyTarget
+  scope: PolicyScope
+  /** Required when target === 'router': Router evolution is narrow-scope only. */
+  routerNarrowReason?: RouterNarrowReason
+  /** Actionable rule text (<= 160 chars). */
+  rule: string
+  /** Concise rationale (<= 200 chars). */
+  rationale: string
+  /** Evidence task IDs (>= 2 valid outcomes). */
+  evidenceTaskIds: string[]
+  status: PolicyStatus
+  createdAt: number
+  updatedAt: number
+  activatedAt?: number
+  baselinePassRate?: number
+  canaryStats: PolicyAttributionStats
+  activeStats: PolicyAttributionStats
+  supersedesId?: string
+  statusReason?: string
+}
+
+export interface HandbackEvidence {
+  taskId: string
+  taskType: string
+  workspaceKey: string
+  reason: string
+  at: number
+}
+
+export interface TaskOutcome {
+  taskId: string
+  recordedAt: number
+  /** Timestamp of the most recent `ready` delivery (used for rework window checks). */
+  lastReadyAt?: number
+  updatedAt: number
+  workspaceKey: string
+  taskType: string
+  modelTier?: string
+  workerModel?: ReviewModelInfo
+  finalState: 'ready' | 'failed' | 'stopped' | 'blocked'
+  reviewVerdict: 'passed' | 'issues' | 'failed' | 'none'
+  reviewCriticalCount: number
+  reviewMajorCount: number
+  interruptCount: number
+  approvalRejectionCount: number
+  reworkCount: number
+  handbackCount: number
+  watchdogSilenceCount: number
+  durationMs: number
+  firstPassSuccess: boolean
+  appliedPolicies: Array<{ id: string; mode: 'canary' | 'active' }>
+  failureSummary?: string
+  reviewFindingsBrief?: string[]
+  handbackReasons?: string[]
+}
+
+export type TuningProposalKind =
+  | 'upgrade-model-tier'
+  | 'downgrade-model-tier'
+  | 'enable-auto-review'
+  | 'disable-auto-review'
+
+export interface TuningProposal {
+  id: string
+  kind: TuningProposalKind
+  taskType: string
+  currentValue: string
+  suggestedValue: string
+  reason: string
+  sampleCount: number
+  currentPassRate: number
+  reviewIssuesRate: number
+  status: 'proposed' | 'applied' | 'dismissed' | 'reverted'
+  createdAt: number
+  updatedAt: number
+}
+
+export interface TuningOverrides {
+  /** Runtime modelTier overrides per taskType (never edits cordis.patch.yml). */
+  modelTierByType: Record<string, string>
+  /** Runtime auto-review overrides per taskType (true = force on, false = force off). */
+  autoReviewByType: Record<string, boolean>
+}
+
+export interface TypeTierStats {
+  taskType: string
+  modelTier: string
+  samples: number
+  firstPassCount: number
+  firstPassRate: number
+  reviewCount: number
+  reviewIssuesCount: number
+  reviewIssuesRate: number
+  interruptCount: number
+  reworkCount: number
+  avgDurationMs: number
+}
+
+export interface PanelEvolutionSummary {
+  enabled: boolean
+  collectMetrics: boolean
+  pendingPolicyProposals: number
+  pendingTuningProposals: number
+  activePolicies: number
+  canaryPolicies: number
+  running: boolean
+}
+
+export interface EvolutionRunStatus {
+  running: boolean
+  queued?: boolean
+  runId?: string
+  startedAt?: number
+  lastRunAt?: number
+  lastSummary?: string
+  lastError?: string
+}
+
+export interface EvolutionSnapshot {
+  enabled: boolean
+  collectMetrics: boolean
+  approvalMode: 'human-approve' | 'auto-canary'
+  run: EvolutionRunStatus
+  outcomeCount: number
+  recentHandbacks: number
+  typeTierStats: TypeTierStats[]
+  policies: RsiPolicy[]
+  tuningProposals: TuningProposal[]
+  tuningOverrides: TuningOverrides
 }

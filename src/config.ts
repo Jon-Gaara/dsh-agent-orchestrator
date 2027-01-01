@@ -154,6 +154,46 @@ export interface QuietConfig {
   digestIntervalMs?: number
 }
 
+export interface EvolutionBudgetsConfig {
+  routerMaxRules?: number
+  routerMaxChars?: number
+  workerMaxRules?: number
+  workerMaxChars?: number
+  reviewerMaxRules?: number
+  reviewerMaxChars?: number
+}
+
+export interface EvolutionConfig {
+  /** Enable async RSI reflection and dynamic policy injection (default false). */
+  enabled?: boolean
+  /** Collect 0-token objective outcomes and L2 tuning stats (default true). */
+  collectMetrics?: boolean
+  /** 'human-approve' requires panel approval for all policies; 'auto-canary' enters canary for worker/reviewer only (router always requires approval). */
+  approvalMode?: 'human-approve' | 'auto-canary'
+  /** Optional modelTier key in `modelTiers` used for isolated Evolver sessions. */
+  modelTier?: string
+  /** Failure/issues cluster count per (workspace, taskType) to trigger reflection (default 2). */
+  failureTriggerCount?: number
+  /** Periodic reflection trigger after N newly completed tasks (default 10). */
+  periodicTriggerTasks?: number
+  /** Minimum cooldown between automatic reflection runs in ms (default 3_600_000 = 1h). */
+  cooldownMs?: number
+  /** Maximum runtime of one Evolver session before timeout cancel (default 300_000 = 5m). */
+  timeoutMs?: number
+  /** Slot sharing policy (default 'skip-if-busy' so reflection never starves tasks). */
+  slotPolicy?: 'skip-if-busy' | 'queue'
+  /** Deterministic canary rollout percentage 1..100 (default 25). */
+  canaryPercent?: number
+  /** Minimum attributed outcomes before auto-promote or auto-rollback (default 6). */
+  minCanarySamples?: number
+  /** Pass-rate drop below baseline that triggers automatic rollback (default 0.15). */
+  rollbackDropThreshold?: number
+  /** Rework window after `ready` in ms (default 900_000 = 15m). */
+  reworkWindowMs?: number
+  /** Hard prompt injection caps per role. */
+  budgets?: EvolutionBudgetsConfig
+}
+
 export interface PluginConfig {
   maxWorkers: number
   routerPreset: string
@@ -184,6 +224,7 @@ export interface PluginConfig {
   review?: ReviewConfig
   triggers?: TriggersConfig
   quiet?: QuietConfig
+  evolution?: EvolutionConfig
 }
 
 const roleMapSchema = Schema.dict(Schema.object({
@@ -316,6 +357,57 @@ const configSchema = Schema.object({
     defaultEnabled: false,
     persistState: true,
     digestIntervalMs: 1_800_000,
+  }),
+  evolution: Schema.object({
+    enabled: Schema.boolean().default(false),
+    collectMetrics: Schema.boolean().default(true),
+    approvalMode: Schema.union(['human-approve', 'auto-canary']).default('human-approve'),
+    modelTier: Schema.string(),
+    failureTriggerCount: Schema.number().min(1).max(20).default(2),
+    periodicTriggerTasks: Schema.number().min(0).max(500).default(10),
+    cooldownMs: Schema.number().min(0).max(MAX_NODE_TIMER_MS).default(3_600_000),
+    timeoutMs: Schema.number().min(1000).max(MAX_NODE_TIMER_MS).default(300_000),
+    slotPolicy: Schema.union(['skip-if-busy', 'queue']).default('skip-if-busy'),
+    canaryPercent: Schema.number().min(1).max(100).default(25),
+    minCanarySamples: Schema.number().min(1).max(100).default(6),
+    rollbackDropThreshold: Schema.number().min(0.01).max(1).default(0.15),
+    reworkWindowMs: Schema.number().min(0).max(MAX_NODE_TIMER_MS).default(900_000),
+    budgets: Schema.object({
+      routerMaxRules: Schema.number().min(1).max(20).default(5),
+      routerMaxChars: Schema.number().min(100).max(4000).default(600),
+      workerMaxRules: Schema.number().min(1).max(20).default(3),
+      workerMaxChars: Schema.number().min(100).max(4000).default(500),
+      reviewerMaxRules: Schema.number().min(1).max(20).default(3),
+      reviewerMaxChars: Schema.number().min(100).max(4000).default(400),
+    }).default({
+      routerMaxRules: 5,
+      routerMaxChars: 600,
+      workerMaxRules: 3,
+      workerMaxChars: 500,
+      reviewerMaxRules: 3,
+      reviewerMaxChars: 400,
+    }),
+  }).default({
+    enabled: false,
+    collectMetrics: true,
+    approvalMode: 'human-approve',
+    failureTriggerCount: 2,
+    periodicTriggerTasks: 10,
+    cooldownMs: 3_600_000,
+    timeoutMs: 300_000,
+    slotPolicy: 'skip-if-busy',
+    canaryPercent: 25,
+    minCanarySamples: 6,
+    rollbackDropThreshold: 0.15,
+    reworkWindowMs: 900_000,
+    budgets: {
+      routerMaxRules: 5,
+      routerMaxChars: 600,
+      workerMaxRules: 3,
+      workerMaxChars: 500,
+      reviewerMaxRules: 3,
+      reviewerMaxChars: 400,
+    },
   }),
 })
 

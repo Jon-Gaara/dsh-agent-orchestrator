@@ -19,7 +19,15 @@
  * Client inspect provider was unreachable for the whole task). Both plausible
  * shapes are attempted, in order, and the first that answers wins.
  */
-import type { ApprovalPreviewDetail, PanelSnapshot } from '../types.ts'
+import type {
+  ApprovalPreviewDetail,
+  EvolutionSnapshot,
+  EvolutionTriggerResult,
+  PanelEvolutionSummary,
+  PanelSnapshot,
+  PolicyAction,
+  TuningAction,
+} from '../types.ts'
 /**
  * The plugin's own HTTP route (see src/host/panel-route.ts).
  *
@@ -59,9 +67,12 @@ export type RemoteMethod =
   | 'snapshot' | 'selectTarget' | 'stopTask' | 'openWorker' | 'viewSource' | 'viewReport'
   | 'viewApprovalPreview' | 'deleteTask' | 'pruneUnopenable' | 'answerApproval' | 'markSessionBroken'
   | 'startReview' | 'setQuietMode' | 'flushDigest'
+  | 'evolutionSnapshot' | 'triggerEvolution' | 'applyPolicyAction' | 'applyTuningAction'
 
 /** Read-only methods stay GET; every mutation is POST. */
-const READ_METHODS = new Set<RemoteMethod>(['snapshot', 'viewSource', 'viewReport', 'viewApprovalPreview'])
+const READ_METHODS = new Set<RemoteMethod>([
+  'snapshot', 'viewSource', 'viewReport', 'viewApprovalPreview', 'evolutionSnapshot',
+])
 
 /**
  * MINOR: log a transport failure once per method, so a wire-format mismatch is
@@ -264,6 +275,9 @@ export async function snapshot(ctx: RemoteContext): Promise<PanelSnapshot | null
     ...(candidate.journal !== null && candidate.journal !== undefined && typeof candidate.journal === 'object'
       ? { journal: candidate.journal }
       : {}),
+    ...(isPanelEvolutionSummary(candidate.evolutionSummary)
+      ? { evolutionSummary: candidate.evolutionSummary }
+      : {}),
     running: candidate.running ?? 0,
     maxWorkers: candidate.maxWorkers ?? 0,
     queued: candidate.queued ?? 0,
@@ -462,4 +476,81 @@ export async function flushDigest(ctx: RemoteContext, routerSessionId?: string):
     routerSessionId ? { routerSessionId } : {},
   )
   return value !== null
+}
+
+/** Read full RSI evolution snapshot (READ-ONLY). */
+export async function evolutionSnapshot(ctx: RemoteContext): Promise<EvolutionSnapshot | null> {
+  const value = await callRemote(ctx, 'evolutionSnapshot', {})
+  if (!isEvolutionSnapshot(value)) return null
+  return value
+}
+
+/** Trigger an asynchronous RSI reflection & L2 tuning pass. */
+export async function triggerEvolution(
+  ctx: RemoteContext,
+): Promise<EvolutionTriggerResult | null> {
+  const value = await callRemote(ctx, 'triggerEvolution', {})
+  if (value === null || typeof value !== 'object') return null
+  const r = value as Partial<EvolutionTriggerResult>
+  if (typeof r.started !== 'boolean') return null
+  return {
+    started: r.started,
+    ...(typeof r.queued === 'boolean' ? { queued: r.queued } : {}),
+    ...(typeof r.runId === 'string' ? { runId: r.runId } : {}),
+    ...(typeof r.reason === 'string' ? { reason: r.reason } : {}),
+    ...(typeof r.tuningProposalsAdded === 'number' ? { tuningProposalsAdded: r.tuningProposalsAdded } : {}),
+  }
+}
+
+/** Apply a human action on an L1 RSI policy. */
+export async function applyPolicyAction(
+  ctx: RemoteContext,
+  policyId: string,
+  policyAction: PolicyAction,
+): Promise<boolean> {
+  const value = await callRemote(ctx, 'applyPolicyAction', { policyId, policyAction })
+  return value !== null && (value as { ok?: unknown }).ok === true
+}
+
+/** Apply a human action on an L2 tuning proposal. */
+export async function applyTuningAction(
+  ctx: RemoteContext,
+  proposalId: string,
+  tuningAction: TuningAction,
+): Promise<boolean> {
+  const value = await callRemote(ctx, 'applyTuningAction', { proposalId, tuningAction })
+  return value !== null && (value as { ok?: unknown }).ok === true
+}
+
+const isPanelEvolutionSummary = (v: unknown): v is PanelEvolutionSummary => {
+  if (v === null || typeof v !== 'object') return false
+  const s = v as Partial<PanelEvolutionSummary>
+  return (
+    typeof s.enabled === 'boolean'
+    && typeof s.collectMetrics === 'boolean'
+    && typeof s.pendingPolicyProposals === 'number'
+    && typeof s.pendingTuningProposals === 'number'
+    && typeof s.activePolicies === 'number'
+    && typeof s.canaryPolicies === 'number'
+    && typeof s.running === 'boolean'
+  )
+}
+
+const isEvolutionSnapshot = (v: unknown): v is EvolutionSnapshot => {
+  if (v === null || typeof v !== 'object') return false
+  const s = v as Partial<EvolutionSnapshot>
+  return (
+    typeof s.enabled === 'boolean'
+    && typeof s.collectMetrics === 'boolean'
+    && s.run !== null
+    && typeof s.run === 'object'
+    && typeof s.run.running === 'boolean'
+    && typeof s.outcomeCount === 'number'
+    && typeof s.recentHandbacks === 'number'
+    && Array.isArray(s.typeTierStats)
+    && Array.isArray(s.policies)
+    && Array.isArray(s.tuningProposals)
+    && s.tuningOverrides !== null
+    && typeof s.tuningOverrides === 'object'
+  )
 }

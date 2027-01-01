@@ -23,8 +23,14 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import { isWorkerSessionOpenable, makeSnapshot } from './remote.ts'
 import type { RemoteDeps } from './remote.ts'
+import type { PolicyAction, TuningAction } from '../types.ts'
 import { debugLog } from '../core/debug.ts'
 import { resolveWebServer } from './webhook-route.ts'
+
+export const POLICY_ACTIONS = ['canary', 'activate', 'reject', 'rollback', 'retire'] as const satisfies readonly PolicyAction[]
+export const TUNING_ACTIONS = ['apply', 'dismiss', 'revert'] as const satisfies readonly TuningAction[]
+const POLICY_ACTION_SET: ReadonlySet<string> = new Set(POLICY_ACTIONS)
+const TUNING_ACTION_SET: ReadonlySet<string> = new Set(TUNING_ACTIONS)
 
 /** Exact pathname the Client fetches (no trailing slash). */
 export const PANEL_ROUTE_PATH = '/api/dsh-agent-orchestrator/panel'
@@ -33,7 +39,8 @@ export const PANEL_ROUTE_PATH = '/api/dsh-agent-orchestrator/panel'
 const WRITE_ACTIONS = new Set([
   'selectTarget', 'stopTask', 'openWorker', 'markSessionBroken',
   'deleteTask', 'answerApproval', 'pruneUnopenable', 'startReview',
-  'setQuietMode', 'flushDigest',
+  'setQuietMode', 'flushDigest', 'triggerEvolution', 'applyPolicyAction',
+  'applyTuningAction',
 ])
 
 /** JSON response helper (Content-Type must be explicit for `res.json()`). */
@@ -318,6 +325,43 @@ export function createPanelFetchHandler(deps: RemoteDeps): (request: Request) =>
           const rawRouter = arg('routerSessionId')
           const res = await deps.onFlushDigest(rawRouter.length > 0 ? rawRouter : undefined)
           return json(200, res)
+        }
+        case 'evolutionSnapshot': {
+          if (deps.evolutionSnapshot === undefined) {
+            return json(501, { error: 'evolution unavailable' })
+          }
+          return json(200, deps.evolutionSnapshot())
+        }
+        case 'triggerEvolution': {
+          if (deps.onTriggerEvolution === undefined) {
+            return json(501, { error: 'evolution unavailable' })
+          }
+          const res = await deps.onTriggerEvolution()
+          return json(200, res)
+        }
+        case 'applyPolicyAction': {
+          const policyId = arg('policyId')
+          const policyAction = arg('policyAction')
+          if (policyId.length === 0 || !POLICY_ACTION_SET.has(policyAction)) {
+            return json(400, { error: 'policyId and valid policyAction are required' })
+          }
+          if (deps.onPolicyAction === undefined) {
+            return json(501, { error: 'evolution unavailable' })
+          }
+          const res = deps.onPolicyAction(policyId, policyAction as PolicyAction)
+          return json(res.ok ? 200 : 404, res)
+        }
+        case 'applyTuningAction': {
+          const proposalId = arg('proposalId')
+          const tuningAction = arg('tuningAction')
+          if (proposalId.length === 0 || !TUNING_ACTION_SET.has(tuningAction)) {
+            return json(400, { error: 'proposalId and valid tuningAction are required' })
+          }
+          if (deps.onTuningAction === undefined) {
+            return json(501, { error: 'evolution unavailable' })
+          }
+          const res = deps.onTuningAction(proposalId, tuningAction as TuningAction)
+          return json(res.ok ? 200 : 404, res)
         }
         default:
           return json(400, { error: `unknown action ${action}` })

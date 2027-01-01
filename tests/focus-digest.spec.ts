@@ -320,7 +320,7 @@ describe('Panel / Route / Remote controls for Focus mode & Digest flush', () => 
     expect(uiQuietSpy).toHaveBeenCalledWith(false)
     expect(uiFlushSpy).toHaveBeenCalledTimes(1)
     expect(container.querySelector('.dsrw-obs-strip')).toBeNull()
-    expect(container.querySelector('.dsrw-build')?.textContent).toBe('b15')
+    expect(container.querySelector('.dsrw-build')?.textContent).toBe('b16')
 
     await act(async () => {
       root.render(React.createElement(Panel, {

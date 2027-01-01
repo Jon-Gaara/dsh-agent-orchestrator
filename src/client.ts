@@ -54,6 +54,10 @@ import {
   startReview,
   setQuietMode,
   flushDigest,
+  evolutionSnapshot,
+  triggerEvolution,
+  applyPolicyAction,
+  applyTuningAction,
   stopTask,
   viewApprovalPreview,
   viewReport,
@@ -168,6 +172,12 @@ function PanelHost(): unknown {
     startReview: (taskId: string) => startReview(ctx, taskId),
     onToggleQuiet: (enabled: boolean) => setQuietMode(ctx, enabled),
     onFlushDigest: () => flushDigest(ctx),
+    loadEvolution: () => evolutionSnapshot(ctx),
+    onTriggerEvolution: () => triggerEvolution(ctx),
+    onPolicyAction: (policyId: string, action: 'canary' | 'activate' | 'reject' | 'rollback' | 'retire') =>
+      applyPolicyAction(ctx, policyId, action),
+    onTuningAction: (proposalId: string, action: 'apply' | 'dismiss' | 'revert') =>
+      applyTuningAction(ctx, proposalId, action),
     // The original request is READ-ONLY — a genuine Host read, never an
     // alias of a mutating action.
     loadSource: (taskId: string) => viewSource(ctx, taskId),

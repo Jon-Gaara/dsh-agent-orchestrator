@@ -58,6 +58,10 @@ import { recoverOnStartup } from './host/recovery.ts'
 import { JournalSink } from './host/journal.ts'
 import { ReviewManager, REVIEW_ASK_TEXT } from './host/review-manager.ts'
 import { makeReviewReportTool } from './host/review-tools.ts'
+import { OutcomeStore } from './core/rsi-outcome.ts'
+import { PolicyStore } from './core/rsi-policy-store.ts'
+import { EvolverManager, EVOLVER_ASK_TEXT } from './host/evolver-manager.ts'
+import { makeEvolveProposeTool } from './host/evolver-tools.ts'
 import { DigestBuffer } from './core/digest.ts'
 import { TriggerRouter, normalizeWorkspacePath } from './host/trigger-routing.ts'
 import { startScriptTriggers } from './host/script-triggers.ts'
@@ -200,6 +204,12 @@ export interface Runtime {
   digestBuffer: DigestBuffer
   /** Trigger router & offline queue for scripts and webhooks (v1.5). */
   triggerRouter: TriggerRouter
+  /** RSI 0-token objective outcome store (v1.7). */
+  outcomes: OutcomeStore
+  /** RSI L1 policy store + L2 runtime tuning overrides (v1.7). */
+  policies: PolicyStore
+  /** RSI isolated async reflection manager (v1.7). */
+  evolver: EvolverManager
   /** Optional injectable persistence medium for tests. */
   kv?: InjectableKv
 }
@@ -266,6 +276,18 @@ export async function buildRuntime(
   const routerRegistry = new RouterRegistry()
   const journal = new JournalSink({ config: cfg.journal, onError: recordError })
   const workDirs = new Map<string, string>()
+  const outcomes = new OutcomeStore({
+    kv,
+    reworkWindowMs: cfg.evolution?.reworkWindowMs,
+  })
+  const policies = new PolicyStore({
+    kv,
+    approvalMode: cfg.evolution?.approvalMode,
+    canaryPercent: cfg.evolution?.canaryPercent,
+    minCanarySamples: cfg.evolution?.minCanarySamples,
+    rollbackDropThreshold: cfg.evolution?.rollbackDropThreshold,
+  })
+  await Promise.all([outcomes.restore(), policies.restore()])
   const runtime: Runtime = {
     store,
     slots,
@@ -297,6 +319,9 @@ export async function buildRuntime(
     reviewManager: undefined as unknown as ReviewManager,
     digestBuffer: undefined as unknown as DigestBuffer,
     triggerRouter: undefined as unknown as TriggerRouter,
+    outcomes,
+    policies,
+    evolver: undefined as unknown as EvolverManager,
     turnReport: undefined as unknown as TurnReportWatch,
     kv,
   }
@@ -342,6 +367,9 @@ export async function buildRuntime(
       console.error('[dsh-agent-orchestrator] report delivery abandoned', { taskId, kind, attempts })
     },
   })
+  const rsiEnabled = cfg.evolution?.enabled === true
+  const rsiCollect = cfg.evolution?.collectMetrics !== false
+  const rsiBudgets = cfg.evolution?.budgets ?? {}
   const workerManager = new WorkerManager({
     ctx,
     store,
@@ -355,12 +383,46 @@ export async function buildRuntime(
     // and its cwd is the workspace every per-task directory belongs to.
     routerSessionId: () => runtime.routerSessionId,
     onTaskDirectory: (taskId: string, dir: string) => { runtime.workDirs.set(taskId, dir) },
+    rsi: {
+      resolveModelTier: (taskType, defaultTier) => policies.resolveModelTier(taskType, defaultTier),
+      selectWorkerPolicies: ({ taskId, workspaceKey, taskType }) => {
+        if (!rsiEnabled) return { policies: [], applied: [] }
+        return policies.selectForTarget({
+          target: 'worker',
+          taskId,
+          workspaceKey,
+          taskType,
+          maxRules: rsiBudgets.workerMaxRules ?? 3,
+          maxChars: rsiBudgets.workerMaxChars ?? 500,
+        })
+      },
+    },
   })
   runtime.relay = relay
   runtime.workerManager = workerManager
   // The relay releases a Task's slot on a terminal report; it needs the manager
   // that owns the slot ledger.
   relay.attachWorkerManager?.(workerManager)
+  const evolver = new EvolverManager({
+    ctx,
+    slots,
+    bridge,
+    config: cfg,
+    outcomes,
+    policies,
+    resolveDefaultCwd: async () => {
+      const routerId = runtime.routerSessionId
+      if (routerId) {
+        const cwd = await bridge.sessionCwd(routerId).catch(() => undefined)
+        if (cwd) return cwd
+      }
+      const wd = (ctx as unknown as { workingDirectory?: { defaultDirectory?: string } }).workingDirectory
+      return wd?.defaultDirectory ?? process.cwd()
+    },
+    onSlotReleased: () => { workerManager.notifySlotFree() },
+    onError: recordError,
+  })
+  runtime.evolver = evolver
   const reviewManager = new ReviewManager({
     ctx,
     store,
@@ -371,6 +433,30 @@ export async function buildRuntime(
     onSlotReleased: () => { workerManager.notifySlotFree() },
     routerSessionId: () => runtime.routerSessionId,
     onError: recordError,
+    rsi: {
+      isAutoReviewEnabled: (taskType, defaultAutoForTypes) =>
+        policies.isAutoReviewEnabled(taskType, defaultAutoForTypes),
+      selectReviewerPolicies: ({ taskId, workspaceKey, taskType }) => {
+        if (!rsiEnabled) return { policies: [], applied: [] }
+        return policies.selectForTarget({
+          target: 'reviewer',
+          taskId,
+          workspaceKey,
+          taskType,
+          maxRules: rsiBudgets.reviewerMaxRules ?? 3,
+          maxChars: rsiBudgets.reviewerMaxChars ?? 400,
+        })
+      },
+      onReviewCompleted: (taskId, report) => {
+        if (!rsiCollect) return
+        const appliedPolicies = store.getTask(taskId)?.appliedPolicies
+        const updated = outcomes.recordReview(taskId, report, Date.now(), appliedPolicies)
+        if (updated !== undefined) {
+          policies.recordAttribution(updated)
+        }
+        void evolver.maybeAutoTrigger().catch(recordError)
+      },
+    },
   })
   runtime.reviewManager = reviewManager
   const fiberInterval = (fn: () => void, ms: number): (() => void) => {
@@ -444,6 +530,68 @@ export async function buildRuntime(
     journal,
     reviewManager,
     digestBuffer,
+    rsi: {
+      onTaskEnd: (task, finalState, failureSummary) => {
+        if (!rsiCollect) return
+        const taskDir = runtime.workDirs.get(task.id)
+        const workspaceKey = taskDir !== undefined ? dirname(dirname(taskDir)) : undefined
+        const modelTier = policies.resolveModelTier(task.type, cfg.roleMap[task.type]?.modelTier)
+        const { outcome, isNew } = outcomes.recordTaskEnd({
+          task,
+          finalState,
+          workspaceKey,
+          modelTier,
+          failureSummary,
+        })
+        if (isNew || finalState !== 'ready') {
+          policies.recordAttribution(outcome)
+        }
+        void evolver.maybeAutoTrigger().catch(recordError)
+      },
+      onRework: (taskId) => {
+        if (!rsiCollect) return
+        const { reworked, outcome } = outcomes.recordPossibleRework(taskId)
+        if (reworked && outcome !== undefined) {
+          const task = store.getTask(taskId)
+          if (task !== undefined) {
+            task.reworkCount = Math.max(task.reworkCount ?? 0, outcome.reworkCount)
+          }
+          policies.recordAttribution(outcome)
+        }
+      },
+      onInterrupt: (task) => {
+        if (!rsiCollect) return
+        const updated = outcomes.recordInterrupt(task.id)
+        if (updated === undefined) {
+          const taskDir = runtime.workDirs.get(task.id)
+          const workspaceKey = taskDir !== undefined ? dirname(dirname(taskDir)) : undefined
+          const modelTier = policies.resolveModelTier(task.type, cfg.roleMap[task.type]?.modelTier)
+          const { outcome } = outcomes.recordTaskEnd({
+            task,
+            finalState: 'blocked',
+            workspaceKey,
+            modelTier,
+            failureSummary: '用户在执行器会话中手动中断',
+          })
+          policies.recordAttribution(outcome)
+        } else {
+          policies.recordAttribution(updated)
+        }
+        void evolver.maybeAutoTrigger().catch(recordError)
+      },
+      onHandback: (task, reason) => {
+        if (!rsiCollect) return
+        const taskDir = runtime.workDirs.get(task.id)
+        const workspaceKey = taskDir !== undefined ? dirname(dirname(taskDir)) : undefined
+        outcomes.recordHandback({
+          taskId: task.id,
+          taskType: task.type,
+          workspaceKey,
+          reason,
+        })
+        void evolver.maybeAutoTrigger().catch(recordError)
+      },
+    },
     onError: recordError,
   })
   // The Watchdog is constructed EXACTLY ONCE, here. `apply` starts its sweep
@@ -458,6 +606,9 @@ export async function buildRuntime(
       bridge,
       workerManager,
       onError: recordError,
+      onSilenced: (taskId, _silentMs, at) => {
+        if (rsiCollect) outcomes.recordWatchdogSilence(taskId, at)
+      },
       // A Task queued past the limit gets ONE reminder, delivered into the
       // Router session inbox (the only channel that reaches the model).
       onQueueRemind: (taskId, waitedMs) => {
@@ -549,6 +700,13 @@ export async function apply(
   } = installApprovalBridge(ctx, store, {
     onSettled: (event) => {
       runtime.journal.recordApproval(event)
+      if (event.outcome === 'rejected' && cfg.evolution?.collectMetrics !== false) {
+        const t = store.getTask(event.taskId)
+        if (t !== undefined) {
+          t.approvalRejectionCount = (t.approvalRejectionCount ?? 0) + 1
+        }
+        runtime.outcomes.recordApprovalRejection(event.taskId, event.settledAt)
+      }
     },
   })
   // IMPORTANT #7: handed-back messages that arrive before Router
@@ -747,9 +905,20 @@ export async function apply(
     const journal = (cfg.journal?.enabled === true || jStatus.lastError !== undefined)
       ? jStatus
       : undefined
+    const counts = runtime.policies.pendingCounts()
+    const evolutionSummary = {
+      enabled: cfg.evolution?.enabled === true,
+      collectMetrics: cfg.evolution?.collectMetrics !== false,
+      pendingPolicyProposals: counts.pendingPolicyProposals,
+      pendingTuningProposals: counts.pendingTuningProposals,
+      activePolicies: counts.activePolicies,
+      canaryPolicies: counts.canaryPolicies,
+      running: runtime.evolver.status().running,
+    }
     return {
       ...(triggers !== undefined ? { triggers } : {}),
       ...(journal !== undefined ? { journal } : {}),
+      evolutionSummary,
     }
   }
   ctx.effect(() => {
@@ -789,6 +958,10 @@ export async function apply(
     onSetQuietMode: (enabled) => runtime.digestBuffer.setQuietMode(enabled),
     onFlushDigest: (routerSessionId) => runtime.digestBuffer.flushAll(routerSessionId),
     observabilityState: getObservabilityState,
+    evolutionSnapshot: () => runtime.evolver.snapshot(),
+    onTriggerEvolution: () => runtime.evolver.triggerManual(),
+    onPolicyAction: (policyId, action) => runtime.policies.applyPolicyAction(policyId, action),
+    onTuningAction: (proposalId, action) => runtime.policies.applyTuningAction(proposalId, action),
       })
       debugLog('remote: routerWorkerPanel registered')
       // The HTTP route is what the browser actually uses (see panel-route.ts).
@@ -817,6 +990,10 @@ export async function apply(
         onSetQuietMode: (enabled) => runtime.digestBuffer.setQuietMode(enabled),
         onFlushDigest: (routerSessionId) => runtime.digestBuffer.flushAll(routerSessionId),
         observabilityState: getObservabilityState,
+        evolutionSnapshot: () => runtime.evolver.snapshot(),
+        onTriggerEvolution: () => runtime.evolver.triggerManual(),
+        onPolicyAction: (policyId, action) => runtime.policies.applyPolicyAction(policyId, action),
+        onTuningAction: (proposalId, action) => runtime.policies.applyTuningAction(proposalId, action),
       })
       return () => {
         try { dispose() } finally { disposeRoute() }
@@ -831,8 +1008,9 @@ export async function apply(
   // Remote method, so a refresh here would be redundant — the notification is
   // a hint, not the data path.
   ctx.effect(() => workerManager.onSlotFree(() => {
-    // Drain any pending reviews waiting on a free Worker slot.
+    // Drain any pending reviews first, then queued background evolution.
     runtime.reviewManager.drain()
+    runtime.evolver.drain()
   }))
 
   /**
@@ -984,6 +1162,7 @@ export async function apply(
   // Classification lives in `host/agent-classifier.ts`: every rule about what a
   // session IS, what it may do, and which retries are safe lives there.
   const reviewToolDef = makeReviewReportTool(runtime.reviewManager)
+  const evolverToolDef = makeEvolveProposeTool(runtime.evolver)
   const classifier = createAgentClassifier({
     ctx,
     store,
@@ -999,6 +1178,24 @@ export async function apply(
         runtime.reviewManager.recordScopeFailure(sessionId, reason)
       },
     },
+    evolver: {
+      getSession: (id) => runtime.evolver.getSession(id),
+      toolDef: evolverToolDef,
+      onScopeFailed: (sessionId, reason) => {
+        runtime.evolver.recordScopeFailure(sessionId, reason)
+      },
+    },
+    getRouterRsiPolicies: ({ sessionId, workspaceKey }) => {
+      if (cfg.evolution?.enabled !== true) return []
+      const budgets = cfg.evolution?.budgets ?? {}
+      return runtime.policies.selectForTarget({
+        target: 'router',
+        bucketKey: sessionId,
+        workspaceKey,
+        maxRules: budgets.routerMaxRules ?? 5,
+        maxChars: budgets.routerMaxChars ?? 600,
+      }).policies
+    },
     onError: recordError,
   })
   const { classifyFromAgent } = classifier
@@ -1008,6 +1205,16 @@ export async function apply(
     const live = liveAgent ?? agentsOf?.get?.(sessionId)
     if (live !== undefined) classifyFromAgent(live)
   })
+  runtime.evolver.setScopeVerifier((sessionId) => classifier.isEvolverScoped(sessionId))
+  runtime.evolver.setOnSessionRegistered((sessionId, liveAgent) => {
+    const live = liveAgent ?? agentsOf?.get?.(sessionId)
+    if (live !== undefined) classifyFromAgent(live)
+  })
+  // Wire live Router RSI overlay refreshes whenever a Router policy activates/rolls back.
+  runtime.policies.setOnRouterPoliciesChanged(() => { classifier.refreshRouterRsi() })
+  workerManager.setRouterPoliciesReader((routerId) =>
+    cfg.evolution?.enabled === true ? classifier.routerRsiAttribution(routerId) : [],
+  )
   const routerModel = await createRouterModelApplier({
     ctx,
     cfg,
@@ -1055,6 +1262,10 @@ export async function apply(
     if (ev.data?.reason?.kind !== 'aborted' || ev.data?.reason?.reason?.kind !== 'user') return
     if (consumePluginCancel(id)) {
       debugLog('session-stop: ignored plugin-initiated cancel', { sessionId: id })
+      return
+    }
+    if (runtime.evolver.cancelSession(id, '用户已在反思会话中手动停止')) {
+      debugLog('session-stop: cancelled evolver session by user', { sessionId: id })
       return
     }
     const cancelledReview = runtime.reviewManager.cancelFromUser(id)
@@ -1171,6 +1382,7 @@ export async function apply(
     try {
       runtime.turnReport.onTurnStopping(id)
       runtime.reviewManager.onTurnStopping(id)
+      runtime.evolver.onTurnStopping(id)
     } catch (error) {
       debugLog('turn-report: threw', { sessionId: id, message: String(error) })
       recordError(error)
@@ -1213,6 +1425,16 @@ export async function apply(
     const p = payload as { agent?: { session?: { id?: unknown } } } | undefined
     classifyFromAgent(p?.agent)
     const preStepSessionId = String(p?.agent?.session?.id ?? '')
+    if (
+      preStepSessionId.length > 0
+      && runtime.evolver.getSession(preStepSessionId) !== undefined
+      && !classifier.isEvolverScoped(preStepSessionId)
+    ) {
+      debugLog('evolver: rejecting pre-step because tool-only allowlist is not enforced', {
+        sessionId: preStepSessionId,
+      })
+      return { kind: 'reject' }
+    }
     if (
       preStepSessionId.length > 0
       && runtime.reviewManager.getSession(preStepSessionId) !== undefined
@@ -1261,19 +1483,25 @@ export async function apply(
     try {
       const role = classifier.roleOf(preStepSessionId)
       const reviewInfo = runtime.reviewManager.getSession(preStepSessionId)
-      if (role !== 'worker' && role !== 'reviewer' && reviewInfo === undefined) return decision
+      const evolverInfo = runtime.evolver.getSession(preStepSessionId)
+      if (role !== 'worker' && role !== 'reviewer' && role !== 'evolver' && reviewInfo === undefined && evolverInfo === undefined) {
+        return decision
+      }
 
-      // Drop stale plugin-injected ask prompts if the task/review already stopped.
+      // Drop stale plugin-injected ask prompts if the task/review/evolver already stopped.
       const boundTaskId = store.findByWorkerSession(preStepSessionId)
       const isStoppedBound = boundTaskId !== undefined && store.isTerminal(boundTaskId)
       const isInactiveReview = reviewInfo !== undefined
         && store.getTask(reviewInfo.taskId)?.review?.state !== 'running'
+      const isInactiveEvolver = evolverInfo !== undefined
+        && runtime.evolver.status().runId !== evolverInfo.runId
       let activeMessages = decision.messages
-      if (isStoppedBound || isInactiveReview) {
+      if (isStoppedBound || isInactiveReview || isInactiveEvolver) {
         const filtered = activeMessages.filter((m) => {
           const text = messageText(m)
           if (isStoppedBound && text === ASK_TEXT) return false
           if (isInactiveReview && text === REVIEW_ASK_TEXT) return false
+          if (isInactiveEvolver && text === EVOLVER_ASK_TEXT) return false
           return true
         })
         if (filtered.length === 0) return { kind: 'reject' }
@@ -1290,6 +1518,16 @@ export async function apply(
         : { ...decision, messages: activeMessages }
       const { joined, preview } = previewDirectText(directMessages)
       const hasNonTextParts = hasNonTextContent(directMessages)
+
+      if (role === 'evolver' || evolverInfo !== undefined) {
+        const routerId = await resolveRouterForUnboundWorker(p?.agent, preStepSessionId)
+        notifyRouterBestEffort(
+          routerId,
+          '[系统拦截] RSI 反思会话为只读后台会话，不支持直接输入。请回到本主 Session 或 SuperAgent 面板操作。',
+        )
+        debugLog('worker-guard: rejected direct input in evolver session', { sessionId: preStepSessionId })
+        return dropDirectMessages(effectiveDecision)
+      }
 
       if (role === 'reviewer' || reviewInfo !== undefined) {
         const reviewTask = reviewInfo !== undefined ? store.getTask(reviewInfo.taskId) : undefined
@@ -1418,6 +1656,7 @@ export async function apply(
     runtime.digestBuffer.dispose()
     runtime.relay.dispose()
     runtime.reviewManager.dispose()
+    runtime.evolver.dispose()
     // Module-level health/header caches survive a plugin reload otherwise.
     forgetAllSessionHealth()
     forgetRememberedSessionHeaders()
