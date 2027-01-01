@@ -20,6 +20,7 @@ import type { WorkerSlots } from '../core/slots.ts'
 import type {
   ReviewModelInfo,
   ReviewReport,
+  RsiPolicy,
   Task,
   TaskReviewState,
 } from '../types.ts'
@@ -70,6 +71,16 @@ export interface ReviewManagerDeps {
   onSessionRegistered?: (sessionId: string, liveAgent?: unknown) => void
   routerSessionId?: () => string
   onError?: (error: unknown) => void
+  /** Optional RSI hooks for L2 auto-review override, Reviewer checklist injection, and verdict telemetry. */
+  rsi?: {
+    isAutoReviewEnabled: (taskType: string, defaultAutoForTypes: readonly string[] | undefined) => boolean
+    selectReviewerPolicies: (params: {
+      taskId: string
+      workspaceKey: string
+      taskType: string
+    }) => { policies: RsiPolicy[]; applied: Array<{ id: string; mode: 'canary' | 'active' }> }
+    onReviewCompleted: (taskId: string, report: ReviewReport) => void
+  }
 }
 
 export interface StartReviewResult {
@@ -218,13 +229,15 @@ export class ReviewManager {
     })
   }
 
-  /** Automatically start a review when a `ready` Task's type matches `cfg.review.autoForTypes`. */
+  /** Automatically start a review when a `ready` Task's type matches effective auto-review config. */
   maybeAutoStart(taskId: string): void {
-    const autoTypes = this.deps.config.review?.autoForTypes
-    if (!Array.isArray(autoTypes) || autoTypes.length === 0) return
     const task = this.deps.store.getTask(taskId)
     if (task === undefined || task.state !== 'ready') return
-    if (!autoTypes.includes(task.type)) return
+    const autoTypes = this.deps.config.review?.autoForTypes
+    const enabled = this.deps.rsi !== undefined
+      ? this.deps.rsi.isAutoReviewEnabled(task.type, autoTypes)
+      : Array.isArray(autoTypes) && autoTypes.includes(task.type)
+    if (!enabled) return
     void this.startReview(taskId, { trigger: 'auto' }).catch((error: unknown) => {
       this.deps.onError?.(error)
     })
@@ -408,9 +421,27 @@ export class ReviewManager {
         debugLog('review: title not set', { taskId, message: String(error) })
       }
 
+      const reviewerRsi = this.deps.rsi?.selectReviewerPolicies({
+        taskId,
+        workspaceKey: workspaceRoot,
+        taskType: activeAfterModel.type,
+      })
+      if (reviewerRsi?.applied !== undefined && reviewerRsi.applied.length > 0) {
+        const existing = activeAfterModel.appliedPolicies ?? []
+        const seen = new Set(existing.map((e) => e.id))
+        const merged = [...existing]
+        for (const entry of reviewerRsi.applied) {
+          if (!seen.has(entry.id)) {
+            seen.add(entry.id)
+            merged.push(entry)
+          }
+        }
+        activeAfterModel.appliedPolicies = merged
+        activeAfterModel.appliedPolicyIds = merged.map((e) => e.id)
+      }
       await bridge.inject(
         reviewSessionId,
-        buildReviewAssignment(activeAfterModel, taskDir, workspaceRoot, config.review),
+        buildReviewAssignment(activeAfterModel, taskDir, workspaceRoot, config.review, reviewerRsi?.policies),
       )
       debugLog('review: launched', { taskId, runId, reviewSessionId })
     } catch (error) {
@@ -682,6 +713,11 @@ export class ReviewManager {
       heterogeneous,
       findings: report.findings.length,
     })
+    try {
+      this.deps.rsi?.onReviewCompleted(binding.taskId, report)
+    } catch (error) {
+      this.deps.onError?.(error)
+    }
     return {
       submitted: true,
       taskId: binding.taskId,

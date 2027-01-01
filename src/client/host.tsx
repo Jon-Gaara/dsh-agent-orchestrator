@@ -17,7 +17,15 @@ import { react } from './react.ts'
 import { notificationStatus, setNotificationsEnabled } from './notify.ts'
 import { Panel, type PanelActions, type PanelTaskLike , type TaskFilter } from './panel.tsx'
 import type { PanelKey } from './locale.ts'
-import type { ApprovalPreviewDetail, PanelSnapshot } from '../types.ts'
+import type { EvolutionNotice } from './evolution-view.tsx'
+import type {
+  ApprovalPreviewDetail,
+  EvolutionSnapshot,
+  EvolutionTriggerResult,
+  PanelSnapshot,
+  PolicyAction,
+  TuningAction,
+} from '../types.ts'
 import type { ReactElement } from 'react'
 import { getTaskFeedState, refreshTaskFeed, setTaskFeedLoader, subscribeTaskFeed } from './task-feed.ts'
 import type { TaskFeedState } from './task-feed.ts'
@@ -83,6 +91,14 @@ export interface PanelContainerProps {
   onToggleQuiet?: (enabled: boolean) => unknown
   /** Push buffered P1 digests to active Routers immediately. */
   onFlushDigest?: () => unknown
+  /** Load full RSI evolution snapshot when the user opens the Evolution tab. */
+  loadEvolution?: () => Promise<EvolutionSnapshot | null>
+  /** Trigger an async RSI reflection & L2 tuning pass. */
+  onTriggerEvolution?: () => Promise<EvolutionTriggerResult | null | unknown>
+  /** Apply human decision on an L1 policy. */
+  onPolicyAction?: (policyId: string, action: PolicyAction) => Promise<boolean | unknown>
+  /** Apply human decision on an L2 tuning proposal. */
+  onTuningAction?: (proposalId: string, action: TuningAction) => Promise<boolean | unknown>
 }
 
 /**
@@ -118,6 +134,14 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
   // and it resets on reload.
   const [filter, setFilter] = R.useState<TaskFilter>('all')
   const [flushingDigest, setFlushingDigest] = R.useState(false)
+  const [evolutionOpen, setEvolutionOpen] = R.useState(false)
+  const [evolutionData, setEvolutionData] = R.useState<EvolutionSnapshot | null>(null)
+  const [triggeringEvolution, setTriggeringEvolution] = R.useState(false)
+  const [evolutionNotice, setEvolutionNotice] = R.useState<EvolutionNotice | undefined>(undefined)
+  const [busyPolicyIds, setBusyPolicyIds] = R.useState<string[]>([])
+  const [busyProposalIds, setBusyProposalIds] = R.useState<string[]>([])
+  const inFlightPoliciesRef = R.useRef<Set<string>>(new Set())
+  const inFlightProposalsRef = R.useRef<Set<string>>(new Set())
   // The id just copied, held long enough for the button to say so. A timer rather
   // than a poll: nothing on the Host side changes when the clipboard does.
   const [copiedId, setCopiedId] = R.useState<string | undefined>(undefined)
@@ -335,6 +359,13 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
     void setNotificationsEnabled(on).then(setNotify).catch(() => {})
   }
 
+  const refreshEvolution = (): void => {
+    if (props.loadEvolution === undefined) return
+    void props.loadEvolution().then((data) => {
+      if (data !== null) setEvolutionData(data)
+    }).catch(() => {})
+  }
+
   return h(Panel, {
     snapshot,
     actions,
@@ -345,6 +376,106 @@ export function PanelContainer(props: PanelContainerProps): ReactElement {
     selectedTaskId,
     notify,
     onToggleNotify: toggleNotify,
+    ...(props.loadEvolution !== undefined
+      ? {
+          evolutionOpen,
+          evolutionData,
+          triggeringEvolution,
+          ...(evolutionNotice !== undefined ? { evolutionNotice } : {}),
+          busyPolicyIds: new Set(busyPolicyIds),
+          busyProposalIds: new Set(busyProposalIds),
+          onToggleEvolution: () => {
+            const next = !evolutionOpen
+            setEvolutionOpen(next)
+            setEvolutionNotice(undefined)
+            if (next) refreshEvolution()
+          },
+          onTriggerEvolution: () => {
+            if (triggeringEvolution || props.onTriggerEvolution === undefined) return
+            setTriggeringEvolution(true)
+            setEvolutionNotice(undefined)
+            const failMsg = props.t?.('evo.actionFailed') ?? 'Action failed'
+            let pending: Promise<unknown>
+            try {
+              pending = Promise.resolve(props.onTriggerEvolution())
+            } catch (error) {
+              pending = Promise.reject(error)
+            }
+            void pending
+              .then((res) => {
+                if (res === null || res === undefined) {
+                  setEvolutionNotice({ kind: 'error', text: failMsg })
+                  return
+                }
+                const r = res as Partial<EvolutionTriggerResult>
+                if (r.started === false) {
+                  const text = typeof r.reason === 'string' && r.reason.length > 0 ? r.reason : failMsg
+                  setEvolutionNotice({ kind: r.queued === true ? 'info' : 'error', text })
+                }
+              })
+              .catch(() => {
+                setEvolutionNotice({ kind: 'error', text: failMsg })
+              })
+              .finally(() => {
+                setTriggeringEvolution(false)
+                refreshEvolution()
+                refreshTaskFeed()
+              })
+          },
+          onPolicyAction: (policyId: string, action: PolicyAction) => {
+            if (inFlightPoliciesRef.current.has(policyId) || props.onPolicyAction === undefined) return
+            inFlightPoliciesRef.current.add(policyId)
+            setBusyPolicyIds([...inFlightPoliciesRef.current])
+            setEvolutionNotice(undefined)
+            const failMsg = props.t?.('evo.actionFailed') ?? 'Action failed'
+            let pending: Promise<unknown>
+            try {
+              pending = Promise.resolve(props.onPolicyAction(policyId, action))
+            } catch (error) {
+              pending = Promise.reject(error)
+            }
+            void pending
+              .then((res) => {
+                if (res === false) setEvolutionNotice({ kind: 'error', text: failMsg })
+              })
+              .catch(() => {
+                setEvolutionNotice({ kind: 'error', text: failMsg })
+              })
+              .finally(() => {
+                inFlightPoliciesRef.current.delete(policyId)
+                setBusyPolicyIds([...inFlightPoliciesRef.current])
+                refreshEvolution()
+                refreshTaskFeed()
+              })
+          },
+          onTuningAction: (proposalId: string, action: TuningAction) => {
+            if (inFlightProposalsRef.current.has(proposalId) || props.onTuningAction === undefined) return
+            inFlightProposalsRef.current.add(proposalId)
+            setBusyProposalIds([...inFlightProposalsRef.current])
+            setEvolutionNotice(undefined)
+            const failMsg = props.t?.('evo.actionFailed') ?? 'Action failed'
+            let pending: Promise<unknown>
+            try {
+              pending = Promise.resolve(props.onTuningAction(proposalId, action))
+            } catch (error) {
+              pending = Promise.reject(error)
+            }
+            void pending
+              .then((res) => {
+                if (res === false) setEvolutionNotice({ kind: 'error', text: failMsg })
+              })
+              .catch(() => {
+                setEvolutionNotice({ kind: 'error', text: failMsg })
+              })
+              .finally(() => {
+                inFlightProposalsRef.current.delete(proposalId)
+                setBusyProposalIds([...inFlightProposalsRef.current])
+                refreshEvolution()
+                refreshTaskFeed()
+              })
+          },
+        }
+      : {}),
     ...(props.onToggleQuiet !== undefined
       ? { onToggleQuiet: (on: boolean) => { refreshAfter(props.onToggleQuiet?.(on)) } }
       : {}),

@@ -98,6 +98,13 @@ export interface TaskCoordinatorDeps {
     invalidateForTask: (taskId: string, targetState: 'stale' | 'cancelled', reason?: string) => void
     maybeAutoStart: (taskId: string) => void
   }
+  /** Optional RSI telemetry hooks (0-token outcome/rework/interrupt/handback capture). */
+  rsi?: {
+    onTaskEnd: (task: Task, finalState: 'ready' | 'failed' | 'stopped' | 'blocked', failureSummary?: string) => void
+    onRework: (taskId: string) => void
+    onInterrupt: (task: Task) => void
+    onHandback: (task: Task, reason: string) => void
+  }
   /** Optional Focus/Quiet mode P1 digest buffer (v1.5). */
   digestBuffer?: {
     isQuietMode: () => boolean
@@ -146,6 +153,14 @@ export class TaskCoordinator {
    * @param params - the Task, the user's message, and where the message came from.
    * @returns whether it was attached, and whether the message was delivered or queued.
    */
+  private runRsiHook(fn: () => void): void {
+    try {
+      fn()
+    } catch (error) {
+      this.deps.onError?.(error)
+    }
+  }
+
   async attach(params: {
     taskId: string
     content: string
@@ -167,6 +182,7 @@ export class TaskCoordinator {
     }
 
     const wasWaiting = task.state === 'waiting'
+    const wasReady = task.state === 'ready'
     // A Task that finished will finish again: its terminal keys, give-up
     // counter, and any prior review are all stale now.
     this.deps.reviewManager?.invalidateForTask(params.taskId, 'stale')
@@ -181,6 +197,9 @@ export class TaskCoordinator {
         this.deps.onError?.(error)
         return { attached: false, reason: 'could not revive the task' }
       }
+    }
+    if (wasReady) {
+      this.runRsiHook(() => { this.deps.rsi?.onRework(params.taskId) })
     }
     // ONE Input for this message, whatever path brought it.
     const input = store.addInput(params.taskId, 'fan-out', content)
@@ -265,6 +284,11 @@ export class TaskCoordinator {
           report,
           at: report.producedAt,
         })
+        if (report.kind === 'ready' || report.kind === 'failed') {
+          this.runRsiHook(() => {
+            this.deps.rsi?.onTaskEnd(currentTask, report.kind as 'ready' | 'failed', report.headline ?? report.summary)
+          })
+        }
       }
     }
     // `progress` is an internal note (spec §9.2): recorded, never announced.
@@ -328,12 +352,14 @@ export class TaskCoordinator {
     void this.deps.digestBuffer?.removeTask(taskId)
     const currentTask = store.getTask(taskId)
     if (currentTask !== undefined) {
+      currentTask.interruptCount = (currentTask.interruptCount ?? 0) + 1
       this.deps.journal?.recordTerminal({
         task: currentTask,
         kind: 'blocked',
         report,
         at: now,
       })
+      this.runRsiHook(() => { this.deps.rsi?.onInterrupt(currentTask) })
     }
     const target = routerRegistry.resolveTargetRouter(currentTask ?? task)
     return {
@@ -366,6 +392,9 @@ export class TaskCoordinator {
           task: stoppedTask,
           kind: 'stopped',
           at: stoppedTask.ended?.at ?? Date.now(),
+        })
+        this.runRsiHook(() => {
+          this.deps.rsi?.onTaskEnd(stoppedTask, 'stopped', stoppedTask.ended?.reason)
         })
       }
     }
@@ -417,6 +446,7 @@ export class TaskCoordinator {
     let input: ReturnType<TaskStore['addInput']>
     try {
       const wasWaiting = task.state === 'waiting'
+      const wasReady = task.state === 'ready'
       store.reviveAssignment(params.taskId, params.sessionId)
       this.deps.reviewManager?.invalidateForTask(params.taskId, 'stale')
       this.deps.relay.clearTerminalDedup(params.taskId)
@@ -425,6 +455,9 @@ export class TaskCoordinator {
 
       if (task.state !== 'running') {
         store.transition(params.taskId, 'running', 'human', 'direct worker input')
+      }
+      if (wasReady) {
+        this.runRsiHook(() => { this.deps.rsi?.onRework(params.taskId) })
       }
       const recordedContent = trimmed.length > 0 ? trimmed : NON_TEXT_PLACEHOLDER
       input = store.addInput(params.taskId, 'fan-out', recordedContent)
@@ -467,6 +500,12 @@ export class TaskCoordinator {
       // The decision refused (the input is gone): do not keep the key, or a
       // later retry with a valid input would be blocked by it.
       this.handedBack.delete(key)
+    } else {
+      const currentTask = this.deps.store.getTask(taskId)
+      if (currentTask !== undefined) {
+        currentTask.handbackCount = (currentTask.handbackCount ?? 0) + 1
+        this.runRsiHook(() => { this.deps.rsi?.onHandback(currentTask, reason) })
+      }
     }
     debugLog('coordinator: handback', { taskId, inputId, requeue: result.requeue })
     return result

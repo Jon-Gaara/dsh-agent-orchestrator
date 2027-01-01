@@ -47,7 +47,7 @@ dsh plugin install file:/path/to/dsh-agent-orchestrator
 
 面板（每个任务一张卡片）：
 
-**顶栏** —— 右上角是**专注模式开关**（开启后 P1 常规完成先暂存汇总，关键事件仍即时通知）、当前 Router 有待汇总条目时按需出现的**立即汇总**按钮、**桌面通知开关**（任务结束或需要人介入时弹窗，默认关闭），以及**清理无效任务**按钮（只在存在"已结束且会话打不开"的任务时出现）。副标题末尾有客户端版本标记（如 `· b15`）：重装后刷新浏览器，一眼就能确认加载的是新包，不用开 DevTools。
+**顶栏** —— 右上角是 **「进化 (N)」** 视图切换按钮（有待审 L1 策略或 L2 调参建议时显示待审角标，点开可审批提案、查看生效/灰度策略、类型×档位统计、可折叠历史记录与手动触发「立即反思」）、**专注模式开关**（开启后 P1 常规完成先暂存汇总，关键事件仍即时通知）、当前 Router 有待汇总条目时按需出现的**立即汇总**按钮、**桌面通知开关**（任务结束或需要人介入时弹窗，默认关闭），以及**清理无效任务**按钮（只在存在"已结束且会话打不开"的任务时出现）。副标题末尾有客户端版本标记（如 `· b16`）：重装后刷新浏览器，一眼就能确认加载的是新包，不用开 DevTools。
 
 **指标与槽位** —— `运行中` 下方是并发槽位的图形化展示：`maxWorkers ≤ 8` 时是分段格，一眼数得清占了几个；`> 8` 时退化成连续条看占比。`待人工决定 > 0` 时用琥珀色标出。启用了触发器或 Journal 时，下方会附带一行轻量**状态条**（显示脚本数 / `subprocess` 可用性、Webhook 启用或未配密钥提示、离线待投数，以及 Journal 目录与已记录条数）。
 
@@ -112,11 +112,14 @@ dsh plugin install file:/path/to/dsh-agent-orchestrator
      TaskStore       ── storageDomain（持久化）
      Watchdog        ── 无响应 / 静默恢复
      WorkerSlots     ── maxWorkers 并发上限 + 排队（全局共享，所有 Router 共用）
+     OutcomeStore    ── RSI 0-Token 客观结果采集、返工窗口修订与 handback 证据缓冲
+     PolicyStore     ── RSI L1 策略准入门禁、灰度归因/自动回滚与 L2 运行时调参覆盖
+     EvolverManager  ── RSI 单飞只读隔离异步反思会话调度（共享 WorkerSlots）
 ```
 
 多个 Router 在线时，上图的第一层可以有多份：每个 Router 有自己的一套 Worker 归属和追问目标，但它们**共享同一个 `maxWorkers` 并发池**，报告只回传给拥有该任务的 Router。
 
-**六个常驻工具 + 一个审阅工具**
+**六个常驻工具 + 两个隔离会话工具**
 
 | 工具 | 谁用 | 作用 |
 |---|---|---|
@@ -127,8 +130,9 @@ dsh plugin install file:/path/to/dsh-agent-orchestrator
 | `worker_report` | Worker | 结构化报告（progress/waiting/ready/blocked/failed） |
 | `worker_handback` | Worker | 交回给 Router（超出范围） |
 | `review_report` | Reviewer | 仅独立只读终审会话可见；提交 `verdict` / `summary` / `findings`，`runId`、模型与异构标记由 Host 填入 |
+| `evolve_propose` | Evolver | 仅只读隔离 RSI 反思会话可见；提交最多 3 条 `addOrUpdate` 与 3 条 `retire` 策略提案，所有硬门禁由 Host 校验 |
 
-Router 看不到 `worker_*`，Worker 看不到 `router_*`；Reviewer 只能看到只读 allowlist 和 `review_report`，由 agent scope 的 `tools.restrict` 保证。
+Router 看不到 `worker_*`，Worker 看不到 `router_*`；Reviewer 只能看到只读 allowlist 和 `review_report`，Evolver 只能看到 `evolve_propose`（零文件/Shell 工具），均由 agent scope 的 `tools.restrict` 强制保证（fail-closed）。
 
 ---
 
@@ -284,6 +288,55 @@ quiet:
 | `persistState` | `true` | 是否把用户在面板切换的专注模式状态持久化到 `storageDomain` |
 | `digestIntervalMs` | `1800000` | 专注模式开启时自动汇总间隔（毫秒，默认 30 分钟；`0` 关闭定时自动汇总） |
 
+### `evolution` —— 受控自我进化 RSI（可选，默认仅收集指标）
+
+在 Worker 持续迭代中收集客观执行信号（终态、独立终审 `passed/issues`、执行器中断、审批拒绝、短时返工、`worker_handback`、Watchdog 静默），支持：
+
+- **L2 自动调参建议（0 Token）**：按 `taskType × modelTier` 统计一次通过率与终审打回率，在面板「进化」视图建议升降模型档位或开关 `autoForTypes`（运行时覆盖，不篡改 `cordis.patch.yml`，支持一键撤销；已撤销的提案在新增足够样本前不会重复弹出）
+- **L1 策略避坑库**：开启 `evolution.enabled: true` 后，失败聚类或周期阈值命中时后台拉起只读隔离的 **Evolver 会话**（仅允许调用 `evolve_propose`，默认 `slotPolicy: 'skip-if-busy'` 不抢占任务槽位，`queue` 模式下在槽位空闲时自动排空），重点提炼 **Worker 避坑经验 / Reviewer 漏检清单**；**Router 仅放开窄口径纠偏**（必须限定在 `workspace` / `workspace+taskType` 作用域、禁止 `global`，必须具备 `worker_handback` 或 3 分钟内错派早停/手动打断证据，且始终需要面板人工批准）
+- **L3 灰度与自动回滚**：策略支持 `canary` 确定性分流（Worker / Reviewer 按 `taskId`，Router 按会话 ID）与幂等差分归因（含 Worker / Reviewer / Router 全路径）；通过率相对基线跌超阈值自动回滚，长期未命中或持续负增益自动淘汰；`prompts/router.md` 为不可变内核，动态规则受严格条数与字符预算限制
+
+```yaml
+evolution:
+  enabled: true
+  collectMetrics: true
+  approvalMode: human-approve   # human-approve | auto-canary（router 规则始终需人工批准）
+  modelTier: strong
+  failureTriggerCount: 2
+  periodicTriggerTasks: 10
+  cooldownMs: 3600000
+  timeoutMs: 300000
+  slotPolicy: skip-if-busy      # skip-if-busy | queue
+  canaryPercent: 25
+  minCanarySamples: 6
+  rollbackDropThreshold: 0.15
+  reworkWindowMs: 900000
+  budgets:
+    routerMaxRules: 5
+    routerMaxChars: 600
+    workerMaxRules: 3
+    workerMaxChars: 500
+    reviewerMaxRules: 3
+    reviewerMaxChars: 400
+```
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `enabled` | `false` | 是否开启异步 Evolver 反思与 L1 策略注入（关闭时仍运行 0-Token 指标收集与 L2 调参建议） |
+| `collectMetrics` | `true` | 是否采集任务客观结果与 `taskType × modelTier` 统计（0 Token） |
+| `approvalMode` | `human-approve` | `human-approve` 全部需人工审批；`auto-canary` 仅允许 Worker / Reviewer 规则自动进灰度，**Router 规则始终需人工审批** |
+| `modelTier` | 未设置 | Evolver 反思会话选用的 `modelTiers` 档位（缺省使用 Worker 预设默认模型） |
+| `failureTriggerCount` | `2` | 同工作区+同任务类型失败聚类或 `worker_handback` 聚类触发反思的阈值（1–20） |
+| `periodicTriggerTasks` | `10` | 距上次反思累计完成多少个新任务后触发周期反思（`0` 关闭周期触发） |
+| `cooldownMs` | `3600000` | 两次异步反思之间的最短冷却时间（毫秒，默认 1 小时；启动失败不消耗冷却） |
+| `timeoutMs` | `300000` | 单次 Evolver 反思会话超时（毫秒，默认 5 分钟；超时自动取消并释放槽位） |
+| `slotPolicy` | `skip-if-busy` | `skip-if-busy` 池满直接跳过；`queue` 池满合并排队，待槽位空闲时自动排空（优先级低于用户任务和独立终审） |
+| `canaryPercent` | `25` | 灰度策略确定性分流比例（1–100） |
+| `minCanarySamples` | `6` | 触发自动晋升或自动回滚前所需的最少归因样本数 |
+| `rollbackDropThreshold` | `0.15` | 策略一次通过率相对基线下降超过该值时自动回滚（0.01–1） |
+| `reworkWindowMs` | `900000` | 任务最近一次 `ready` 交付后，多长时间内的追问复活计为返工（毫秒，默认 15 分钟） |
+| `budgets.*` | `5/600`、`3/500`、`3/400` | Router / Worker / Reviewer 各自注入的动态策略条数与总字符预算上限 |
+
 ### `triggers` —— 定时脚本与匿名 Webhook 触发器（可选）
 
 支持把外部检测（本地脚本）与外部推入（CI / 监控 Webhook）按显式路由目标注入活跃的 Router 会话（同一工作区有多个 Router 时拒绝猜测，要求显式配置 `routerSessionId`）；Router 离线且 `queueWhenOffline: true` 时暂存队列（24 小时 TTL），Router 上线后自动补投。
@@ -387,7 +440,7 @@ cannot attach session … : its cwd resolves to …/tasks/task-xxx
 | 面板 2s 轮询 | 单一 feed，但未改用 SSE |
 | 普通报告通知重试队列在内存 | `ReportRelay` 重试队在内存，重启后未发出的普通 P0 通知不再重发（报告已落库）；专注模式的 `DigestBuffer` 与触发器离线队列/幂等键已持久化 |
 | 脚本触发器依赖 `ctx.subprocess` | 宿主未提供 `subprocess` 服务时脚本触发器处于未激活状态（Webhook 不受影响） |
-| 执行器预设无法从下拉隐藏 | DSH 不支持隐藏预设或禁用原生输入框；插件在 `agent/pre-step` 拦截直连输入——未停止任务自动纳管并同步 Router，无主执行器/已停止任务/只读终审会话直接拒绝并通知 Router |
+| 执行器预设无法从下拉隐藏 | DSH 不支持隐藏预设或禁用原生输入框；插件在 `agent/pre-step` 拦截直连输入——未停止任务自动纳管并同步 Router，无主执行器/已停止任务/只读终审会话/只读 Evolver 反思会话直接拒绝并通知 Router |
 
 ## 故障排查
 
@@ -411,7 +464,7 @@ cannot attach session … : its cwd resolves to …/tasks/task-xxx
 
 | 位置 | 内容 |
 |---|---|
-| `~/.dsh/storages/dsh_agent_orchestrator.json` | `storageDomain` 持久化数据：任务 `tasks-v1`、Router 选模标记 `applied-router-model-sessions-v1`、专注模式汇总桶 `digest-buffer-v1`、触发器队列/指纹/幂等键 `trigger-*-v1` |
+| `~/.dsh/storages/dsh_agent_orchestrator.json` | `storageDomain` 持久化数据：任务 `tasks-v1`、Router 选模标记 `applied-router-model-sessions-v1`、专注模式汇总桶 `digest-buffer-v1`、触发器队列/指纹/幂等键 `trigger-*-v1`、RSI 指标/策略/调参 `rsi-outcomes-v1` / `rsi-policies-v1` / `rsi-tuning-v1` |
 | `<workspace>/tasks/<taskId>/` | 任务工作目录 |
 | `~/.dsh/sessions/…` | 会话记录（DSH 管理） |
 

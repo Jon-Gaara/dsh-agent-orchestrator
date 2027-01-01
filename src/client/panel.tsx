@@ -14,10 +14,11 @@
 import type { ReactElement } from 'react'
 import { react } from './react.ts'
 import { en, zh, type PanelKey } from './locale.ts'
-import type { ApprovalPreviewDetail, PanelSnapshot, PanelTask, PendingApprovalSummary, TaskReviewState } from '../types.ts'
+import type { ApprovalPreviewDetail, EvolutionSnapshot, PanelSnapshot, PanelTask, PendingApprovalSummary, PolicyAction, TaskReviewState, TuningAction } from '../types.ts'
 import { notificationStatus, type NotificationStatus } from './notify.ts'
 import { IconBell, IconCheck, IconCopy, IconDoc, IconExternal, IconLayers, IconMoon, IconReview, IconSend, IconStop, IconTarget, IconTrash, IconWarn, IconX } from './icons.ts'
 import { renderSlotBar } from './slot-bar.ts'
+import { EvolutionView, type EvolutionNotice } from './evolution-view.tsx'
 
 /**
  * Install the React instance the panel renders with.
@@ -251,6 +252,26 @@ export interface PanelProps {
   onFlushDigest?: () => void
   /** True while a manual digest push is in flight (prevents duplicate clicks). */
   flushingDigest?: boolean
+  /** Whether the RSI Evolution sub-view is currently shown instead of the task list. */
+  evolutionOpen?: boolean
+  /** Full RSI Evolution snapshot fetched by container when `evolutionOpen` is true. */
+  evolutionData?: EvolutionSnapshot | null
+  /** True while a manual reflection trigger is in flight. */
+  triggeringEvolution?: boolean
+  /** Transient user-facing notice inside the Evolution view (trigger result or failure). */
+  evolutionNotice?: EvolutionNotice
+  /** Policy IDs with an action request currently in flight. */
+  busyPolicyIds?: ReadonlySet<string>
+  /** Tuning proposal IDs with an action request currently in flight. */
+  busyProposalIds?: ReadonlySet<string>
+  /** Toggle between Tasks view and Evolution view. */
+  onToggleEvolution?: () => void
+  /** Trigger manual reflection & L2 tuning refresh. */
+  onTriggerEvolution?: () => void
+  /** Decide an L1 policy action. */
+  onPolicyAction?: (policyId: string, action: PolicyAction) => void
+  /** Decide an L2 tuning proposal action. */
+  onTuningAction?: (proposalId: string, action: TuningAction) => void
   /** The translate function; falls back to the bundled Chinese dictionary. */
   t?: (key: PanelKey) => string
   /**
@@ -881,7 +902,7 @@ const header = h(
             // that tells them apart without opening devtools. At the end of the
             // subtitle it is always on screen and never competes with the title.
             h('span', { key: 'sep', className: 'dsrw-subtitle-sep' }, '·'),
-            h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b15'),
+            h('span', { key: 'build', className: 'dsrw-build', title: 'client bundle revision' }, 'b16'),
           ),
         ),
       ),
@@ -892,7 +913,29 @@ const header = h(
           const quietMode = snapshot.quietMode === true
           const digestPendingTotal = Object.values(snapshot.digestPendingByRouter ?? {})
             .reduce((sum, n) => sum + (typeof n === 'number' && n > 0 ? n : 0), 0)
+          const evoPending = (snapshot.evolutionSummary?.pendingPolicyProposals ?? 0)
+            + (snapshot.evolutionSummary?.pendingTuningProposals ?? 0)
           return [
+            props.onToggleEvolution !== undefined
+              ? h(
+                  'button',
+                  {
+                    key: 'evolution',
+                    type: 'button',
+                    className: props.evolutionOpen === true ? 'dsrw-icon-btn dsrw-icon-btn-on' : 'dsrw-icon-btn',
+                    'aria-pressed': props.evolutionOpen === true ? 'true' : 'false',
+                    'aria-label': t('evo.tab'),
+                    onClick: () => { props.onToggleEvolution?.() },
+                  },
+                  h(
+                    'span',
+                    { key: 'label', className: 'dsrw-icon-btn-label' },
+                    props.evolutionOpen === true
+                      ? t('evo.backToTasks')
+                      : (evoPending > 0 ? `${t('evo.tab')} (${evoPending})` : t('evo.tab')),
+                  ),
+                )
+              : null,
             props.onToggleQuiet !== undefined
               ? h(
                   'button',
@@ -1109,6 +1152,25 @@ const header = h(
             : (activeFilter === 'all' ? t('panel.empty') : t('panel.filterEmpty')),
         )
       : h('ul', { className: 'dsrw-tasks' }, ...rows)
+
+  if (props.evolutionOpen === true) {
+    return h(
+      'section',
+      { className: 'dsrw-panel' },
+      header,
+      h(EvolutionView, {
+        data: props.evolutionData ?? null,
+        t,
+        triggering: props.triggeringEvolution,
+        ...(props.evolutionNotice !== undefined ? { notice: props.evolutionNotice } : {}),
+        ...(props.busyPolicyIds !== undefined ? { busyPolicyIds: props.busyPolicyIds } : {}),
+        ...(props.busyProposalIds !== undefined ? { busyProposalIds: props.busyProposalIds } : {}),
+        onTrigger: props.onTriggerEvolution,
+        onPolicyAction: props.onPolicyAction,
+        onTuningAction: props.onTuningAction,
+      }),
+    ) as ReactElement
+  }
 
   return h('section', { className: 'dsrw-panel' }, header, summary, list) as ReactElement
 }

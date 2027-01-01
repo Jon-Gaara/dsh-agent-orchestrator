@@ -61,6 +61,8 @@ export interface WatchdogDeps {
    * lands in its inbox). Omitted in tests and in deployments without a Router.
    */
   onQueueRemind?: (taskId: string, waitedMs: number) => void
+  /** Optional observer invoked whenever Watchdog silences a stuck/orphaned Worker. */
+  onSilenced?: (taskId: string, silentMs: number, at: number) => void
   /** Clock seam; defaults to `Date.now`. */
   now?: () => number
   /** Observe failures that must not abort a sweep. */
@@ -186,6 +188,7 @@ export class Watchdog {
         }, 'watchdog')
         this.deps.store.endAssignment(task.id)
         this.deps.workerManager.complete(task.id)
+        this.deps.onSilenced?.(task.id, stuckMs, now)
       } catch (error) {
         this.deps.onError?.(error)
       }
@@ -246,6 +249,12 @@ export class Watchdog {
     } catch (error) {
       this.deps.onError?.(error)
       debugLog('watchdog: releasing the slot failed', { taskId: task.id, message: String(error) })
+    }
+
+    try {
+      this.deps.onSilenced?.(task.id, silentMs, now)
+    } catch (error) {
+      this.deps.onError?.(error)
     }
 
     this.activity.delete(task.id)
